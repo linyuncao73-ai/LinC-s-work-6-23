@@ -1,0 +1,35 @@
+name: Deploy NB dispatch site
+
+# 只发布 gh-pages 里的 nb/ 文件夹，不碰旧派单工具
+on:
+  push:
+    branches: [nb-dispatch]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: deploy-nb
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nb-dispatch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: nb-dispatch/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: nb-dispatch/dist
+          branch: gh-pages
+          target-folder: nb
+          clean: false
