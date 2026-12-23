@@ -2,23 +2,17 @@ import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import { ROUTE_RINGS } from './core/config';
 import { DEPOT, type LatLng, type Ring } from './core/geo';
-import type { RoutePlan } from './core/plan';
 
-export const COLORS = ['#1f77b4', '#e07a1f', '#2a9d5c', '#b8447f', '#7a5cc4', '#b59410', '#0f9aa8', '#c0392b'];
+export const COLORS = ['#2563eb', '#dc2626', '#16a34a', '#c026d3', '#d97706', '#0891b2', '#7c3aed', '#475569'];
+interface Props { base: string; zones: { rings: Ring[]; color: string; tag: string }[]; start?: LatLng; end?: LatLng }
 
-interface Props {
-  routes: RoutePlan[]; focus: string | null; onPick: (r: string) => void;
-  zones?: { rings: Ring[]; color: string; tag: string }[]; colorOf?: Map<string, string>; start?: LatLng; end?: LatLng; fitKey: string;
-}
-
-export default function MapView({ routes, focus, onPick, zones, colorOf, start, end, fitKey }: Props) {
+/** 一条线原来的分区长什么样，和 NB 地图上的颜色对着看 */
+export default function MapView({ base, zones, start, end }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
-  const pick = useRef(onPick); pick.current = onPick;
-
   useEffect(() => {
-    const m = L.map(el.current!, { preferCanvas: true, zoomSnap: 0.5 }).setView([45.36, -75.72], 10);
+    const m = L.map(el.current!, { zoomSnap: 0.5, scrollWheelZoom: false }).setView([45.36, -75.72], 10);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(m);
     layer.current = L.layerGroup().addTo(m);
     map.current = m;
@@ -26,38 +20,24 @@ export default function MapView({ routes, focus, onPick, zones, colorOf, start, 
     ro.observe(el.current!);
     return () => { ro.disconnect(); m.remove(); };
   }, []);
-
   useEffect(() => {
     const g = layer.current!; g.clearLayers();
-    const shown = focus ? routes.filter(r => r.route === focus) : routes;
-    for (const r of shown) {
-      for (const ring of ROUTE_RINGS[r.route]) {
-        const p = L.polygon(ring.map(([x, y]) => [y, x] as LatLng), { color: '#26404a', weight: focus ? 2 : 1.2, fillOpacity: focus ? 0 : 0.04, dashArray: focus ? '5 5' : undefined, interactive: !focus });
-        if (!focus) p.on('click', () => pick.current(r.route)).bindTooltip(`${r.route} ${r.name} · ${r.orders.length} 单`, { sticky: true });
-        p.addTo(g);
-      }
-      for (const s of r.subs) for (const o of s.orders) {
-        L.circleMarker([o.lat, o.lng], {
-          radius: focus ? 4.5 : 2.2, weight: focus ? 1 : 0, color: '#fff', fillColor: s.held ? '#8b979c' : colorOf?.get(s.key) ?? COLORS[s.index % COLORS.length],
-          fillOpacity: s.held ? 0.45 : 0.9, interactive: false,
-        }).addTo(g);
+    const ll = (r: Ring) => r.map(([x, y]) => [y, x] as LatLng);
+    for (const r of ROUTE_RINGS[base] ?? []) L.polygon(ll(r), { color: '#334155', weight: 1.5, fillOpacity: 0, dashArray: '5 5', interactive: false }).addTo(g);
+    for (const { rings, color, tag } of zones) {
+      for (const r of rings) L.polygon(ll(r), { color, weight: 2.5, fillColor: color, fillOpacity: 0.16, interactive: false }).addTo(g);
+      const big = [...rings].sort((a, b) => b.length - a.length)[0];
+      if (big) {
+        const b = document.createElement('b'); b.textContent = tag; b.style.background = color;
+        L.marker(L.polygon(ll(big)).getBounds().getCenter(), { interactive: false, icon: L.divIcon({ className: 'zone-tag', html: b, iconSize: [0, 0] }) }).addTo(g);
       }
     }
-    zones?.forEach(({ rings, color, tag }) => {
-      for (const ring of rings) L.polygon(ring.map(([x, y]) => [y, x] as LatLng), { color, weight: 3.5, fillColor: color, fillOpacity: 0.12, interactive: false }).addTo(g);
-      const big = [...rings].sort((a, b) => b.length - a.length)[0];
-      if (big) L.marker(L.polygon(big.map(([x, y]) => [y, x] as LatLng)).getBounds().getCenter(), { interactive: false, icon: L.divIcon({ className: 'zone', html: `<b style="background:${color}">${tag}</b>`, iconSize: [0, 0] }) }).addTo(g);
-    });
-    const flag = (p: LatLng, t: string, c: string) => L.marker(p, { interactive: false, icon: L.divIcon({ className: `flag ${c}`, html: t, iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(g);
+    const flag = (p: LatLng, t: string, c: string) => L.marker(p, { interactive: false, icon: L.divIcon({ className: `map-flag ${c}`, html: t, iconSize: [24, 24] }) }).addTo(g);
+    flag(DEPOT, '仓', 'depot');
     if (start) flag(start, '起', 'go');
     if (end) flag(end, '终', 'stop');
-    L.marker(DEPOT, { icon: L.divIcon({ className: 'flag depot', html: '仓', iconSize: [22, 22], iconAnchor: [11, 11] }) }).bindTooltip('1400 Ages Dr').addTo(g);
-  }, [routes, focus, zones, colorOf, start, end]);
-
-  useEffect(() => {
-    const pts: LatLng[] = focus ? ROUTE_RINGS[focus].flat().map(([x, y]) => [y, x]) : [[45.2, -76.0], [45.55, -75.4]];
-    map.current!.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 15, animate: false });
-  }, [fitKey]);
-
-  return <div ref={el} className="map" role="region" aria-label="线路地图" />;
+    const pts = (ROUTE_RINGS[base] ?? []).flatMap(ll);
+    if (pts.length) map.current!.fitBounds(L.latLngBounds(pts), { padding: [24, 24], animate: false });
+  }, [base, zones, start, end]);
+  return <div ref={el} className="h-80 rounded-2xl overflow-hidden border border-slate-200 z-0" role="region" aria-label="这条线原来的分区" />;
 }

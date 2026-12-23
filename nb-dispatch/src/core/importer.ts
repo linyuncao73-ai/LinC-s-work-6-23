@@ -1,4 +1,4 @@
-import type { Order } from './plan';
+import type { Order } from './orders';
 
 export type PostalIndex = Record<string, string>;
 export interface ImportResult { orders: Order[]; skipped: number; approx: number; notes: string[] }

@@ -1,0 +1,10 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+.zone-tag b { display: inline-block; transform: translate(-50%, -50%); padding: 2px 8px; border-radius: 6px; color: #fff; font: 800 12px/1.5 system-ui, sans-serif; white-space: nowrap; }
+.map-flag { display: grid; place-items: center; border-radius: 50%; color: #fff; font: 800 12px/1 system-ui, sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px #0006; }
+.map-flag.go { background: #15803d; }
+.map-flag.stop { background: #b91c1c; }
+.map-flag.depot { background: #0f172a; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid #0f766e; outline-offset: 2px; }
