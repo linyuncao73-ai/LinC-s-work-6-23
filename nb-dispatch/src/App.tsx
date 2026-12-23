@@ -3,9 +3,8 @@ import MapView, { COLORS } from './MapView';
 import { DSPS, type Driver, type Team } from './core/config';
 import { demoOrders } from './core/demo';
 import { presets, presetsCsv, runCsv, subZonesGeojson } from './core/exporter';
-import { inBox } from './core/geo';
 import { parseRows, parseText, type ImportResult, type PostalIndex } from './core/importer';
-import { buildPlan, coord, defaultSetting, hasTemplate, holdSuggestions, virtualName, type Plan, type RoutePlan, type RouteSetting, type Unit } from './core/plan';
+import { buildPlan, coord, defaultSetting, hasTemplate, holdSuggestions, lineEnds, zoneName, type Plan, type RoutePlan, type RouteSetting } from './core/plan';
 import { teamMessage } from './core/report';
 import { freshToday, readOldRoster, useDrivers, useMapping, useOrders, useToday } from './store';
 
@@ -135,7 +134,7 @@ function PlanView({ plan, notes, today, drivers, focus, setFocus, patch, toRun }
       <section className="list">
         <div className="sum">
           <div><b>{plan.dispatched}</b>单要派</div><div><b>{units.length}</b>个司机位</div>
-          <div><b>{units.length ? Math.round(plan.dispatched / units.length) : 0}</b>单/人</div><div><b>{plan.boxes}</b>个框要拖</div>
+          <div><b>{units.length ? Math.round(plan.dispatched / units.length) : 0}</b>单/人</div><div><b>{plan.lassos}</b>笔要圈</div>
           <button className="primary" onClick={toRun}>去 NB 执行</button>
         </div>
         <ul className="notes">
@@ -143,7 +142,7 @@ function PlanView({ plan, notes, today, drivers, focus, setFocus, patch, toRun }
           {problems > 0 && <li className="warn">{problems} 段的司机有问题，下面标了红</li>}
           {plan.stray.length > 0 && <li className="warn">{plan.stray.length} 单不在 18 条线里：{plan.stray.slice(0, 3).map(o => o.id).join('、')}</li>}
           {plan.mismatched.length > 0 && <li className="warn">{plan.mismatched.length} 单的坐标不在它标的线里：{plan.mismatched.slice(0, 3).map(m => `${m.order.id}（${m.order.route}，坐标在 ${m.actual}）`).join('、')}</li>}
-          {plan.crossRoute.length > 0 && <li className="warn">{plan.crossRoute.length} 个司机跨了几条线：{plan.crossRoute.map(c => `${drivers[c.driverId]?.team === 'Company' ? drivers[c.driverId].name : c.driverId}（${c.units.join('、')}）`).join('，')}。NB 说明里写一个司机只能分一个虚拟号</li>}
+          {plan.crossRoute.length > 0 && <li className="warn">{plan.crossRoute.length} 个司机跨了几条线：{plan.crossRoute.map(c => `${drivers[c.driverId]?.team === 'Company' ? drivers[c.driverId].name : c.driverId}（${c.units.join('、')}）`).join('，')}。NB 旧版说明不让一个司机拿两份，新版要试一下</li>}
           {over.length > 0 && <li className="warn">DSP 占比超 10%：{over.map(s => `${s.team} ${(s.share * 100).toFixed(1)}%`).join('、')}</li>}
           {holds.length > 0 && <li>单量不到门槛，可以押一天：{holds.map(h => (
             <button key={h.label} className="mini" title={`门槛 ${h.max} 单`} onClick={() => { const r = h.subs[0].slice(0, 5); const cur = plan.routes.find(x => x.route === r)!.subs.filter(s => s.held).map(s => s.index); patch(r, { hold: [...cur, ...h.subs.map(k => +k.slice(8) - 1)] }); }}>{h.label} {h.count}</button>
@@ -197,54 +196,62 @@ function RouteCard({ r, drivers, off, open, toggle, patch }: { r: RoutePlan; dri
   );
 }
 
+/** 走廊扫描只看直线距离，远郊线路长、要过河，改用参考路网的算法 */
+const FAR = ['33045', '33050', '33055'];
+
 function RunView({ plan, drivers, done, setDone }: { plan: Plan; drivers: Record<string, Driver>; done: string[]; setDone: (d: string[]) => void }) {
-  const units = useMemo(() => plan.routes.flatMap(r => r.units), [plan]);
-  const next = units.find(u => !done.includes(u.key));
+  const lines = useMemo(() => plan.routes.filter(r => r.units.length), [plan]);
   const [sel, setSel] = useState<string | null>(null);
-  const u: Unit | undefined = units.find(x => x.key === sel) ?? next ?? units[0];
-  const doneOf = (r: string) => units.filter(x => x.route === r && done.includes(x.key));
+  const r = lines.find(x => x.route === sel) ?? lines.find(x => !done.includes(x.route)) ?? lines[0];
   const view = useMemo(() => {
-    if (!u) return null;
-    const mates = units.filter(x => x.route === u.route);
-    const before = new Set(mates.slice(0, mates.indexOf(u)).flatMap(x => x.orders.map(o => o.id)));
-    return { only: new Set(u.orders.map(o => o.id)), dim: before, boxes: u.boxes.map((box, i) => ({ box, n: i + 1 })) };
-  }, [u, units]);
-  if (!u || !view) return <main className="import"><h2>没有要派的单</h2><p>所有线都押着，或者还没导入订单。</p></main>;
-  const mates = units.filter(x => x.route === u.route);
-  const pos = mates.indexOf(u) + 1;
-  const split = mates.length > 1 || plan.routes.find(r => r.route === u.route)!.subs.some(x => x.held && x.orders.length);
-  const d = drivers[u.driverId];
-  const cum: number[] = []; u.boxes.reduce((s, b) => { const n = s + u.orders.filter(o => inBox(o.lat, o.lng, b)).length; cum.push(n); return n; }, 0);
+    if (!r) return null;
+    const color = (i: number) => COLORS[i % COLORS.length];
+    return {
+      colorOf: new Map(r.units.flatMap((u, i) => u.subs.map(s => [s.key, color(i)] as const))),
+      zones: r.units.length > 1 || r.lassos ? r.units.map((u, i) => ({ rings: u.rings, color: color(i), tag: i < r.lassos ? `${i + 1}` : '最后' })) : [],
+      ...lineEnds(r.route),
+    };
+  }, [r]);
+  if (!r || !view) return <main className="import"><h2>没有要派的单</h2><p>所有线都押着，或者还没导入订单。</p></main>;
+  const n = r.units.length, held = r.subs.filter(s => s.held && s.orders.length);
+  const auto = n > 1 && r.lassos === 0;
+  const count = lines.filter(x => done.includes(x.route)).length;
   const finish = () => {
-    const nd = done.includes(u.key) ? done : [...done, u.key];
-    setDone(nd); setSel(units.find(x => !nd.includes(x.key))?.key ?? null);
+    const nd = done.includes(r.route) ? done : [...done, r.route];
+    setDone(nd); setSel(lines.find(x => !nd.includes(x.route))?.route ?? null);
   };
   return (
     <main className="split run">
       <section className="list">
-        <div className="prog"><div><i style={{ width: `${(units.filter(x => done.includes(x.key)).length / units.length) * 100}%` }} /></div>
-          <span>{units.filter(x => done.includes(x.key)).length} / {units.length}</span>
+        <div className="prog"><div><i style={{ width: `${(count / lines.length) * 100}%` }} /></div>
+          <span>{count} / {lines.length} 条线</span>
           <button className="mini" onClick={() => save('NB执行单.csv', runCsv(plan, drivers), 'text/csv')}>下载整张单</button></div>
+        <p className="tip">NB 打开「路径规划 → 派送规划」，右上角要是「新版」。刷新后会自己跳回老版，每次都看一眼。</p>
         <div className="card">
-          <h2>{virtualName(u, drivers)}</h2>
-          <p className="muted">{u.route} {plan.routes.find(r => r.route === u.route)!.name}，这条线第 {pos} 个，共 {mates.length} 个。同一条线要按顺序做。</p>
+          <h2>{r.route} {r.name}</h2>
+          <p className="muted">{r.units.reduce((s, u) => s + u.orders.length, 0)} 单，{n} 个司机</p>
           <ol>
-            {pos === 1 && <li>右侧勾选线路 <Copy text={u.route} />{split && '，确认旁边有「虚拟号」标识'}</li>}
-            {split && <li>按住 Shift 拖{u.boxes.length === 1 ? '一个框' : ` ${u.boxes.length} 个框，框与框不要重叠`}，照右边红框的位置
-              <div className="check">{cum.map((n, i) => <span key={i}>第 {i + 1} 框后应显示 <b>{n}</b> 单</span>)}</div>数字对不上就取消重拖</li>}
-            {split && <li>新增虚拟路线号，名字填 <Copy text={virtualName(u, drivers)} /></li>}
-            <li>{split && '只勾这个虚拟号，不要带上母线。'}起点填 <Copy text={coord(u.start)} /> 终点填 <Copy text={coord(u.end)} /></li>
-            <li>点排单，选深度优先，应用路径，再点一次应用路径入库</li>
-            <li>分配司机，搜 <Copy text={d?.nbId || (d?.team === 'Company' ? d.name : u.driverId) || '待定'} />{!d?.nbId && <span className="muted">（还没填 NB 司机号，在「司机」里补）</span>}</li>
+            <li>勾选 <Copy text={r.route} />，起点填 <Copy text={coord(view.start)} /> 终点填 <Copy text={coord(view.end)} /></li>
+            <li>算法选{FAR.includes(r.route) ? '深度优先（远郊要看路网）' : '走廊扫描'}，点「排单」</li>
+            {auto && <li>区域数量填 <Copy text={String(n)} />，均衡倾向拉到最左（单量 100%），点「自动划分」。每人约 {Math.round(r.units.reduce((s, u) => s + u.orders.length, 0) / n)} 单</li>}
+            {r.lassos > 0 && <li>点「区域框选」，选「套索」，照右边的颜色圈 {r.lassos} 笔。挨着别的区的边要画准，外面的边可以画大
+              {held.length > 0 ? `。灰色的 ${held.reduce((s, h) => s + h.orders.length, 0)} 单今天押着，不要圈，留在未分组` : `。最后一个不用圈，右键「未分组」，点「新建区域」`}</li>}
+            {r.lassos > 0 && <li>对一下每个区的单数，差几单就用「加选」补</li>}
+            {n > 1 && <li>点「各区域序号从1起排」，再点「应用区域排单」</li>}
+            {n === 1 && !held.length && <li>点「应用路径」</li>}
+            <li>{n > 1 ? '点每个区的卡片，分配司机' : '分配司机'}</li>
           </ol>
-          <button className="primary big" onClick={finish}>{done.includes(u.key) ? '下一个' : '做完了，下一个'}</button>
+          <table className="zones"><tbody>{r.units.map((u, i) => { const d = drivers[u.driverId]; return (
+            <tr key={u.key}><td><i style={{ background: COLORS[i % COLORS.length] }}>{auto ? '' : i < r.lassos ? i + 1 : n > 1 ? '末' : ''}</i></td>
+              <td>{u.subs.map(s => s.name).filter(Boolean).join(' + ') || u.label}</td><td>{auto && '约 '}<b>{u.orders.length}</b> 单</td>
+              <td><Copy text={d?.nbId || (d?.team === 'Company' ? d.name : u.driverId) || '待定'} label={zoneName(u, drivers)} /></td></tr>); })}</tbody></table>
+          <button className="primary big" onClick={finish}>{done.includes(r.route) ? '下一条线' : '做完了，下一条线'}</button>
         </div>
-        <div className="ulist">{plan.routes.filter(r => r.units.length).map(r => (
-          <div key={r.route}><span>{r.route.slice(3)}{doneOf(r.route).length === r.units.length ? ' ✓' : ''}</span>
-            {r.units.map(x => <button key={x.key} className={`${x === u ? 'on' : ''} ${done.includes(x.key) ? 'done' : ''}`} onClick={() => setSel(x.key)}>{virtualName(x, drivers)}<small>{x.orders.length}</small></button>)}</div>
-        ))}</div>
+        <div className="ulist"><div>{lines.map(x => (
+          <button key={x.route} className={`${x === r ? 'on' : ''} ${done.includes(x.route) ? 'done' : ''}`} onClick={() => setSel(x.route)}>{x.route.slice(3)}{done.includes(x.route) ? ' ✓' : ''}<small>{x.units.length} 人</small></button>
+        ))}</div></div>
       </section>
-      <MapView routes={plan.routes} focus={u.route} onPick={() => {}} only={view.only} dim={view.dim} boxes={split ? view.boxes : undefined} start={u.start} end={u.end} fitKey={u.key} />
+      <MapView routes={plan.routes} focus={r.route} onPick={() => {}} zones={view.zones} colorOf={view.colorOf} start={view.start} end={view.end} fitKey={r.route} />
     </main>
   );
 }
@@ -254,10 +261,11 @@ function PresetView({ mapping, setMapping, drivers }: { mapping: Record<string, 
   return (
     <main className="page">
       <h2>NB 一键模板</h2>
-      <p>NB「路径规划(自研算法) → 批量排单 → 新增预设模板」里要填的内容，都在这张表里。填好以后每天只要全选、选批次、点「开始自动调度」，不用拖框。</p>
-      <p><b>前提：</b>NB 要给 YOW 按下面 {rows.length} 个子区建路线号，不能只建 18 条大线。模板是按路线号派给司机的，一条大线拆不成几个人。把子区边界文件发给 NB 就行。</p>
+      <p>NB「批量排单 → 新增预设模板」里要填的内容，都在这张表里。模板按路线号派给司机，所以 NB 要按下面 {rows.length} 个子区建路线号，这张表才用得上。</p>
+      <p>NB 也在做另一种一键：记住每次圈的形状，形状差不多就能直接套用。所以每天照同样的边界圈。</p>
+      <p><b>子区边界和司机名单是公司资料，发给 NB 之前先跟上级确认。</b></p>
       <div className="row">
-        <button className="primary" onClick={() => save(`YOW-${rows.length}子区边界.geojson`, subZonesGeojson(), 'application/geo+json')}>下载子区边界（发给 NB）</button>
+        <button className="primary" onClick={() => save(`YOW-${rows.length}子区边界.geojson`, subZonesGeojson(), 'application/geo+json')}>下载子区边界</button>
         <button onClick={() => save('YOW预设模板.csv', presetsCsv(mapping, drivers), 'text/csv')}>下载模板表</button>
       </div>
       <div className="scroll"><table>

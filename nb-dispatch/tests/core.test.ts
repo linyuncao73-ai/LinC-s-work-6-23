@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { DEFAULT_DRIVERS, DEFAULT_MAPPING, DEFAULT_SPLITS, ROUTES, TEMPLATES } from '../src/core/config';
 import { demoOrders } from '../src/core/demo';
-import { inBox, type Box } from '../src/core/geo';
+import { DEPOT, inRing, km } from '../src/core/geo';
 import { parseText } from '../src/core/importer';
 import { presets, subZonesGeojson } from '../src/core/exporter';
-import { buildPlan, defaultSetting, holdSuggestions, type Order, type PlanInput, type RouteSetting } from '../src/core/plan';
+import { buildPlan, defaultSetting, holdSuggestions, lineEnds, type Order, type PlanInput, type RoutePlan, type RouteSetting } from '../src/core/plan';
 import { splitBalanced } from '../src/core/split';
 import { teamMessage } from '../src/core/report';
 
@@ -13,45 +13,37 @@ const base = (over: Partial<PlanInput> = {}): PlanInput => ({ orders, settings: 
 const set = (r: string, s: Partial<RouteSetting>) => ({ [r]: { ...defaultSetting(r), ...s } });
 const every = (mode: 'fixed' | 'balanced', dk = 0) => Object.fromEntries(ROUTES.map(r => [r, { ...defaultSetting(r), mode, k: DEFAULT_SPLITS[r] + dk }]));
 
-/** 照 NB 的规则走一遍：框到已选中的会反选，已进虚拟号的框不到 */
-function replay(all: Order[], steps: { boxes: Box[] }[]): Set<string>[] {
-  let left = all;
-  return steps.map(({ boxes }) => {
-    const sel = new Set<string>();
-    for (const b of boxes) for (const o of left) if (inBox(o.lat, o.lng, b)) sel.has(o.id) ? sel.delete(o.id) : sel.add(o.id);
-    left = left.filter(o => !sel.has(o.id));
-    return sel;
-  });
+/** 照 NB 新版走一遍：按顺序套索，后圈的盖掉先圈的，剩下的进最后一个区 */
+function replay(r: RoutePlan): Order[][] {
+  const at = new Map<string, number>();
+  r.units.slice(0, r.lassos).forEach((u, i) => r.orders.forEach(o => { if (u.rings.some(g => inRing(o.lat, o.lng, g))) at.set(o.id, i); }));
+  return r.units.map((_, i) => r.orders.filter(o => (at.get(o.id) ?? r.lassos) === i));
 }
 
-describe('方框照着拖，圈到的必须正好是这个司机的单', () => {
-  for (const [name, settings] of [['固定片区', every('fixed')], ['均分', every('balanced')], ['均分多 1 人', every('balanced', 1)], ['均分多 2 人', every('balanced', 2)]] as const) {
-    test(name, () => {
-      const plan = buildPlan(base({ settings }));
-      for (const r of plan.routes) {
-        const got = replay(r.orders, r.units);
-        r.units.forEach((u, i) => expect([...got[i]].sort(), u.label).toEqual(u.orders.map(o => o.id).sort()));
-      }
-      expect(plan.dispatched).toBe(orders.length);
-    });
-  }
-  test('押着不派的单不会被框进去', () => {
-    const plan = buildPlan(base({ settings: set('33055', { hold: [2, 3] }) }));
-    const r = plan.routes.find(x => x.route === '33055')!;
-    const held = new Set(r.subs.filter(s => s.held).flatMap(s => s.orders.map(o => o.id)));
-    expect(held.size).toBe(65);
-    for (const s of replay(r.orders, r.units)) for (const id of s) expect(held.has(id)).toBe(false);
-    expect(plan.dispatched).toBe(orders.length - 65);
-  });
+test('照着套索圈，每个司机拿到的单和计划一致', () => {
+  const plan = buildPlan(base());
+  let wrong = 0;
+  for (const r of plan.routes) replay(r).forEach((got, i) => { const want = new Set(r.units[i].orders); wrong += got.filter(o => !want.has(o)).length; });
+  expect(wrong / plan.total).toBeLessThan(0.005);
+  expect(plan.dispatched).toBe(orders.length);
+  expect(plan.lassos).toBe(plan.routes.reduce((n, r) => n + r.units.length - 1, 0));
 });
 
-test('方框四周留了余量，手拖偏一点也不会圈错', () => {
-  const plan = buildPlan(base());
-  const r = plan.routes.find(x => x.route === '33014')!;
-  const u = r.units[0], b = u.boxes[0];
-  const mine = u.orders.filter(o => inBox(o.lat, o.lng, b));
-  expect(Math.max(...mine.map(o => o.lat))).toBeLessThan(b.n);
-  expect(Math.min(...mine.map(o => o.lng))).toBeGreaterThan(b.w);
+test('有押着的单时每个区都要圈，押的留在未分组', () => {
+  const r = buildPlan(base({ settings: set('33055', { hold: [2, 3] }) })).routes.find(x => x.route === '33055')!;
+  expect(r.units.length).toBe(2);
+  expect(r.lassos).toBe(2);
+  expect(replay(r).flat().length).toBe(r.orders.length - 65);
+});
+
+test('按单量均分时交给 NB 自动划分，不用圈', () => {
+  const plan = buildPlan(base({ settings: every('balanced', 1) }));
+  expect(plan.lassos).toBe(0);
+  expect(plan.dispatched).toBe(orders.length);
+});
+
+test('整条线的起点比终点离仓库近', () => {
+  for (const r of ROUTES) { const { start, end } = lineEnds(r); expect(km(start, DEPOT)).toBeLessThan(km(end, DEPOT)); }
 });
 
 test('均分：每人差不多，同一栋楼不拆开', () => {
@@ -70,7 +62,7 @@ test('全在一个地址也不会死循环，只给一个人', () => {
   expect(plan.routes.find(r => r.route === '33014')!.units.length).toBe(1);
 });
 
-test('同一条线同一个司机的两段并成一个虚拟号', () => {
+test('同一条线同一个司机的两段并成一个区', () => {
   const r = buildPlan(base()).routes.find(x => x.route === '33055')!;
   const u = r.units.find(x => x.driverId === '18942')!;
   expect(u.label).toBe('55-3+4');

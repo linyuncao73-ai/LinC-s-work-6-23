@@ -36,4 +36,3 @@ export function distToRings(lat: number, lng: number, rings: Ring[]): number {
   return best;
 }
 
-export const inBox = (lat: number, lng: number, b: Box) => lat >= b.s && lat <= b.n && lng >= b.w && lng <= b.e;

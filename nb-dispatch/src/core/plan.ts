@@ -1,6 +1,6 @@
 import { BROKER_MIN, DEFAULT_SPLITS, DSPS, DSP_LIMIT, HOLD_RULES, ROUTES, ROUTE_NAMES, ROUTE_RINGS, SUB_NAMES, TEMPLATES, type Driver, type Team } from './config';
-import { distToRings, type Box, type LatLng } from './geo';
-import { matchToTemplate, peel, splitBalanced, splitByTemplate, startEnd } from './split';
+import { DEPOT, distToRings, km, type LatLng, type Ring } from './geo';
+import { matchToTemplate, splitBalanced, splitByTemplate, startEnd } from './split';
 
 export interface Order { id: string; lat: number; lng: number; route?: string; approx?: boolean }
 export type Mode = 'fixed' | 'balanced';
@@ -10,16 +10,19 @@ export interface Sub {
   key: string; index: number; name: string; orders: Order[]; driverId: string; held: boolean;
   start: LatLng | null; end: LatLng | null; warnings: string[];
 }
-/** 一个虚拟路线号 = 一个司机。同一条线上同一个司机的几段会并成一个 */
+/** NB 里的一个「区域」= 一个司机。同一条线上同一个司机的几段会并成一个 */
 export interface Unit {
-  key: string; label: string; route: string; driverId: string; subs: Sub[]; orders: Order[]; boxes: Box[];
-  start: LatLng; end: LatLng;
+  key: string; label: string; route: string; driverId: string; subs: Sub[]; orders: Order[];
+  /** 套索照着画的边界；按单量均分时没有固定边界 */
+  rings: Ring[];
 }
 export interface RoutePlan {
   route: string; name: string; orders: Order[]; k: number; mode: Mode; subs: Sub[]; units: Unit[]; uneven: boolean;
+  /** 这条线要手工圈几笔。最后一个区不用圈，用「未分组」新建 */
+  lassos: number;
 }
 export interface Plan {
-  routes: RoutePlan[]; total: number; dispatched: number; boxes: number;
+  routes: RoutePlan[]; total: number; dispatched: number; lassos: number;
   shares: { team: Team; count: number; share: number; over: boolean }[];
   crossRoute: { driverId: string; units: string[] }[];
   stray: Order[]; mismatched: { order: Order; actual: string }[];
@@ -75,7 +78,7 @@ export function buildPlan({ orders, settings, mapping, drivers, off }: PlanInput
   for (const u of units) if (u.driverId) (seen[u.driverId] ??= []).push(u.label);
   const crossRoute = Object.entries(seen).filter(([, l]) => l.length > 1).map(([driverId, l]) => ({ driverId, units: l }));
 
-  return { routes, total: orders.length, dispatched, boxes: units.reduce((s, u) => s + u.boxes.length, 0), shares, crossRoute, stray, mismatched };
+  return { routes, total: orders.length, dispatched, lassos: routes.reduce((s, r) => s + r.lassos, 0), shares, crossRoute, stray, mismatched };
 }
 
 export function planRoute(
@@ -121,19 +124,23 @@ export function planRoute(
     const same = s.driverId && groups.find(g => g[0].driverId === s.driverId);
     if (same) same.push(s); else groups.push([s]);
   }
-  const steps = peel(groups.map(g => g.flatMap(s => s.orders)), subs.filter(s => s.held).flatMap(s => s.orders));
-  const units = steps.map(({ index, boxes }): Unit => {
-    const g = groups[index];
-    const os = g.flatMap(s => s.orders);
-    const se = g.length === 1 ? { start: g[0].start!, end: g[0].end! } : startEnd(os)!;
-    const label = `${route.slice(3)}-${g.map(s => s.index + 1).join('+')}`;
-    return { key: `${tpl}:${g.map(s => s.index + 1).join('+')}`, label, route, driverId: g[0].driverId, subs: g, orders: os, boxes, ...se };
+  const units = groups.map((g): Unit => {
+    const nos = g.map(s => s.index + 1).join('+');
+    return {
+      key: `${tpl}:${nos}`, label: `${route.slice(3)}-${nos}`, route, driverId: g[0].driverId, subs: g, orders: g.flatMap(s => s.orders),
+      rings: mode === 'fixed' ? g.flatMap(s => TEMPLATES[tpl][s.index].rings) : [],
+    };
   });
+  // 边界最曲折的放最后，留给「未分组 → 新建区域」，少画一笔最难的
+  const bends = (u: Unit) => u.rings.reduce((n, r) => n + r.length, 0);
+  if (units.length > 1) { const hard = units.reduce((a, b) => (bends(b) > bends(a) ? b : a)); units.push(...units.splice(units.indexOf(hard), 1)); }
+  const holding = subs.some(s => s.held && s.orders.length);
+  const lassos = mode === 'balanced' && !holding ? 0 : units.length - (holding ? 0 : 1);
 
   const sizes = subs.filter(s => !s.held).map(s => s.orders.length);
   const avg = sizes.reduce((a, b) => a + b, 0) / (sizes.length || 1);
   const uneven = sizes.length > 1 && avg >= 30 && Math.max(...sizes) / avg > 1.3 && Math.max(...sizes) - Math.min(...sizes) > 50;
-  return { route, name: ROUTE_NAMES[route], orders, k, mode, subs, units, uneven };
+  return { route, name: ROUTE_NAMES[route], orders, k, mode, subs, units, uneven, lassos: Math.max(0, lassos) };
 }
 
 export function holdSuggestions(plan: Plan) {
@@ -146,8 +153,15 @@ export function holdSuggestions(plan: Plan) {
   });
 }
 
-/** NB 里虚拟号的名字：线号 + 司机，换人时一眼能看出是哪一段 */
-export const virtualName = (u: Unit, drivers: Record<string, Driver>) => {
+/** 整条线排单用的起终点：离仓库最近的子区起点，最远的子区终点。取自固定模板，每天一样 */
+export function lineEnds(route: string): { start: LatLng; end: LatLng } {
+  const t = TEMPLATES[`${route}-${DEFAULT_SPLITS[route]}`];
+  const pts = t.flatMap(s => [s.start, s.end]).sort((a, b) => km(a, DEPOT) - km(b, DEPOT));
+  return { start: pts[0], end: pts[pts.length - 1] };
+}
+
+/** NB 里区域改名用：线号 + 司机，换人时一眼能看出是哪一段 */
+export const zoneName = (u: Unit, drivers: Record<string, Driver>) => {
   const d = drivers[u.driverId];
   return `${u.label} ${!u.driverId ? '待定' : d?.team === 'Company' ? d.name : u.driverId}`;
 };

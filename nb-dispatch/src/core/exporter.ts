@@ -1,5 +1,5 @@
 import { DEFAULT_SPLITS, ROUTES, ROUTE_NAMES, SUB_NAMES, TEMPLATES, type Driver } from './config';
-import { coord, virtualName, type Plan } from './plan';
+import { coord, lineEnds, zoneName, type Plan } from './plan';
 
 export interface Preset { key: string; route: string; name: string; driverId: string; start: string; end: string }
 
@@ -35,5 +35,9 @@ export const subZonesGeojson = () => JSON.stringify({
 });
 
 export const runCsv = (plan: Plan, drivers: Record<string, Driver>) =>
-  csv([['虚拟路线号', '母线', '司机号', '司机', 'NB司机', '单量', '方框数', '起点', '终点'],
-    ...plan.routes.flatMap(r => r.units).map(u => [virtualName(u, drivers), u.route, u.driverId, drivers[u.driverId]?.name ?? '', drivers[u.driverId]?.nbId ?? '', u.orders.length, u.boxes.length, coord(u.start), coord(u.end)])]);
+  csv([['路线号', '起点', '终点', '区域名', '怎么圈', '单量', '司机号', '司机', 'NB司机'],
+    ...plan.routes.flatMap(r => r.units.map((u, i) => {
+      const { start, end } = lineEnds(r.route);
+      const how = r.units.length === 1 && r.lassos === 0 ? '整条线' : r.lassos === 0 ? '自动划分' : i < r.lassos ? `第${i + 1}笔` : '未分组新建';
+      return [r.route, coord(start), coord(end), zoneName(u, drivers), how, u.orders.length, u.driverId, drivers[u.driverId]?.name ?? '', drivers[u.driverId]?.nbId ?? ''];
+    }))]);
