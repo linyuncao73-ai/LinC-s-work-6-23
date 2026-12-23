@@ -58,14 +58,14 @@ function parseLine(line: string): RawEntry[] {
   if (!t || /^(sum|total|tomorrow|thanks|some changes|driver id\s*$)/i.test(t)) return [];
 
   // Christ: "Driver ID 19749: 33020 - 2 (1 - 150)"
-  let m = t.match(/^Driver\s*ID\s*(\d{3,7})\s*[:：]\s*([\d\s\-.]+?)(?:\((\d+)\s*-\s*(\d+)\))?\s*$/i);
+  let m = t.match(/^Driver\s*ID\s*(\d{3,8})\s*[:：]\s*([\d\s\-.]+?)(?:\((\d+)\s*-\s*(\d+)\))?\s*$/i);
   if (m) {
     const vol = m[3] !== undefined ? parseInt(m[4]) - parseInt(m[3]) + 1 : null;
     return [{ driverId: m[1], routeToken: cleanRouteToken(m[2]), volume: vol }];
   }
 
   // Our own report format echoed back: "• 15165 @ 06:00 AM (#33018-1) [Orleans E] [147]"
-  m = t.match(/^(\d{3,7})\s*@[^(]*\(#\s*([\d\-. ]+)\)(.*)$/);
+  m = t.match(/^(\d{3,8})\s*@[^(]*\(#\s*([\d\-. ]+)\)(.*)$/);
   if (m) {
     const volMatches = [...(m[3] || '').matchAll(/\[(\d+)\]/g)];
     const vol = volMatches.length > 0 ? parseInt(volMatches[volMatches.length - 1][1]) : null;
@@ -78,20 +78,20 @@ function parseLine(line: string): RawEntry[] {
     const routeToken = cleanRouteToken(m[1]);
     const rhs = m[2];
     const entries: RawEntry[] = [];
-    for (const seg of rhs.matchAll(/(\d{3,7})\s*(?:\(\s*(\d+)\s*\))?/g)) {
+    for (const seg of rhs.matchAll(/(\d{3,8})\s*(?:\(\s*(\d+)\s*\))?/g)) {
       entries.push({ driverId: seg[1], routeToken, volume: seg[2] !== undefined ? parseInt(seg[2]) : null });
     }
     return entries;
   }
 
   // Parfait: "28715-33018-2. 135pkges" / "29155-33019-1.1"
-  m = t.match(/^(\d{4,7})\s*-\s*(33[\d\-. ]+?)\.?\s*(?:(\d+)\s*pk?ge?s?)?\s*$/i);
+  m = t.match(/^(\d{4,8})\s*-\s*(33[\d\-. ]+?)\.?\s*(?:(\d+)\s*pk?ge?s?)?\s*$/i);
   if (m) {
     return [{ driverId: m[1], routeToken: cleanRouteToken(m[2]), volume: m[3] !== undefined ? parseInt(m[3]) : null }];
   }
 
   // Alain / generic: "18944  29-1  #120" / "19994 14-1" / "18944 29-1 120件"
-  m = t.match(/^(\d{3,7})\s+([\d\-. ]+?)(?:\s*[#＃]\s*(\d+)|\s+(\d+)\s*件)?\s*$/);
+  m = t.match(/^(\d{3,8})\s+([\d\-. ]+?)(?:\s*[#＃]\s*(\d+)|\s+(\d+)\s*件)?\s*$/);
   if (m && m[2].includes('-')) {
     const vol = m[3] !== undefined ? parseInt(m[3]) : m[4] !== undefined ? parseInt(m[4]) : null;
     return [{ driverId: m[1], routeToken: cleanRouteToken(m[2]), volume: vol }];

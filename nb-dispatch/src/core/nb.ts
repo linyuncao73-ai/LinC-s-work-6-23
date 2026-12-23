@@ -190,5 +190,22 @@ export function totalsOnly(routes: RouteData[]): Record<string, number> | null {
   return out;
 }
 
-/** 名册里填了 NB 号就用 NB 号，没填就用原来的司机号 */
-export const nbDriverId = (id: string, reg: DriverRegistry) => reg[id]?.nbId || id;
+/** UniUni 司机号 → NB 司机号。2026-12-23 从 NB 后台的司机列表按姓名对出来的，名册里填了的优先 */
+export const NB_IDS: Record<string, string> = {
+  '13456': '90006', '6752': '90007', '5528': '90008', '12572': '90009', '14214': '90010', '2566': '90011', '19492': '90012',
+  '32108': '90004006',
+};
+/** 中介在 NB 里的总号，名下司机是总号后面加三位。Parfait 还没建 */
+export const NB_TEAMS: Record<string, string> = { Kaneza: '90001', Alawi: '90002', Chris: '90003', Alain: '90004' };
+
+export interface NbId { id: string; /** 用的是中介总号，还没报具体司机 */ team?: boolean }
+/**
+ * NB 里该填的司机号。找不到就返回空，绝不拿 UniUni 号顶替：
+ * 两边号码会撞，比如 20060、20061 在 NB 里是别的城市的司机。
+ */
+export function nbDriver(id: string, group: string | undefined, reg: DriverRegistry): NbId {
+  const own = reg[id]?.nbId || NB_IDS[id] || (/^900\d{2}(\d{3})?$/.test(id) ? id : '');
+  if (own) return { id: own };
+  const team = NB_TEAMS[reg[id]?.group || group || ''];
+  return team ? { id: team, team: true } : { id: '' };
+}

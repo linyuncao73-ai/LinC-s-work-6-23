@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { DriverRegistry, RouteData } from '../types';
 import { DRIVER_MAX_CAPACITIES } from '../types';
 import { FAR, LINES, ROUTE_NAMES, TEMPLATES } from '../core/config';
-import { buildLines, defaultK, evenVolumes, isEven, lineInfo, nbDriverId, parseRouteNum, rangeText, segments, shareVolumes, type Line, type Segment } from '../core/nb';
+import { buildLines, defaultK, evenVolumes, isEven, lineInfo, nbDriver, parseRouteNum, rangeText, segments, shareVolumes, type Line, type Segment } from '../core/nb';
 import MapView, { COLORS } from '../MapView';
 
 interface Props {
@@ -13,6 +13,7 @@ interface Item { label: string; text: string; hint: string }
 interface Progress { n: number; sig: string }
 
 const point = (p: readonly number[]) => `${p[0]}, ${p[1]}`;
+const idOf = (s: Segment, reg: DriverRegistry) => nbDriver(s.driverId, s.rows[0].driverGroup, reg);
 const nameOf = (s: Segment) => s.rows.map(r => r.routeLocation || r.routeNum).filter((x, i, a) => a.indexOf(x) === i).join(' + ');
 
 function itemsOf(line: Line, reg: DriverRegistry): Item[] {
@@ -21,7 +22,7 @@ function itemsOf(line: Line, reg: DriverRegistry): Item[] {
   const out: Item[] = [];
   if (info) {
     out.push({ label: '起点', text: point(info.start), hint: `在 NB 勾上 ${line.base}，粘到「起点」` });
-    out.push({ label: '终点', text: point(info.end), hint: `粘到「终点」，算法选「${algo(line.base)}」，点「排单」` });
+    out.push({ label: '终点', text: point(info.end), hint: `粘到「终点」，算法选「${algo(line.base)}」${algo(line.base) === '走廊扫描' ? '（NB 默认是深度优先，要改）' : ''}，点「排单」。弹出对比窗口也选它` });
   }
   if (segs.length > 1) {
     if (isEven(segs)) out.push({ label: '区域数量', text: String(segs.length), hint: '粘到「区域数量」，滑条拉到最左（单量 100%），点「自动划分」，再点「应用区域排单」' });
@@ -31,8 +32,10 @@ function itemsOf(line: Line, reg: DriverRegistry): Item[] {
     }));
   }
   segs.forEach((s, i) => {
-    if (s.hold || !s.driverId) return;
-    out.push({ label: `第 ${i + 1} 段司机`, text: nbDriverId(s.driverId, reg), hint: `点号段 ${rangeText(s)} 那个区域，分配给 ${reg[s.driverId]?.name ?? s.driverId}` });
+    const nb = s.hold || !s.driverId ? { id: '' } : idOf(s, reg);
+    if (!nb.id) return;
+    const who = nb.team ? `${s.rows[0].driverGroup} 总号，中介报了具体司机再换` : reg[s.driverId]?.name ?? s.driverId;
+    out.push({ label: `第 ${i + 1} 段司机`, text: nb.id, hint: `点号段 ${rangeText(s)} 那个区域，点「分配司机」，搜这个号（${who}）` });
   });
   return out;
 }
@@ -55,14 +58,14 @@ export default function NbView({ routes, registry, off, learned, onVolumes, onOp
       if (!s.driverId || !/^\d+$/.test(s.driverId)) return [`${rangeText(s)} 还没派司机`];
       const cap = registry[s.driverId]?.maxCapacity ?? DRIVER_MAX_CAPACITIES[s.driverId], name = registry[s.driverId]?.name ?? s.driverId;
       if (!registry[s.driverId]) return [`${s.driverId} 不在名册里，核对一下司机号`];
-      return [...(off.has(s.driverId) ? [`${name} 休息`] : []), ...(cap && s.count > cap ? [`${name} ${s.count} 单，超过上限 ${cap}`] : [])];
+      return [...(idOf(s, registry).id ? [] : [`${name} 还没有 NB 司机号`]), ...(off.has(s.driverId) ? [`${name} 休息`] : []), ...(cap && s.count > cap ? [`${name} ${s.count} 单，超过上限 ${cap}`] : [])];
     });
     return { line, items, segs, sig, issues, n: same ? Math.min(p.n, items.length) : 0, stale: !!p && !same && p.n > 0 };
   }), [lines, registry, off, progress]);
 
   if (!info.length) return <p className="bg-white rounded-3xl border border-slate-100 p-16 text-center text-slate-500">还没有排线。先回 Editor 导入今天的单量。</p>;
 
-  const isDone = (x: (typeof info)[number]) => x.items.length > 0 && x.n >= x.items.length;
+  const isDone = (x: (typeof info)[number]) => x.items.length > 0 && x.n >= x.items.length && !x.issues.length;
   const cur = info.find(x => x.line.base === base) ?? info.find(x => !isDone(x)) ?? info[0];
   const finished = info.filter(isDone).length;
   const next = cur.items[cur.n];
@@ -80,7 +83,7 @@ export default function NbView({ routes, registry, off, learned, onVolumes, onOp
   };
   const copyNext = async () => { if (next) { setBase(line.base); await copy(next.text, 'next'); setN(cur.n + 1); } };
   const goNext = () => { const i = info.indexOf(cur); const rest = [...info.slice(i + 1), ...info.slice(0, i)].find(x => !isDone(x)); setBase(rest?.line.base ?? ''); };
-  const allText = segs.map(s => `${rangeText(s)}(${s.hold ? 'HOLD' : s.driverId ? nbDriverId(s.driverId, registry) : '待定'})`).join(',');
+  const allText = segs.map(s => `${rangeText(s)}(${s.hold ? 'HOLD' : idOf(s, registry).id || '待定'})`).join(',');
   const zones = segs.flatMap((s, i) => s.rows.flatMap(r => {
     const p = parseRouteNum(r.routeNum), t = p && TEMPLATES[`${line.base}-${k}`]?.[p.zone - 1];
     return t && !p!.cut ? [{ rings: t.rings, color: COLORS[i % COLORS.length], tag: rangeText(s) }] : [];
@@ -129,25 +132,25 @@ export default function NbView({ routes, registry, off, learned, onVolumes, onOp
           ) : (
             <div>
               {last && <p className="mb-3 text-sm text-slate-700"><b className="text-teal-800">已复制{last.label} {last.text}。</b>{last.hint}</p>}
-              <button onClick={goNext} className="w-full rounded-2xl bg-slate-900 hover:bg-slate-800 text-white px-6 py-5 text-xl font-black">{finished >= info.length ? '全部做完了' : `${line.base} 做完了，下一条线`}</button>
+              <button onClick={goNext} className="w-full rounded-2xl bg-slate-900 hover:bg-slate-800 text-white px-6 py-5 text-xl font-black">{finished >= info.length ? '全部做完了' : cur.issues.length ? '这条还有红字没解决，先做下一条线' : `${line.base} 做完了，下一条线`}</button>
             </div>
           )}
           {cur.n > 0 && <div className="flex gap-5 text-xs font-bold text-slate-600"><button onClick={() => setN(cur.n - 1)} className="underline underline-offset-4">退回上一个</button><button onClick={() => setN(0)} className="underline underline-offset-4">这条线重来</button></div>}
 
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-slate-500 border-b border-slate-200"><th className="py-2 pr-3 font-bold">号段</th><th className="py-2 pr-3 font-bold text-right">单数</th><th className="py-2 px-3 font-bold">司机号</th><th className="py-2 pr-3 font-bold">司机</th><th className="py-2 font-bold">原来的区</th></tr></thead>
+              <thead><tr className="text-left text-xs text-slate-500 border-b border-slate-200"><th className="py-2 pr-3 font-bold">号段</th><th className="py-2 pr-3 font-bold text-right">单数</th><th className="py-2 px-3 font-bold">NB 司机号</th><th className="py-2 pr-3 font-bold">司机</th><th className="py-2 font-bold">原来的区</th></tr></thead>
               <tbody>
                 {segs.map((s, i) => (
                   <tr key={i} className="border-b border-slate-100">
                     <td className="py-2.5 pr-3 font-mono font-black whitespace-nowrap"><span className="inline-block w-3 h-3 rounded-sm mr-2 align-middle" style={{ background: COLORS[i % COLORS.length] }}></span>{rangeText(s)}</td>
                     <td className="py-2.5 pr-3 text-right font-black">{s.count}</td>
                     <td className="py-2.5 px-3">
-                      {s.hold ? <b className="text-red-700">HOLD，不派</b> : s.driverId ? (
-                        <button onClick={() => copy(nbDriverId(s.driverId, registry), `d${i}`)} className="font-mono font-black text-teal-800 underline underline-offset-4">{copied === `d${i}` ? '已复制' : nbDriverId(s.driverId, registry)}</button>
-                      ) : <b className="text-red-700">待定</b>}
+                      {s.hold ? <b className="text-red-700">HOLD，不派</b> : s.driverId && idOf(s, registry).id ? (
+                        <button onClick={() => copy(idOf(s, registry).id, `d${i}`)} className="font-mono font-black text-teal-800 underline underline-offset-4">{copied === `d${i}` ? '已复制' : idOf(s, registry).id}</button>
+                      ) : <b className="text-red-700">{s.driverId ? 'NB 没有号' : '待定'}</b>}
                     </td>
-                    <td className="py-2.5 pr-3">{s.hold ? '' : registry[s.driverId]?.name}{off.has(s.driverId) && <b className="ml-2 text-red-700">休息</b>}</td>
+                    <td className="py-2.5 pr-3">{s.hold ? '' : registry[s.driverId]?.name}{!s.hold && s.driverId && <span className="ml-1 text-xs text-slate-500">Uni {s.driverId}</span>}{off.has(s.driverId) && <b className="ml-2 text-red-700">休息</b>}</td>
                     <td className="py-2.5 text-slate-600">{nameOf(s)}</td>
                   </tr>
                 ))}

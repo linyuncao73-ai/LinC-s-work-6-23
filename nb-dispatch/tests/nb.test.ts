@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
-import { allot, buildFromTotals, buildLines, evenVolumes, isEven, learnShares, parseLineTotals, rangeText, segments, shareVolumes } from '../src/core/nb';
+import { allot, buildFromTotals, buildLines, evenVolumes, isEven, learnShares, nbDriver, NB_IDS, parseLineTotals, rangeText, segments, shareVolumes } from '../src/core/nb';
 import { assignRoutes, countZones } from '../src/core/orders';
 import { parseText } from '../src/core/importer';
 import { LINES, ROUTES, TEMPLATES } from '../src/core/config';
 import { DEFAULT_SPLIT_COUNTS, INITIAL_DRIVER_REGISTRY, type RouteData } from '../src/types';
+import { parseFeedbackTextLocal } from '../src/services/feedbackParser';
 import { parsePastedDispatchTable } from '../src/services/textTableParser';
 
 const day = '12/24/2026';
@@ -136,5 +137,27 @@ describe('新旧网站互不影响', () => {
   it('云端旧数据只读一行名册，其余全是 nb- 开头', () => {
     expect([...src.matchAll(/['"`]yow-(main|roster|pending|day)[^'"`]*/g)].map(m => m[0])).toEqual(["'yow-roster"]);
     expect(src).not.toMatch(/id: OLD_ROSTER_ID/);
+  });
+});
+
+describe('NB 司机号', () => {
+  const reg = INITIAL_DRIVER_REGISTRY;
+  it('公司司机用对好的号，名册里手填的优先', () => {
+    expect(nbDriver('19492', 'Company', reg)).toEqual({ id: '90012' });
+    expect(nbDriver('19492', 'Company', { ...reg, '19492': { ...reg['19492'], nbId: '90099' } })).toEqual({ id: '90099' });
+  });
+  it('没有 NB 号就留空，不拿 UniUni 号顶替', () => {
+    expect(nbDriver('3261', 'Company', reg).id).toBe('');
+    for (const id of Object.keys(reg)) expect(nbDriver(id, reg[id].group, reg).id, id).toMatch(/^(900\d{2}(\d{3})?)?$/);
+  });
+  it('中介没报司机时用总号，报了 NB 号就用报的', () => {
+    expect(nbDriver('20060', 'Kaneza', reg)).toEqual({ id: '90001', team: true });
+    expect(nbDriver('90001003', 'Kaneza', reg)).toEqual({ id: '90001003' });
+    expect(nbDriver('27852', 'Parfait', reg).id).toBe('');
+    expect(new Set(Object.values(NB_IDS)).size).toBe(Object.keys(NB_IDS).length);
+  });
+  it('中介用 8 位 NB 号回复也认得', () => {
+    const r = parseFeedbackTextLocal('90001003 22-1', [{ routeNum: '33022-4-1', orderVolume: 126, driverId: '20059', driverGroup: 'Kaneza' }]);
+    expect(r[0]).toMatchObject({ routeNum: '33022-4-1', segments: [{ driverId: '90001003' }] });
   });
 });

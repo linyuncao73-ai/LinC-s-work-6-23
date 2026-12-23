@@ -2,7 +2,7 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import ImportModal, { type Prefill } from './views/ImportModal';
 import NbView from './views/NbView';
-import { buildFromTotals, buildLines, learnShares, rangeMap, rangeText, totalsOnly, type Totals } from './core/nb';
+import { buildFromTotals, buildLines, learnShares, NB_IDS, NB_TEAMS, rangeMap, rangeText, totalsOnly, type Totals } from './core/nb';
 import { parseExcelFile } from './services/excelParser';
 import { RouteData, AgencyGroup, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, DRIVER_PANEL_ORDER, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getOttawaTomorrowDateString, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
 import { getStoredApiKey, setStoredApiKey } from './services/apiKey';
@@ -914,7 +914,7 @@ const DriversView: React.FC<{
               <th className="px-4 py-3">Name</th>
               <th className="px-4 py-3">Team</th>
               <th className="px-4 py-3">Max Capacity</th>
-              <th className="px-4 py-3" title="NB 里的司机号和这里不一样时才填">NB 司机号</th>
+              <th className="px-4 py-3" title="灰字是已经对好的号，不对或没有时在这里填">NB 司机号</th>
               <th className="px-8 py-3 text-right">Actions</th>
             </tr>
           </thead>
@@ -950,7 +950,7 @@ const DriversView: React.FC<{
                   />
                 </td>
                 <td className="px-4 py-2.5">
-                  <input value={d.nbId ?? ''} placeholder={id} aria-label={`${d.name} 的 NB 司机号`}
+                  <input value={d.nbId ?? ''} placeholder={NB_IDS[id] || (NB_TEAMS[d.group] ? `总号 ${NB_TEAMS[d.group]}` : '还没有')} aria-label={`${d.name} 的 NB 司机号`}
                     onChange={e => onUpsert(id, { name: d.name, group: d.group, maxCapacity: d.maxCapacity, nbId: e.target.value.trim() || undefined })}
                     className="w-24 font-mono text-xs bg-transparent border-b border-slate-200 focus:border-teal-600 focus:outline-none" />
                 </td>
