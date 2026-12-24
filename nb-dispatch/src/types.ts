@@ -15,6 +15,8 @@ export interface RouteData {
   isDriverOff?: boolean;
   capacityStatus?: 'ok' | 'warn' | 'split-recommended';
   capacityExcess?: number;
+  /** 所在的区在 NB 里的真实号段，如 "1-116"。和算出来的不一样就说明还没核对或后来改过 */
+  nbRange?: string;
 }
 
 export interface AgencyGroup {
@@ -71,18 +73,18 @@ export const DEFAULT_TIME_SLOTS: Record<string, string> = {
 export const DEFAULT_SPLIT_COUNTS: Record<string, number> = {
   '33011': 2,
   '33012': 3,
-  '33014': 4,
+  '33014': 3,
   '33015': 3,
-  '33017': 3,
+  '33017': 2,
   '33018': 2,
-  '33019': 3,
+  '33019': 2,
   '33020': 2,
   '33022': 4,
   '33024': 2,
   '33025': 2,
   '33026': 3,
   '33029': 3,
-  '33030': 4,
+  '33030': 3,
   '33034': 3,
   '33045': 3,
   '33050': 3,

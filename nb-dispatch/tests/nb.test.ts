@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
-import { allot, buildFromTotals, buildLines, evenVolumes, isEven, learnShares, nbDriver, NB_IDS, parseLineTotals, rangeText, segments, shareVolumes } from '../src/core/nb';
+import { allot, applyNbRanges, buildFromTotals, buildLines, isChecked, learnShares, nbDriver, NB_IDS, parseLineTotals, rangeMap, rangeText, segments, zonesOf } from '../src/core/nb';
 import { assignRoutes, countZones } from '../src/core/orders';
 import { parseText } from '../src/core/importer';
 import { LINES, ROUTES, TEMPLATES } from '../src/core/config';
@@ -13,11 +13,11 @@ const row = (routeNum: string, orderVolume: number, driverId = '1', extra: Parti
   ({ id: routeNum, routeNum, orderVolume, driverId, driver: '', routeLocation: '', timeSlot: '', scanId: '', ...extra });
 
 describe('每条线的数据', () => {
-  it('18 条线的默认人数都有起终点、比例和次序', () => {
+  it('18 条线的默认人数都有起终点和比例', () => {
     for (const r of ROUTES) {
       const k = DEFAULT_SPLIT_COUNTS[r], l = LINES[`${r}-${k}`];
       expect(l, r).toBeTruthy();
-      expect([...l.order].sort()).toEqual(Array.from({ length: k }, (_, i) => i + 1));
+      expect(l.share).toHaveLength(k);
       expect(l.share.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 2);
       for (const p of [l.start, l.end]) { expect(p[0]).toBeGreaterThan(44.3); expect(p[0]).toBeLessThan(46.2); expect(p[1]).toBeLessThan(-74.3); }
     }
@@ -39,9 +39,16 @@ describe('总数 → 排班表', () => {
       expect(at - 1).toBe(l.total);
     }
   });
-  it('号段按从起点到终点的次序，不按子区编号', () => {
-    const l = buildLines(buildFromTotals({ '33014': { total: 261, k: 4 } }, day))[0];
-    expect(l.rows.map(r => +r.row.routeNum.split('-')[2])).toEqual(LINES['33014-4'].order);
+  it('每条线、每种人数，号段都按 1、2、3 区接，和 NB 编号一致', () => {
+    for (const name of Object.keys(LINES)) {
+      const [base, k] = name.split('-'), l = buildLines(buildFromTotals({ [base]: { total: 349, k: +k } }, day))[0];
+      expect(l.rows.map(r => r.row.routeNum), name).toEqual(Array.from({ length: +k }, (_, i) => `${name}-${i + 1}`));
+      expect(zonesOf(l).map(z => z.name)).toEqual(Array.from({ length: +k }, (_, i) => `${base}-${i + 1}NB`));
+    }
+  });
+  it('旧系统的表粘进来，14-1 拿 1 开头的号，不会跑到 14-3', () => {
+    const t = parsePastedDispatchTable('33014  -  349  PENDING  8259  待转扫  1-120(33014-3-1),121-227(33014-3-2),228-349(33014-3-3)  3', INITIAL_DRIVER_REGISTRY);
+    expect(buildLines(t.routes)[0].rows.map(r => `${r.row.routeNum} ${rangeText(r)}`)).toEqual(['33014-3-1 1-120', '33014-3-2 121-227', '33014-3-3 228-349']);
   });
   it('没有模板的人数也能排：均分', () => {
     const l = buildLines(buildFromTotals({ '33011': { total: 100, k: 3 } }, day))[0];
@@ -61,24 +68,44 @@ describe('NB 区域', () => {
     expect(l.rows[at + 1].row.routeNum).toBe('33020-2-1.1');
     expect(l.total).toBe(250);
   });
-  it('同一个司机挨着的两段合成一段；HOLD 单独一段', () => {
+  it('一个区一段，同一个人拿两个区也分开；HOLD 照样占号', () => {
     const l = buildLines([row('33055-4-1', 40, 'x', { isHold: true }), row('33055-4-2', 30, 'y'), row('33055-4-3', 20, 'z'), row('33055-4-4', 10, 'z')])[0];
     const s = segments(l);
-    expect(s.map(x => [x.driverId, x.hold, x.count])).toEqual([['z', false, 30], ['y', false, 30], ['x', true, 40]]);
-    expect(rangeText(s[2])).toBe('61-100');
+    expect(s.map(x => [x.driverId, x.hold, x.count])).toEqual([['x', true, 40], ['y', false, 30], ['z', false, 20], ['z', false, 10]]);
+    expect(s.map(rangeText)).toEqual(['1-40', '41-70', '71-90', '91-100']);
   });
   it('没派司机的两段不会被当成同一个人合掉', () => {
     expect(segments(buildLines([row('33011-2-1', 5, ''), row('33011-2-2', 5, '')])[0])).toHaveLength(2);
   });
-  it('均分 / 按比例 两个按钮', () => {
-    const l = buildLines(buildFromTotals({ '33011': { total: 93, k: 2 } }, day))[0];
-    const share = shareVolumes(l)!;
-    expect(isEven(segments(l))).toBe(false);
-    expect(Object.values(evenVolumes(l)).sort()).toEqual([46, 47]);
-    expect(Object.values(share).reduce((a, b) => a + b, 0)).toBe(93);
-    const cut = buildLines([row('33011-2-1', 50), row('33011-2-2', 30), row('33011-2-2.1', 13)])[0];
-    expect(shareVolumes(cut)).toBeNull();
+  const put = (rows: RouteData[], text: string) => {
+    const res = applyNbRanges(buildLines(rows)[0], text);
+    if ('error' in res) throw new Error(res.error);
+    return rows.map(r => ({ ...r, ...res.patches[r.id] }));
+  };
+  it('填回 NB 号段：单数跟着改，≈ 消失；之后单数一变又要重新核对', () => {
+    const rows = buildFromTotals({ '33014': { total: 349, k: 3 } }, day);
+    expect(isChecked(buildLines(rows)[0])).toBe(false);
+    expect(Object.values(rangeMap(rows)).every(x => x.startsWith('≈'))).toBe(true);
+    const ok = put(rows, '1-116, 117-233, 234-349');
+    expect(ok.map(r => r.orderVolume)).toEqual([116, 117, 116]);
+    expect(Object.values(rangeMap(ok))).toEqual(['1-116', '117-233', '234-349']);
+    expect(isChecked(buildLines(ok.map((r, i) => (i ? r : { ...r, orderVolume: 115 })))[0])).toBe(false);
+    expect(isChecked(buildLines(ok.slice(1))[0])).toBe(false);
   });
+  it('剪出去的单数不动，剪单前后都算核对过', () => {
+    const cut = [row('33011-2-1', 50), row('33011-2-2', 30), row('33011-2-2.1', 13)];
+    const ok = put(cut, '1-40, 41-93');
+    expect(ok.map(r => r.orderVolume)).toEqual([40, 40, 13]);
+    expect(Object.values(rangeMap(ok))).toEqual(['1-40', '41-80', '81-93']);
+    const later = [{ ...ok[0], orderVolume: 30 }, { ...ok[0], id: 'new', routeNum: '33011-2-1.1', orderVolume: 10 }, ok[1], ok[2]];
+    expect(Object.values(rangeMap(later))).toEqual(['1-30', '31-40', '41-80', '81-93']);
+  });
+  it('填错的号段不收，说明错在哪', () => {
+    const l = buildLines([row('33011-2-1', 50), row('33011-2-2', 30), row('33011-2-2.1', 13)])[0];
+    for (const [t, why] of [['1-93', /要填 2 段/], ['1-40, 42-93', /应该从 41 开始/], ['1-40, 40-93', /应该从 41 开始/], ['2-40, 41-93', /应该从 1 开始/], ['1-85, 86-93', /比剪出去的还少/], ['', /要填 2 段/]] as const)
+      expect((applyNbRanges(l, t) as { error: string }).error, t).toMatch(why);
+  });
+  it('只有一个区的线不用核对', () => { expect(isChecked(buildLines([row('33025', 80)])[0])).toBe(true); });
   it('allot 合计永远对', () => {
     for (let n = 0; n < 60; n++) expect(allot(n, [0.38, 0.24, 0.53]).reduce((a, b) => a + b, 0)).toBe(n);
   });

@@ -2,7 +2,7 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import ImportModal, { type Prefill } from './views/ImportModal';
 import NbView from './views/NbView';
-import { buildFromTotals, buildLines, learnShares, NB_IDS, NB_TEAMS, rangeMap, rangeText, totalsOnly, type Totals } from './core/nb';
+import { buildFromTotals, buildLines, isChecked, learnShares, NB_IDS, NB_TEAMS, rangeLabel, rangeMap, totalsOnly, type Totals } from './core/nb';
 import { parseExcelFile } from './services/excelParser';
 import { RouteData, AgencyGroup, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, DRIVER_PANEL_ORDER, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getOttawaTomorrowDateString, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
 import { getStoredApiKey, setStoredApiKey } from './services/apiKey';
@@ -1005,7 +1005,7 @@ const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ ro
     base: l.base,
     scanId: SCAN_ID_MAP[l.base] || l.rows[0]?.row.scanId || '',
     rows: l.rows.map(x => ({
-      routeNum: x.row.routeNum, driverId: x.row.driverId, driverName: x.row.driverName, range: rangeText(x),
+      routeNum: x.row.routeNum, driverId: x.row.driverId, driverName: x.row.driverName, range: rangeLabel(l, x),
       volume: Number(x.row.orderVolume) || 0, location: x.row.routeLocation, time: x.row.timeSlot, isHold: x.row.isHold,
     })),
   })), [routes]);
@@ -1515,7 +1515,7 @@ const MainEditor: React.FC<{
 };
 
 interface ReportOptions { scan: boolean; range: boolean }
-const WhatsAppReports: React.FC<{ groups: AgencyGroup[], ranges: Record<string, string>, batchInfo: BatchInfo, teamContacts: Record<string, string> }> = ({ groups, ranges, batchInfo, teamContacts }) => {
+const WhatsAppReports: React.FC<{ unchecked: string[], groups: AgencyGroup[], ranges: Record<string, string>, batchInfo: BatchInfo, teamContacts: Record<string, string> }> = ({ unchecked, groups, ranges, batchInfo, teamContacts }) => {
   const [opts, setOpts] = useState<ReportOptions>(() => { try { return { scan: false, range: true, ...JSON.parse(localStorage.getItem('nb_report_opts') || '{}') }; } catch { return { scan: false, range: true }; } });
   useEffect(() => localStorage.setItem('nb_report_opts', JSON.stringify(opts)), [opts]);
   return (
@@ -1526,6 +1526,7 @@ const WhatsAppReports: React.FC<{ groups: AgencyGroup[], ranges: Record<string, 
         <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={opts.scan} onChange={e => setOpts(o => ({ ...o, scan: e.target.checked }))} />标题用旧扫单号（8257），不用路线号</label>
       </div>
     )}
+    {groups.length > 0 && unchecked.length > 0 && <p role="alert" className="mb-5 bg-red-50 border border-red-200 rounded-2xl px-4 py-3 text-sm text-red-800"><b>{unchecked.join('、')} 的单数和号段还是估的。</b>消息里先不带这些线的号段。在 NB 框好区后，去「NB 排单」把真实号段填回来再发。</p>}
     <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
       {groups.length === 0 ? (
         <div className="col-span-full py-40 bg-white rounded-3xl border border-slate-100 border-dashed text-center">
@@ -1594,7 +1595,7 @@ const AgencyReport: React.FC<{ group: AgencyGroup, batchInfo: BatchInfo, ranges:
             const volumeInfo = !isCompany ? ` [${r.orderVolume}]` : '';
             const locInfo = r.routeLocation ? ` [${r.routeLocation}]` : '';
             const timeInfo = r.timeSlot ? ` @ ${r.timeSlot}` : '';
-            message += `• ${r.driverId}${driverInfo}${timeInfo} (#${simplifyRouteNum(r.routeNum)})${locInfo}${volumeInfo}${opts.range && ranges[r.id] ? ` No.${ranges[r.id]}` : ''}\n`;
+            message += `• ${r.driverId}${driverInfo}${timeInfo} (#${simplifyRouteNum(r.routeNum)})${locInfo}${volumeInfo}${opts.range && ranges[r.id] && !ranges[r.id].startsWith('≈') ? ` No.${ranges[r.id]}` : ''}\n`;
         });
     });
     
@@ -2638,8 +2639,8 @@ const App: React.FC = () => {
                       /* Regular Views with Data */
                       <>
                         {view === 'main' && <MainEditor routes={routes} registry={registry} offDriverIds={offDriverIdsFinal} onUpdate={onUpdateRoute} onDeleteRow={onDeleteRoute} onAddRow={addEmptyRow} onOpenSplit={setSplittingRoute} onOpenReassign={setReassigningRoute} onOpenFeedback={() => setShowFeedbackModal(true)} />}
-                        {view === 'reports' && <WhatsAppReports groups={groupedData} ranges={rangeMap(routes)} batchInfo={batchInfo} teamContacts={teamContacts} />}
-                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} learned={learned} onOpenEditor={() => setView('main')} onVolumes={v => Object.entries(v).forEach(([id, orderVolume]) => onUpdateRoute(id, { orderVolume }))} />}
+                        {view === 'reports' && <WhatsAppReports unchecked={buildLines(routes).filter(l => l.total > 0 && !isChecked(l)).map(l => l.base)} groups={groupedData} ranges={rangeMap(routes)} batchInfo={batchInfo} teamContacts={teamContacts} />}
+                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} onOpenEditor={() => setView('main')} onPatch={v => Object.entries(v).forEach(([id, p]) => onUpdateRoute(id, p))} />}
                         {view === 'print' && <PrintView routes={routes} batchInfo={batchInfo} />}
                       </>
                     )}

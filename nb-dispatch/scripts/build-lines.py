@@ -1,4 +1,4 @@
-"""给每条线挑起点、终点和切段次序，让 NB 的连续号段尽量落在原来的分区里。
+"""给每条线挑起点、终点（近仓库的一头是起点）。号段次序固定是 1、2、3 区，不在这里定。
 用法: build-lines.py <订单坐标文件，可选>   每行: 11|lat*1e4-440000,lng*1e4+770000;...
 没有真实坐标的线用分区内的随机点代替。输出 src/data/lines.json"""
 import json, math, os, random, sys
@@ -49,13 +49,13 @@ for name in sorted(Z):
     P, k = points(name), len(Z[name])
     best = {e: max(((score(P, k, d, e)[0], -d) for d in range(0, 180, 3))) for e in (False, True)}
     even = best[True][0] >= best[False][0] - 0.02
-    m, deg = best[even]; order = score(P, k, -deg, even)[1]
+    deg = best[even][1]
     u = (math.sin(math.radians(-deg)), math.cos(math.radians(-deg)))
     q = sorted(P, key=lambda p: p[0] * KY * u[0] + p[1] * KX * u[1]); w = max(3, len(q) // 25)
     mean = lambda g: [round(sum(p[i] for p in g) / len(g), 5) for i in (0, 1)]
     a, b = mean(q[:w]), mean(q[-w:])
     far = lambda p: math.hypot(p[0] * KY - DEP[0], p[1] * KX - DEP[1])
-    if far(a) > far(b): a, b, order = b, a, order[::-1]
-    out[name] = dict(share=SHARE[name], order=[i + 1 for i in order], even=even, start=a, end=b, match=round(m, 2))
+    if far(a) > far(b): a, b = b, a
+    out[name] = dict(share=SHARE[name], start=a, end=b)
 json.dump(out, open(f'{HERE}/src/data/lines.json', 'w'), separators=(',', ':'))
-print({n: (v['match'], 'even' if v['even'] else 'share') for n, v in out.items()})
+print(len(out), 'lines')

@@ -2,8 +2,8 @@ import { DEFAULT_SPLIT_COUNTS, DriverRegistry, RouteData, SCAN_ID_MAP, ZONE_NAME
 import { LINES } from './config';
 
 /**
- * NB 的规则：一条线从起点到终点排成一串号（1、2、3…），再按号段切给司机。
- * 这里负责两件事：每个人拿多少单、号段怎么接，才最贴近原来的分区。
+ * NB 的规则：一条线先框成几个区，改名 33014-1NB、33014-2NB…，应用后从 1 区到最后一区连续编号。
+ * 所以号段永远按区号 1、2、3 接，和起点在哪头无关。框好之前每区单数只能估，框好后把 NB 的号段填回来。
  */
 
 export const baseOf = (routeNum: string) => routeNum.split('-')[0].trim();
@@ -21,14 +21,11 @@ export function lineInfo(base: string, rows: RouteData[]) {
   return { k, info: LINES[`${base}-${k}`] };
 }
 
-/** 一条线的行，按 NB 从起点到终点的次序排。剪给中介的 .1 紧跟在原来那段后面 */
-export function sequenceRows(base: string, rows: RouteData[]): RouteData[] {
-  const { info } = lineInfo(base, rows);
+/** 一条线的行，按区号 1、2、3 排，和 NB 的编号一致。剪给中介的 .1 紧跟在原来那段后面 */
+export function sequenceRows(rows: RouteData[]): RouteData[] {
   const rank = (r: RouteData): [number, number] => {
     const p = parseRouteNum(r.routeNum);
-    if (!p) return [999, 0];
-    const at = info ? info.order.indexOf(p.zone) : p.zone;
-    return [at < 0 ? 900 + p.zone : at, p.cut];
+    return p ? [p.zone, p.cut] : [999, 0];
   };
   return rows.map((r, i) => ({ r, i, k: rank(r) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i).map(x => x.r);
 }
@@ -42,7 +39,7 @@ export function buildLines(routes: RouteData[]): Line[] {
   for (const r of routes) (map[baseOf(r.routeNum)] ??= []).push(r);
   return Object.keys(map).sort().map(base => {
     let at = 1;
-    const rows = sequenceRows(base, map[base]).map(row => {
+    const rows = sequenceRows(map[base]).map(row => {
       const n = Number(row.orderVolume) || 0, start = at;
       at += n;
       return { row, start, end: at - 1 };
@@ -52,26 +49,54 @@ export function buildLines(routes: RouteData[]): Line[] {
 }
 
 export const rangeText = (r: { start: number; end: number }) => (r.end < r.start ? '0' : `${r.start}-${r.end}`);
-export function rangeMap(routes: RouteData[]): Record<string, string> {
-  return Object.fromEntries(buildLines(routes).flatMap(l => l.rows.map(r => [r.row.id, rangeText(r)])));
-}
 
-/** NB 里的一个「区域」。号段挨着、司机又相同的几行合成一个，少切一刀 */
-export interface Segment { driverId: string; hold: boolean; start: number; end: number; count: number; rows: RouteData[] }
-export function segments(line: Line): Segment[] {
-  const out: Segment[] = [];
-  for (const { row, start, end } of line.rows) {
-    if (end < start) continue;
-    const last = out[out.length - 1];
-    const id = row.driverId || '', hold = !!row.isHold;
-    if (last && ((hold && last.hold) || (!hold && !last.hold && id && last.driverId === id))) {
-      last.end = end; last.count += end - start + 1; last.rows.push(row);
-    } else out.push({ driverId: id, hold, start, end, count: end - start + 1, rows: [row] });
+export interface Zone { zone: number; name: string; start: number; end: number; rows: Ranged[] }
+/** 一条线的区。剪出去的 .1 还在原来的区里 */
+export function zonesOf(line: Line): Zone[] {
+  const out: Zone[] = [];
+  for (const r of line.rows) {
+    const zone = parseRouteNum(r.row.routeNum)?.zone ?? out.length + 1, last = out[out.length - 1];
+    if (last?.zone === zone) { last.end = r.end; last.rows.push(r); }
+    else out.push({ zone, name: `${line.base}-${zone}NB`, start: r.start, end: r.end, rows: [r] });
   }
   return out;
 }
-/** 每段差不超过 1 单 = NB「自动划分」点一下就能切出来 */
-export const isEven = (s: Segment[]) => s.length > 0 && Math.max(...s.map(x => x.count)) - Math.min(...s.map(x => x.count)) <= 1;
+/** 号段是不是照 NB 核对过。只有一个区的线从 1 到最后，不用核对；单数一变就自动失效 */
+export function isChecked(line: Line): boolean {
+  const zs = zonesOf(line);
+  return zs.length <= 1 || zs.every(z => z.rows.every(r => r.row.nbRange === rangeText(z)));
+}
+/** 给人看的号段：没核对过的前面加 ≈ */
+export const rangeLabel = (line: Line, r: Ranged) => (isChecked(line) ? '' : '≈') + rangeText(r);
+export function rangeMap(routes: RouteData[]): Record<string, string> {
+  return Object.fromEntries(buildLines(routes).flatMap(l => l.rows.map(r => [r.row.id, rangeLabel(l, r)])));
+}
+
+export type Patches = Record<string, Partial<RouteData>>;
+/** 把 NB 里看到的号段 "1-116, 117-233, 234-349" 填回来。对不上就说明原因，不猜 */
+export function applyNbRanges(line: Line, text: string): { patches: Patches; total: number } | { error: string } {
+  const zs = zonesOf(line);
+  const got = [...text.matchAll(/(\d+)\s*[-–—~]\s*(\d+)/g)].map(m => [+m[1], +m[2]]);
+  if (got.length !== zs.length) return { error: `这条线有 ${zs.length} 个区，要填 ${zs.length} 段，现在是 ${got.length} 段` };
+  let at = 1;
+  for (const [a, b] of got) {
+    if (a !== at || b < a) return { error: `号段要从 1 开始连着，${a}-${b} 这里应该从 ${at} 开始` };
+    at = b + 1;
+  }
+  const patches: Patches = {};
+  for (const [i, z] of zs.entries()) {
+    const [a, b] = got[i], [main, ...cuts] = z.rows, rest = b - a + 1 - cuts.reduce((n, r) => n + r.row.orderVolume, 0);
+    if (rest < 1) return { error: `${z.name} 只有 ${b - a + 1} 单，比剪出去的还少，先去 Editor 改剪单` };
+    for (const r of z.rows) patches[r.row.id] = { nbRange: `${a}-${b}` };
+    patches[main.row.id].orderVolume = rest;
+  }
+  return { patches, total: at - 1 };
+}
+
+/** 要派的一段。同一个人拿两个区也分开，因为 NB 里是两个区域 */
+export interface Segment { driverId: string; hold: boolean; start: number; end: number; count: number; row: RouteData; zone: string }
+export const segments = (line: Line): Segment[] => zonesOf(line).flatMap(z => z.rows.filter(r => r.end >= r.start)
+  .map(({ row, start, end }) => ({ driverId: row.driverId || '', hold: !!row.isHold, start, end, count: end - start + 1, row, zone: z.name })));
 
 /** 按权重把 total 拆成整数，加起来一定等于 total */
 export function allot(total: number, weights: number[]): number[] {
@@ -81,21 +106,6 @@ export function allot(total: number, weights: number[]): number[] {
   let left = total - out.reduce((a, b) => a + b, 0);
   for (const i of raw.map((x, i) => [x - out[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(x => x[1])) if (left-- > 0) out[i]++;
   return out;
-}
-
-/** 均分时，多出来的那一单放在前面的段 */
-export function evenVolumes(line: Line): Record<string, number> {
-  const parts = allot(line.total, line.rows.map(() => 1));
-  return Object.fromEntries(line.rows.map((r, i) => [r.row.id, parts[i]]));
-}
-/** 恢复成按原区比例。有剪出去的段时不动，避免把谈好的数改掉 */
-export function shareVolumes(line: Line, learned: Record<string, number[]> = {}): Record<string, number> | null {
-  const { k, info } = lineInfo(line.base, line.rows.map(r => r.row));
-  const share = learned[`${line.base}-${k}`] ?? info?.share;
-  const zones = line.rows.map(r => parseRouteNum(r.row.routeNum));
-  if (!share || line.rows.length !== k || zones.some(z => !z || z.cut || !share[z.zone - 1])) return null;
-  const parts = allot(line.total, zones.map(z => share[z!.zone - 1]));
-  return Object.fromEntries(line.rows.map((r, i) => [r.row.id, parts[i]]));
 }
 
 export interface LineInput { total: number; k: number }
@@ -115,12 +125,7 @@ export function buildFromTotals(totals: Totals, date: string, learned: Record<st
     let vols: number[];
     const ex = exact[name];
     if (ex && ex.reduce((a, b) => a + b, 0) === total) vols = ex;
-    else if (info && !info.even) vols = allot(total, learned[name] ?? info.share);
-    else {
-      const order = info?.order ?? Array.from({ length: k }, (_, i) => i + 1);
-      const parts = allot(total, order.map(() => 1));
-      vols = []; order.forEach((z, i) => { vols[z - 1] = parts[i]; });
-    }
+    else vols = allot(total, learned[name] ?? info?.share ?? Array(k).fill(1));
     vols.forEach((orderVolume, i) => {
       const routeNum = `${name}-${i + 1}`;
       out.push({

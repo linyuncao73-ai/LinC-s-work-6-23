@@ -11,13 +11,7 @@ export const ROUTES = Object.keys(ROUTE_RINGS).sort();
 export interface LineInfo {
   /** 每个子区通常占整条线的比例 */
   share: number[];
-  /** 从起点到终点，依次经过哪个子区（从 1 数） */
-  order: number[];
-  /** 均分和按比例切差不多，默认用均分（NB 里点一下就好） */
-  even: boolean;
   start: LatLng; end: LatLng;
-  /** 切完大约有多少件还在原来的分区里 */
-  match: number;
 }
 export const LINES = lines as unknown as Record<string, LineInfo>;
 
