@@ -4,8 +4,10 @@ import { DRIVER_MAX_CAPACITIES } from '../types';
 import { FAR, LINES, ROUTE_NAMES, TEMPLATES } from '../core/config';
 import { applyNbRanges, buildLines, defaultK, isChecked, isConfirmed, lineInfo, nbDriver, rangeText, segments, zonesOf, type Line, type Patches, type Segment } from '../core/nb';
 import { assignList, assignState, shownInNb, type LineResult } from '../core/nbTable';
+import { otherBookmark } from '../bookmarklet';
 import { t } from '../i18n';
 import MapView, { COLORS } from '../MapView';
+import OldBookmark from './OldBookmark';
 
 interface Props {
   routes: RouteData[]; registry: DriverRegistry; off: Set<string>; batchId: string;
@@ -53,6 +55,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [rangeError, setRangeError] = useState('');
   const [report, setReport] = useState<LineResult[] | 'bad' | null>(null);
+  const [oldBookmark, setOldBookmark] = useState(false);
   useEffect(() => { try { localStorage.setItem('nb_steps2', JSON.stringify(progress)); } catch { /* 存不了就只在本页有效 */ } }, [progress]);
 
   const info = useMemo(() => lines.map(line => {
@@ -62,11 +65,12 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
     segs.forEach(s => { if (!s.hold && s.driverId) sum[s.driverId] = (sum[s.driverId] ?? 0) + s.count; });
     const issues = segs.flatMap((s, i) => {
       const nb = idOf(s, registry), name = s.row.driverName || s.driverId;
-      if (states[i] === 'extra') return [t(`${s.zone} 是 HOLD，NB 里却派给了 ${s.row.nbAssigned}`, `${s.zone} is on hold but NB has it assigned to ${s.row.nbAssigned}`)];
+      if (states[i] === 'extra') { const who = s.row.nbAssigned!.startsWith('?') ? '' : ` ${s.row.nbAssigned}`; return [t(`${s.zone} 是 HOLD，NB 里却派掉了${who}`, `${s.zone} is on hold but assigned in NB${who && `:${who}`}`)]; }
       if (s.hold) return [];
       if (!s.driverId) return [t(`${s.zone} 还没定谁跑`, `${s.zone} has no driver`)];
       const cap = registry[s.driverId]?.maxCapacity ?? DRIVER_MAX_CAPACITIES[s.driverId], wrong = states[i] === 'wrong' && (!nb.team || s.row.nbAssigned);
       return [
+        ...(states[i] === 'unsure' ? [t(`${rangeText(s)} 在 NB 里派掉了，看不出是谁的。去 NB 右边「司机」里看`, `${rangeText(s)} is assigned in NB, but it is not clear to whom. Look in the 「司机」 (drivers) tab in NB`)] : []),
         ...(wrong ? [s.row.nbAssigned!.startsWith('?') ? t(`${rangeText(s)} 在 NB 里没派完整，或者派给了几个人`, `${rangeText(s)} is only partly assigned in NB, or split between drivers`) : t(`${rangeText(s)} 在 NB 里派的是 ${s.row.nbAssigned}，这里是 ${nb.team ? s.row.driverGroup : `${nb.id} ${name}`}`, `${rangeText(s)} is assigned to ${s.row.nbAssigned} in NB, but it should be ${nb.team ? s.row.driverGroup : `${nb.id} ${name}`}`)] : []),
         ...(nb.id ? [] : [t(`${name} 没有 NB 号`, `${name} has no NB ID`)]),
         ...(off.has(s.driverId) ? [t(`${name} 休息`, `${name} is off`)] : []),
@@ -79,7 +83,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
     return { line, items, segs, states, checked, issues, waiting, done, stale: clicked.size > 0 && [...clicked].some(k => !items.some(i => i.key === k)) && items.some(i => !i.done) };
   }), [lines, registry, off, progress]);
 
-  const paste = (text: string) => { const r = onTable(text); setReport(r === null ? 'bad' : r.length ? r : null); };
+  const paste = (text: string) => { const r = onTable(text); setOldBookmark(otherBookmark(text)); setReport(r === null ? 'bad' : r.length ? r : null); };
   const tally = info.flatMap(x => x.states.filter((_, i) => !x.segs[i].hold));
   const count = (s: string) => tally.filter(x => x === s).length;
   const notes = Array.isArray(report) ? report.filter(r => r.note) : [], good = Array.isArray(report) ? report.filter(r => r.kind !== 'bad').length : 0;
@@ -101,10 +105,11 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
         <p className="mt-0.5 text-sm text-slate-600">{t('复制后去 NB，贴进书签的「派司机」，一段一段点「选中」。', 'Copy it, paste it into "Assign drivers" in the bookmark panel, then press "Tick" one by one.')}</p>
         <button onClick={() => copy(list.text, 'list')} disabled={!list.count} className="mt-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-700 disabled:opacity-40">{copied === 'list' ? t('已复制 ✓', 'Copied ✓') : list.count ? t(`复制派单表（${list.count} 段能派）`, `Copy assign list (${list.count} ready)`) : t('现在没有能派的', 'Nothing ready to assign')}</button>
       </div>
+      {oldBookmark && <OldBookmark className="rounded-xl border px-4 py-3 text-sm font-bold md:col-span-2" />}
       {report === 'bad' && <p role="alert" className="text-sm font-bold text-red-700 md:col-span-2">{t('这不是号段表。在 NB 点书签，先「读号段」，再「复制号段表」。', 'This is not the ranges table. In NB click the bookmark, "Read ranges", then "Copy ranges".')}</p>}
       {Array.isArray(report) && (
         <div role="status" className="text-sm text-slate-800 md:col-span-2">
-          <p className="font-bold text-teal-800">{t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} lines. `)}{count('ok') + count('wrong') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}，还没派 ${count('none')} 段。`, `In NB: ${count('ok')} assigned right${count('wrong') ? `, ${count('wrong')} wrong` : ''}, ${count('none')} not assigned yet.`)}</p>
+          <p className="font-bold text-teal-800">{t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} lines. `)}{count('ok') + count('wrong') + count('unsure') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, `In NB: ${count('ok')} assigned right${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
           {notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
         </div>
       )}
@@ -135,7 +140,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
   const status = (i: number) => {
     const s = segs[i], st = cur.states[i];
     if (s.hold) return st === 'extra' ? <b className="text-red-700">{t('HOLD 却派了', 'assigned, but on hold')}</b> : <span className="text-slate-600">HOLD</span>;
-    return st === 'ok' ? <b className="text-teal-800">{t('✓ 派对了', '✓ right')}</b> : st === 'wrong' ? <b className="text-red-700">{s.row.nbAssigned!.startsWith('?') ? t('没派完整', 'partly') : s.row.nbAssigned}</b> : st === 'none' ? <span className="text-slate-600">{t('还没派', 'not yet')}</span> : null;
+    return st === 'ok' ? <b className="text-teal-800">{t('✓ 派对了', '✓ right')}</b> : st === 'wrong' ? <b className="text-red-700">{s.row.nbAssigned!.startsWith('?') ? t('没派完整', 'partly') : s.row.nbAssigned}</b> : st === 'unsure' ? <b className="text-amber-900">{t('派了，不知道是谁', 'assigned, not clear')}</b> : st === 'none' ? <span className="text-slate-600">{t('还没派', 'not yet')}</span> : null;
   };
   const big = 'w-full rounded-2xl px-6 py-5 text-left text-xl font-black';
 

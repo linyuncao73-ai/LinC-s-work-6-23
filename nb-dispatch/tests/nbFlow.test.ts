@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asCorrection, groupMessages } from '../src/core/message';
-import { applyNbTable, assignedIn, assignList, assignState, isNbTable, parseNbTable } from '../src/core/nbTable';
+import { applyNbTable, assignedIn, assignList, assignState, isNbTable, parseNbTable, placeDrivers } from '../src/core/nbTable';
 import { buildFromTotals, buildLines, isChecked, driverFields } from '../src/core/nb';
 import { INITIAL_DRIVER_REGISTRY as reg, PLACEHOLDER_MAPPING, type RouteData } from '../src/types';
 
@@ -114,6 +114,59 @@ describe('派完核对', () => {
     const { routes } = apply(start({ '33014': { total: 349, k: 3 } }), '33014\t33014-1NB\t1-116\t116\t90008\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t90020\t');
     expect(assignState(routes[2], reg)).toBe('ok');
     expect(assignState({ ...routes[2], ...driverFields('90021', reg) }, reg)).toBe('wrong');
+  });
+});
+
+describe('派掉的单只有「司机」面板的单数时', () => {
+  const row = (n: number, want = '', team = 'Company') => ({ n, want, team });
+  it('网站上排的人，单数对得上就是他；同样多的单，先信网站', () => {
+    expect(placeDrivers([row(116, '90008'), row(117, '90010'), row(116, '90020')], [{ id: '90020', n: 116 }, { id: '90008', n: 116 }, { id: '90010', n: 117 }])).toEqual(['90008', '90010', '90020']);
+    // 一个人拿两段，隔开的也认
+    expect(placeDrivers([row(50, '90007'), row(60, '90011'), row(40, '90007')], [{ id: '90007', n: 90 }, { id: '90011', n: 60 }])).toEqual(['90007', '90011', '90007']);
+  });
+  it('中介还没报、NB 里已经手动派了：单数只有一种对法就对上', () => {
+    expect(placeDrivers([row(143, '', 'Alawi'), row(159, '', 'Parfait')], [{ id: '90017003', n: 159 }, { id: '90002001', n: 143 }])).toEqual(['90002001', '90017003']);
+    expect(placeDrivers([row(143, '', 'Alawi'), row(159, '', 'Parfait')], [{ id: '90002001', n: 302 }])).toEqual(['90002001', '90002001']); // 一个人全拿了
+    expect(placeDrivers([row(100, '', 'Alawi'), row(100, '', 'Chris')], [{ id: '90003002', n: 100 }, { id: '90002001', n: 100 }])).toEqual(['90002001', '90003002']); // 一样多，各归各家
+  });
+  it('派错了人，也对得出来', () => {
+    expect(placeDrivers([row(70, '90002007', 'Alawi'), row(66, '', 'Chris')], [{ id: '90003', n: 70 }, { id: '90003002', n: 66 }])).toEqual(['90003', '90003002']);
+  });
+  it('分不出来就不猜', () => {
+    expect(placeDrivers([row(100, '', 'Kaneza'), row(100, '', 'Kaneza')], [{ id: '90001002', n: 100 }, { id: '90001003', n: 100 }])).toEqual(['?', '?']);
+    expect(placeDrivers([row(116, '90008'), row(117, '90010')], [{ id: '90021', n: 130 }, { id: '90022', n: 103 }])).toEqual(['?', '?']);
+    expect(placeDrivers([row(116, '90008'), row(117, '90010')], [])).toEqual(['?', '?']); // 面板没读到
+    // 三段一样多，一个人连着拿两段：中间那段一定是他，两头分不出
+    expect(placeDrivers([row(100, '', 'Kaneza'), row(100, '', 'Kaneza'), row(100, '', 'Kaneza')], [{ id: '90001002', n: 200 }, { id: '90001003', n: 100 }])).toEqual(['?', '90001002', '?']);
+  });
+  it('整条派完：号段还是原来的，每段都打勾，中介报的人补上名册', () => {
+    const board = apply(start({ '33014': { total: 349, k: 3 }, '33018': { total: 302, k: 2 } }), `33014\t33014-1NB\t1-116\t116\t\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t\n${T18}`).routes
+      .map(r => (r.routeNum === '33014-3-2' ? { ...r, ...driverFields('90004001', reg) } : r));
+    const { routes, results } = apply(board, '33014\t-\t1-349\t349\t?\t\n33014\t@\t90004001\t117\n33014\t@\t90008\t116\n33014\t@\t90020\t116\n33018\t33018-1NB\t1-143\t143\t?\t\n33018\t33018-2NB\t144-302\t159\t?\t\n33018\t@\t90002001\t143\n33018\t@\t90017003\t159');
+    expect(results).toEqual([{ base: '33014', kind: 'ranges', note: '' }, { base: '33018', kind: 'ranges', note: '' }]);
+    expect(routes.map(r => [r.orderVolume, r.nbAssigned, assignState(r, reg)])).toEqual([[116, '90008', 'ok'], [117, '90004001', 'ok'], [116, '90020', 'ok'], [143, '90002001', 'ok'], [159, '90017003', 'ok']]);
+    expect(buildLines(routes).every(isChecked)).toBe(true);
+  });
+  it('只派了一部分：派掉的对上，没派的还是没派；对不上的说出来，不进派单表', () => {
+    const board = apply(start({ '33014': { total: 349, k: 3 } }), '33014\t33014-1NB\t1-116\t116\t\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t').routes;
+    const part = apply(board, '33014\t-\t1-116\t116\t?\t\n33014\t-\t117-349\t233\t\tK2J\n33014\t@\t90008\t116');
+    expect(part.routes.map(r => assignState(r, reg))).toEqual(['ok', 'none', 'none']);
+    const odd = apply(board, '33014\t33014-1NB\t1-116\t116\t?\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t\n33014\t@\t90021\t60\n33014\t@\t90022\t56');
+    expect(odd.routes.map(r => assignState(r, reg))).toEqual(['unsure', 'none', 'none']); expect(odd.results[0].note).toMatch(/90021 拿了 60 单、90022 拿了 56 单，和号段对不上/);
+    expect(assignList(odd.routes, reg, new Set(), info.batchId).text).not.toMatch(/1-116/);
+  });
+  it('网站没有核对过的号段，或总数变了：不套，说明原因', () => {
+    const gone = '33018\t-\t1-302\t302\t?\t\n33018\t@\t90002001\t302', fresh = start({ '33018': { total: 302, k: 2 } });
+    for (const [routes, why] of [[fresh, /不知道每个区的号段/], [[], /不知道每个区的号段/], [apply(fresh, T18.replace('144-302\t159', '144-300\t157')).routes, /NB 里排了 302 单，网站上的号段一共 300 单/]] as const) {
+      const r = apply(routes as RouteData[], gone); expect(r.results[0]).toMatchObject({ kind: 'bad' }); expect(r.results[0].note).toMatch(why); expect(r.routes).toEqual(routes);
+    }
+    // 只有一个人跑的线不用圈区，总数照 NB 的
+    const one = apply(start({ '33017': { total: 120, k: 1 } }), '33017\t-\t1-121\t121\t?\t\n33017\t@\t90004002\t121');
+    expect(one.routes.map(r => [r.orderVolume, r.nbAssigned])).toEqual([[121, '90004002']]);
+  });
+  it('HOLD 的线被派掉了，照样报出来', () => {
+    const board = apply(start({ '33018': { total: 302, k: 2 } }), T18).routes.map(r => (r.routeNum === '33018-2-1' ? { ...r, isHold: true } : r));
+    expect(apply(board, '33018\t33018-1NB\t1-143\t143\t?\t\n33018\t33018-2NB\t144-302\t159\t\t').routes.map(r => assignState(r, reg))).toEqual(['extra', 'none']);
   });
 });
 

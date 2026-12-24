@@ -11,12 +11,28 @@ const NBCore = (() => {
     for (let i = 0; i < k; i++) { const c = Math.floor(n / k) + (i < n % k ? 1 : 0); if (c) out.push([at, at + c - 1]); at += c; }
     return out;
   };
-  /** 排单号必须正好是 1..n。断号、重号都列出来 */
-  const checkNumbers = nums => {
+  /** 排单号必须正好是 1..n；有单派掉了，空着的号要正好和派掉的一样多。断号、重号都列出来 */
+  const checkNumbers = (nums, n = 0, gone = 0) => {
     const v = [...nums].sort((a, b) => a - b), have = new Set(v), miss = [];
-    for (let i = 1; i <= (v[v.length - 1] || 0); i++) if (!have.has(i)) miss.push(i);
+    for (let i = 1; i <= Math.max(n, v[v.length - 1] || 0); i++) if (!have.has(i)) miss.push(i);
     const dup = v.filter((x, i) => i && x === v[i - 1]);
-    return { ok: v.length > 0 && !dup.length && !miss.length, dup, miss };
+    return { ok: v.length > 0 && !dup.length && miss.length === gone, dup, miss };
+  };
+  /** 派掉的单不在「区域」里了，空着的号就是它们。jobs 是书签看着派完的那几段，知道是谁；别的先记 ? */
+  const withGone = (items, n, jobs = []) => {
+    const at = new Map(items.map(i => [i.n, i])), who = x => jobs.find(j => x >= j.from && x <= j.to)?.got || '?';
+    return Array.from({ length: n }, (_, i) => at.get(i + 1) || { n: i + 1, driver: who(i + 1), fsa: '', gone: true });
+  };
+  /** 派完又在 NB 里换过人的，书签记的就不对了：单数超过「司机」面板的，退回 ? */
+  const dropStale = (items, drivers) => {
+    const n = {}, max = Object.fromEntries(drivers.map(d => [d.id, d.n])); items.forEach(i => { n[i.driver] = (n[i.driver] || 0) + 1; });
+    return items.map(i => (i.gone && n[i.driver] > (max[i.driver] || 0) ? { ...i, driver: '?' } : i));
+  };
+  /** 「司机」面板 → 每条线谁拿了几单 */
+  const tallyDrivers = list => {
+    const m = new Map();
+    for (const d of list) for (const p of [].concat(d.driverRoutePlans || [])) for (const o of p.customerOrders || []) if (/^33\d{3}$/.test(o.routeNumber)) { const k = `${o.routeNumber} ${d.driverNum}`; m.set(k, (m.get(k) || 0) + 1); }
+    return [...m].map(([k, n]) => ({ no: k.slice(0, 5), id: k.slice(6), n })).sort((a, b) => a.no - b.no || a.id - b.id);
   };
 
   const inRing = (x, y, r) => {
@@ -46,25 +62,25 @@ const NBCore = (() => {
     return { cuts, match: known ? best[n] / known : 0 };
   };
 
-  /** items: [{n, driver, fsa}]，号码已确认连续。区里中途换过司机就再分一行，区号不变 */
+  /** items: [{n, driver, fsa}]，号码已确认连续。区里中途换过司机就再分一行，区号不变。不知道切点（cuts 空）时只按派没派、派给谁分行，区写 - */
   const rowsOf = (line, items, cuts) => {
-    const it = [...items].sort((a, b) => a.n - b.n), n = it.length, starts = new Set(cuts.map(c => c[0]));
+    const it = [...items].sort((a, b) => a.n - b.n), n = it.length, starts = new Set([1, ...cuts.map(c => c[0])]);
     for (let i = 1; i < n; i++) if ((it[i].driver || '') !== (it[i - 1].driver || '')) starts.add(i + 1);
     const s = [...starts].sort((a, b) => a - b);
     return s.map((from, i) => {
       const to = (s[i + 1] || n + 1) - 1, part = it.slice(from - 1, to), f = {};
       part.forEach(o => { if (o.fsa) f[o.fsa] = (f[o.fsa] || 0) + 1; });
-      return { zone: `${line}-${cuts.findIndex(c => from >= c[0] && from <= c[1]) + 1}NB`, from, to, n: to - from + 1, driver: part[0].driver || '', fsa: Object.entries(f).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]) };
+      return { zone: cuts.length ? `${line}-${cuts.findIndex(c => from >= c[0] && from <= c[1]) + 1}NB` : '-', from, to, n: to - from + 1, driver: part[0].driver || '', fsa: Object.entries(f).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]) };
     });
   };
-  /** 粘到网站的两种表 */
-  const totalsText = (batch, lines) => [`NB单量\t${batch}`, ...lines.map(l => `${l.no}\t${l.total}`)].join('\n');
-  const rangesText = (batch, lines) => [`NB号段\t${batch}`, '线\t区\t号段\t单量\t已派司机\t邮编',
-    ...lines.flatMap(l => (l.rows.length ? l.rows.map(r => [l.no, r.zone, `${r.from}-${r.to}`, r.n, r.driver, r.fsa.join(' ')].join('\t')) : []).concat(l.note ? [`${l.no}\t!\t${l.note}`] : []))].join('\n');
+  /** 粘到网站的两种表。第一行带版本，网站看得出是不是旧书签。第二格是 @ 的，是「司机」面板上谁拿了几单；是 ! 的，是说明 */
+  const totalsText = (batch, lines, ver) => [`NB单量\t${batch}\t书签 ${ver}`, ...lines.map(l => `${l.no}\t${l.total}`)].join('\n');
+  const rangesText = (batch, lines, ver) => [`NB号段\t${batch}\t书签 ${ver}`, '线\t区\t号段\t单量\t已派司机\t邮编',
+    ...lines.flatMap(l => [...l.rows.map(r => [l.no, r.zone, `${r.from}-${r.to}`, r.n, r.driver, r.fsa.join(' ')].join('\t')), ...(l.drivers || []).map(d => `${l.no}\t@\t${d.id}\t${d.n}`), ...(l.note ? [`${l.no}\t!\t${l.note}`] : [])])].join('\n');
   /** 网站复制来的派单表：线 号段 司机号 名字 */
   const parseJobs = text => {
     const ls = String(text).replace(/\r/g, '').split('\n').map(l => l.split('\t')), head = ls.find(l => l[0].trim() === 'NB派单'); if (!head) return null;
     return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), state: '' }] : []; }) };
   };
-  return { cutsFit, parseCuts, evenCuts, checkNumbers, inRing, inferCuts, rowsOf, totalsText, rangesText, parseJobs };
+  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, totalsText, rangesText, parseJobs };
 })();

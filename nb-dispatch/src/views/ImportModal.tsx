@@ -2,8 +2,10 @@ import { useMemo, useRef, useState } from 'react';
 import { ROUTES, ROUTE_NAMES } from '../core/config';
 import { defaultK, parseLineTotals, type Totals } from '../core/nb';
 import { isNbTable } from '../core/nbTable';
+import { otherBookmark } from '../bookmarklet';
 import { findBatch } from '../types';
 import { t } from '../i18n';
+import OldBookmark from './OldBookmark';
 
 export interface Prefill { totals: Record<string, number>; exact?: Record<string, number[]>; notes?: string[] }
 interface Props {
@@ -11,10 +13,11 @@ interface Props {
   error: string;
   /** 现在该排哪天的班 */
   shift: string;
-  /** 这天的表已经有了，这次只是更新单数 */
-  updating: boolean;
-  /** 表上每条线现在分几段。更新单量时照用，不然段数变了司机会被冲掉 */
-  zonesNow: Record<string, number>;
+  /**
+   * 正在用的表，没有就是 null。贴的是同一批，就只更新单数。
+   * day 是它本来哪天的，date 是顺延后哪天上班；zones 是每条线现在分几段，更新时照用，不然段数变了司机会被冲掉
+   */
+  board: { day: string; date: string; zones: Record<string, number> } | null;
   onClose: () => void;
   /** 粘的是旧系统的表（带子区号段）→ 走原来的导入 */
   onImportUni: (text: string) => void;
@@ -25,7 +28,7 @@ interface Props {
 }
 const UNI = /\d+-\d+\(\s*33\d{3}-\d/;
 
-export default function ImportModal({ prefill, error, shift, updating, zonesNow, onClose, onImportUni, onCreate, onTable, onFile }: Props) {
+export default function ImportModal({ prefill, error, shift, board, onClose, onImportUni, onCreate, onTable, onFile }: Props) {
   const [text, setText] = useState('');
   const [totals, setTotals] = useState<Record<string, number>>(prefill?.totals ?? {});
   const [ks, setKs] = useState<Record<string, number>>({});
@@ -36,6 +39,7 @@ export default function ImportModal({ prefill, error, shift, updating, zonesNow,
   const file = useRef<HTMLInputElement>(null);
 
   const isUni = UNI.test(text), isRanges = isNbTable(text), plain = !isUni && !isRanges, batch = findBatch(text);
+  const same = board && (!batch || batch.date === board.day) ? board : null, updating = !!same, date = same?.date ?? shift;
   const read = useMemo(() => (plain ? parseLineTotals(text) : {}), [text, plain]);
   const onText = (v: string) => {
     setText(v); setExact({}); setNotes([]);
@@ -50,7 +54,7 @@ export default function ImportModal({ prefill, error, shift, updating, zonesNow,
     } catch (e: any) { setFileError(e.message || t('这个文件读不了', 'Could not read this file')); }
     setBusy(false);
   };
-  const kOf = (r: string) => ks[r] ?? zonesNow[r] ?? defaultK(r);
+  const kOf = (r: string) => ks[r] ?? same?.zones[r] ?? defaultK(r);
   const sum = ROUTES.reduce((s, r) => s + (totals[r] || 0), 0);
   const count = ROUTES.filter(r => totals[r] > 0).length;
   const go = () => {
@@ -65,7 +69,7 @@ export default function ImportModal({ prefill, error, shift, updating, zonesNow,
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose}></div>
       <div role="dialog" aria-label={t('粘贴单量', 'Paste volumes')} className="relative flex max-h-[92vh] w-full max-w-4xl flex-col rounded-3xl border border-slate-100 bg-white shadow-2xl">
         <div className="flex-shrink-0 border-b border-slate-100 p-6">
-          <h3 className="text-xl font-black text-slate-800">{updating ? t(`更新 ${shift} 的单量`, `Update volumes for ${shift}`) : t(`${shift} 的单量`, `Volumes for ${shift}`)}</h3>
+          <h3 className="text-xl font-black text-slate-800">{updating ? t(`更新 ${date} 的单量`, `Update volumes for ${date}`) : t(`${date} 的单量`, `Volumes for ${date}`)}</h3>
           <p className="mt-1 text-sm text-slate-600">{t('在 NB「路径规划」点书签「NB 排线助手」→「复制单量」，粘到下面。没有书签就照着 NB 在格子里打数。', 'In NB 「路径规划」 click the "NB helper" bookmark → "Copy volumes", then paste below. Without the bookmark, type the numbers from NB into the boxes.')}{updating && t('司机不会动，只换单数。', ' Drivers stay as they are. Only the numbers change.')}</p>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
@@ -77,7 +81,8 @@ export default function ImportModal({ prefill, error, shift, updating, zonesNow,
           {isRanges ? <p className={`${note} border-teal-200 bg-teal-50 text-teal-900`}>{t('这是号段表，里面有每个区的真实单数。点「用号段表」，号段一次填好。', 'This is the ranges table with the real numbers for each zone. Press "Use the ranges" to fill them all in.')}</p>
             : isUni ? <p className={`${note} border-teal-200 bg-teal-50 text-teal-900`}>{t('这是旧系统的表，直接用里面每个区的单数。', 'This is a table from the old system. The numbers for each zone are used as they are.')}</p>
             : text.trim() && !Object.keys(read).length ? <p className={`${note} border-amber-200 bg-amber-50 text-amber-900`}>{t('没认出线号（33014 这种）。重新复制，或者直接在下面打数。', 'No route numbers (like 33014) found. Copy again, or type the numbers below.')}</p> : null}
-          {batch && batch.date !== shift && <p role="alert" className={`${note} border-red-200 bg-red-50 text-red-800`}>{t(`批次 ${batch.batchId} 是 ${batch.date} 的班，现在该排的是 ${shift}。回 NB 看看批次选对了没有。`, `Batch ${batch.batchId} is for ${batch.date}, but the shift to plan is ${shift}. Check that NB is on the right batch.`)}</p>}
+          {otherBookmark(text) && <OldBookmark className={note} />}
+          {batch && !same && batch.date !== shift && <p role="alert" className={`${note} border-red-200 bg-red-50 text-red-800`}>{t(`批次 ${batch.batchId} 是 ${batch.date} 的班，现在该排的是 ${shift}。回 NB 看看批次选对了没有。`, `Batch ${batch.batchId} is for ${batch.date}, but the shift to plan is ${shift}. Check that NB is on the right batch.`)}</p>}
           {(error || fileError) && <p role="alert" className="text-sm font-bold text-red-700">{error || fileError}</p>}
           {notes.map(n => <p key={n} className="text-sm text-slate-700">{n}</p>)}
           {plain && (

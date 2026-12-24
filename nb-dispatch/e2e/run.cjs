@@ -37,11 +37,11 @@ const LINES = [
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://nb.test' });
   // http://nb.test 不是安全来源，没有 navigator.clipboard：顺带测了 execCommand 那条后路
   await openNb('number'); await runBookmark(); A.match(await panel(), /没看到「区域」面板/); await click('再找一次'); await nb.waitForTimeout(100); await ctx.clock.runFor(3000); A.match(await panel(), /7 条线，1388 单，THIRD202612231200/);
-  await click('复制单量'); const totals = await clip(); A.equal(totals.split('\n')[0], 'NB单量\tTHIRD202612231200'); A.match(totals, /33014\t349\n33018\t302/); await shot(nb, '02-helper-volumes');
+  await click('复制单量'); const totals = await clip(); A.match(totals.split('\n')[0], /^NB单量\tTHIRD202612231200\t书签 \S+$/); A.match(totals, /33014\t349\n33018\t302/); await shot(nb, '02-helper-volumes');
   log('复制单量');
 
   // ---- 贴单量，生成排线
-  await site.bringToFront(); await site.getByRole('button', { name: '粘贴单量' }).click(); await paste('textarea', totals); t = await text(site); A.match(t, /7 条线，共 1388 单/); await site.locator('[aria-label="33030 分几段"]').selectOption('2'); await shot(site, '03-paste-volumes');
+  await site.bringToFront(); await site.getByRole('button', { name: '粘贴单量' }).click(); await paste('textarea', totals.replace(/\t书签.*/, '')); A.match(await text(site), /这台电脑的书签是旧的/); await site.locator('textarea').fill(''); await paste('textarea', totals); t = await text(site); A.match(t, /7 条线，共 1388 单/); A.doesNotMatch(t, /书签是旧的/); await site.locator('[aria-label="33030 分几段"]').selectOption('2'); await shot(site, '03-paste-volumes');
   await site.getByRole('button', { name: '生成排线' }).click(); t = await text(site);
   A.match(t, /12\/24\/2026 的班/); A.match(t, /THIRD202612231200/); A.match(t, /33014-1NB/); A.doesNotMatch(t, /33014-3-1/);
   // 有人休息：线变红，换人
@@ -112,18 +112,44 @@ const LINES = [
   await confirm('90008'); A.ok((await jobs()).includes('33014 1 ok')); await tick('33014', 117); await confirm('90010'); // 派完一段接着勾下一段，不用自己清
   await tick('33018', 1); await confirm('90002001'); await tick('33020', 1); await confirm('90003'); A.ok((await jobs()).some(j => j.startsWith('33020') && j.endsWith('bad'))); A.match(await panel(), /派成了 90003，应该是 90002007/); // 人派错了，马上看得出
   await nb.evaluate(() => { nb.assign('33018', 144, 302, '90017003'); });
+  // 勾好了没派，又去读号段：勾掉的收了，面板不能还写着「勾好了」（NB 一单没勾时点「分配司机」会选中全部）
+  await tick('33019', 1); A.ok((await jobs()).includes('33019 1 picked')); await nb.evaluate(() => { __nbHelper.read('33019'); }); await until(idle, '读太久'); A.ok((await jobs()).includes('33019 1 ')); A.equal(await nb.evaluate(() => nb.s.checked.length), 0); A.doesNotMatch(await panel(), /勾好了/);
   // 已经有司机的不勾；别的批次的派单表不收
   await nb.evaluate(() => nb.assign('33019', 1, 86, '90021')); await tick('33019', 1); A.match(await panel(), /已经派给 90021。要换人先问 Lin/); await nb.evaluate(() => nb.assign('33019', 1, 86, ''));
-  await nb.evaluate(() => { __nbHelper.state.jobBatch = 'THIRD202612221200'; }); await tick('33019', 1); A.match(await panel(), /派单表是 THIRD202612221200 的/);
+  await nb.evaluate(() => { __nbHelper.state.jobBatch = 'THIRD202612221200'; }); await tick('33019', 1); A.match(await panel(), /派单表是 THIRD202612221200 的/); await nb.evaluate(() => { __nbHelper.state.jobBatch = 'THIRD202612231200'; });
   log('照派单表派司机');
 
   // ---- 再读一次核对
-  await readAll(); await click('复制号段表'); const after = await clip(); A.match(after, /33014-1NB\t1-116\t116\t90008/);
-  await paste('#nb-table', after); t = await text(site); await shot(site, '12-checked', { fullPage: true });
+  await nb.evaluate(() => { clicks.length = 0; }); await readAll(); p = await panel(); await shot(nb, '12-helper-after');
+  A.deepEqual(await nb.evaluate(() => [...new Set(clicks)].filter(c => !['刷新', '查看路线', '清空', '确定清空', '结束排单并清空'].includes(c))), []); A.equal(await nb.evaluate(() => clicks.filter(c => c === '刷新').length), 1); A.equal(await nb.evaluate(() => nb.s.tab), '区域'); // 看完回到「区域」
+  A.match(p, /读好 6 条，1 条有问题/); A.match(p, /33014\s*349 单，已派 233 单[\s\S]*1-116 90008[\s\S]*117-233 90010\s*234-349\n/); A.match(p, /33018\s*302 单，已派 302 单[\s\S]*144-302 已派/); A.equal(p.match(/号码不连续/g).length, 1);
+  await click('复制号段表'); const after = await clip(); A.match(after, /33014-1NB\t1-116\t116\t90008/); A.match(after, /33014-3NB\t234-349\t116\t\t/); A.match(after, /33018-2NB\t144-302\t159\t\?\t/); A.match(after, /33018\t@\t90017003\t159/);
+  await paste('#nb-table', after); t = await text(site); await shot(site, '12-checked', { fullPage: true }); A.doesNotMatch(t, /书签是旧的/);
   A.match(t, /NB 里派对了 4 段，派错 1 段/); // Ben、Belkacemi、Adam、Parfait 的人（网站还是 TBD，照 NB 补上）对；20-1 派成了 Chris 的主号
   await site.getByRole('navigation', { name: '每条线' }).getByRole('button', { name: /33018/ }).click(); t = await text(site); A.match(t, /33018 做完了/);
   await site.getByRole('navigation', { name: '每条线' }).getByRole('button', { name: /33020/ }).click(); t = await text(site); A.match(t, /在 NB 里派的是 90003，这里是 90002007 Bilal/);
   log('派完核对');
+
+  // ---- 换一台电脑核对：没有派单表，也没记下切点，NB 里全派完了。只看得到「司机」面板上每人几单
+  const board = await site.evaluate(() => JSON.parse(localStorage.nb_dispatch_routes)), expect = Object.fromEntries(list.split('\n').slice(1).map(l => l.split('\t')).map(l => [`${l[0]} ${l[1].split('-')[0]}`, l[2]]));
+  const plan = []; for (const no of ['33014', '33018', '33019', '33020', '33025', '33026']) { let at = 1; for (const r of board.filter(r => r.routeNum.startsWith(no)).sort((a, b) => (a.routeNum < b.routeNum ? -1 : 1))) { const main = { Alawi: '90002', Chris: '90003', Parfait: '90017', Alain: '90004', Kaneza: '90001' }[r.driverGroup]; plan.push([no, at, at + r.orderVolume - 1, /^900\d{5}$/.test(r.driverId) ? r.driverId : expect[`${no} ${at}`] ?? `${main}0${10 + plan.length}`]); at += r.orderVolume; } }
+  for (const later of [true, false]) { // 派完才打开的页面；派之前就开着、一直没刷新的页面
+    await openNb('number'); await nb.evaluate(() => localStorage.clear()); await nb.evaluate(l => l.forEach(a => nb.assign(...a)), plan); await nb.evaluate(l => { if (l) nb.reopen(); nb.s.tab = '区域'; }, later); await runBookmark(); await readAll();
+    p = await panel(); A.match(p, /读好 6 条，1 条有问题/); A.doesNotMatch(p, /号段变过|没读到/); A.equal(await nb.evaluate(() => clicks.includes('刷新')), later); await click('复制号段表'); const all = await clip(); if (later) { A.match(all, /33014\t-\t1-349\t349\t\?/); A.doesNotMatch(all, /33014-1NB/); } else A.match(all, /33014-1NB\t1-116\t116\t90008/);
+    await paste('#nb-table', all); t = await text(site); A.match(t, new RegExp(`NB 里派对了 ${plan.length} 段。`)); A.match(t, /做完 6 \/ 7 条/); await shot(site, '12-all-done');
+  }
+  await site.evaluate(r => { localStorage.nb_dispatch_routes = r; }, JSON.stringify(board)); await site.reload(); log('换一台电脑核对');
+
+  // ---- 放假顺延：日期改成真正上班那天，还是这张表
+  const keep = await site.evaluate(() => JSON.parse(localStorage.nb_dispatch_routes).map(r => [r.routeNum, r.driverId, r.orderVolume]));
+  await nav('3 发群').click(); await site.getByLabel('哪天的班').fill('12/28'); t = await text(site); A.match(t, /「哪天的班」写得不对/); A.doesNotMatch(t, /现在该排/);
+  await site.getByLabel('哪天的班').fill('12/28/2026'); t = await text(site); A.doesNotMatch(t, /写得不对|现在该排/); A.match(t, /\*ALAWI\* \| 12\/28\/2026 \| THIRD202612231200/); A.match(t, /上次复制之后又改了，要重发/); await shot(site, '12-holiday', { fullPage: true });
+  dialogs.length = 0; await nav('2 NB 排单').click(); await paste('#nb-table', after); await nav('1 排司机').click(); await site.getByRole('button', { name: '粘贴单量' }).click(); await paste('textarea', totals); A.match(await text(site), /更新 12\/28\/2026 的单量/); A.doesNotMatch(await text(site), /现在该排的是/); await site.getByRole('button', { name: '更新单量' }).click();
+  t = await text(site); A.deepEqual(dialogs, []); A.match(t, /12\/28\/2026 的班/); A.doesNotMatch(t, /现在该排/); A.deepEqual(await site.evaluate(() => JSON.parse(localStorage.nb_dispatch_routes).map(r => [r.routeNum, r.driverId, r.orderVolume])), keep);
+  // 顺延期间一直是这张表；真到了 28 号晚上才提醒换
+  await ctx.clock.setFixedTime(new Date('2026-12-27T02:00:00Z')); await site.reload(); A.doesNotMatch(await text(site), /现在该排/); await ctx.clock.setFixedTime(new Date('2026-12-29T02:00:00Z')); await site.reload(); A.match(await text(site), /这张表是 12\/28\/2026 的班，现在该排 12\/29\/2026 的了/);
+  await ctx.clock.setFixedTime(new Date('2026-12-24T03:00:00Z')); await site.reload(); await nav('3 发群').click(); await site.getByLabel('哪天的班').fill('12/24/2026'); A.doesNotMatch(await text(site), /现在该排/); await nav('1 排司机').click();
+  log('放假顺延');
 
   // ---- 打印
   await nav('4 打印').click(); t = await text(site); A.match(t, /33014-1NB—90008/); A.match(t, /33014-3NB—TBD/); A.match(t, /带 ≈ 的号段还是估的：33030/); await shot(site, '13-print', { fullPage: true });
@@ -153,7 +179,7 @@ const LINES = [
     await click('复制号段表'); A.match(await clip(), want, fmt);
   }
   // 圈反了次序：1 区的号落在 2 区那片，要报出来
-  await nb.evaluate(() => { const l = nb.all.find(a => a.no === '33018'); for (const o of l.list) o.stop = (o.stop + 143) % 302; const st = __nbHelper.state; st.cuts[st.sub]['33018'] = [[1, 143], [144, 302]]; }); await nb.evaluate(() => { __nbHelper.read('33018'); });
+  await nb.evaluate(() => { const l = nb.all.find(a => a.no === '33018'); for (const o of l.list) o.stop = (o.stop + 143) % 302; const st = __nbHelper.state; (st.cuts[st.sub] ??= {})['33018'] = [[1, 143], [144, 302]]; }); await nb.evaluate(() => { __nbHelper.read('33018'); });
   for (let i = 0; i < 60; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) break; }
   A.match(await panel(), /圈的次序和分区图不一样/);
   log('司机字段和圈反');

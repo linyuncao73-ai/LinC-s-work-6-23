@@ -4,7 +4,7 @@ import { allot, applyNbRanges, buildFromTotals, buildLines, driverFields, driver
 import { assignRoutes, countZones } from '../src/core/orders';
 import { parseText } from '../src/core/importer';
 import { LINES, ROUTES, TEMPLATES } from '../src/core/config';
-import { DEFAULT_DRIVERS, DEFAULT_SPLIT_COUNTS, findBatch, getDispatchDateString, INITIAL_DRIVER_REGISTRY, PLACEHOLDER_MAPPING, type RouteData } from '../src/types';
+import { boardCovers, boardDay, DEFAULT_DRIVERS, DEFAULT_SPLIT_COUNTS, findBatch, getDispatchDateString, isDate, INITIAL_DRIVER_REGISTRY, PLACEHOLDER_MAPPING, type RouteData } from '../src/types';
 import { parsePastedDispatchTable } from '../src/services/textTableParser';
 
 const day = '12/24/2026';
@@ -237,6 +237,18 @@ describe('排的是哪天的班', () => {
     expect(findBatch('xx THIRD202612231200 yy')).toEqual({ batchId: 'THIRD202612231200', date: '12/24/2026' });
     expect(findBatch('YOWSBT20261231003')).toEqual({ batchId: 'YOWSBT20261231003', date: '01/01/2027' });
     expect(findBatch('33014 349')).toBeNull();
+  });
+  it('放假顺延改了日期，还是同一张表', () => {
+    const moved = { date: '12/28/2026', batchId: 'THIRD202612241200' };
+    expect(boardDay(moved)).toBe('12/25/2026'); expect(boardDay({ date: '12/28/2026', batchId: '', day: '12/25/2026' })).toBe('12/25/2026'); expect(boardDay({ date: '12/24/2026', batchId: '' })).toBe('12/24/2026');
+    // 12/24 晚上排好，一直到 12/28 早上都是它；28 号晚上该排 29 号的了
+    expect(['12/24/2026', '12/25/2026', '12/26/2026', '12/28/2026', '12/29/2026'].map(d => boardCovers(moved, d))).toEqual([false, true, true, true, false]);
+    expect(boardCovers({ date: '01/04/2027', batchId: 'THIRD202612311200' }, '01/02/2027')).toBe(true); // 跨年
+    // 没改过日期的，只有当天算
+    expect(['12/24/2026', '12/25/2026', '12/26/2026'].map(d => boardCovers({ date: '12/25/2026', batchId: 'THIRD202612241200' }, d))).toEqual([false, true, false]);
+    // 日期打到一半：还是原来那天的表，不会当成换了一天
+    expect(boardCovers({ date: '12/2', batchId: 'THIRD202612241200' }, '12/25/2026')).toBe(true); expect(boardCovers({ date: '12/2', batchId: 'THIRD202612241200' }, '12/26/2026')).toBe(false);
+    expect(['12/28/2026', '1/2/2027', '2026-12-28', '13/01/2026', ''].map(isDate)).toEqual([true, false, false, false, false]);
   });
 });
 

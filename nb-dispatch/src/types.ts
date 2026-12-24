@@ -34,8 +34,11 @@ export const REMOVED_DRIVER_IDS = ['26133', '6087', '13951'];
 export const REVIVED_DRIVER_IDS = ['2218'];
 
 export interface BatchInfo {
+  /** 哪天上班。放假顺延时人会改成真正上班那天 */
   date: string;
   batchId: string;
+  /** 改日期之前是哪天。没填批次号的表靠它认 */
+  day?: string;
   totalVolume?: number;
 }
 
@@ -529,6 +532,17 @@ export function getDispatchDateString(now: Date = new Date()): string {
 export function findBatch(text: string): { batchId: string; date: string } | null {
   const m = text.match(/\b(?:FIRST|SECOND|THIRD|FOURTH|FIFTH)(20\d\d)(\d\d)(\d\d)\d{4}\b/) ?? text.match(/\bYOWSBT(20\d\d)(\d\d)(\d\d)\d{3}\b/);
   return m ? { batchId: m[0], date: mdy(+m[1], +m[2], +m[3] + 1) } : null;
+}
+
+/** 这张表本来是哪天的：看批次号，不看人改过的日期。认是不是同一张表都用它 */
+export const boardDay = (b: BatchInfo): string => findBatch(b.batchId)?.date ?? b.day ?? b.date;
+const sortable = (d: string) => (isDate(d) ? d.replace(/(..)\/(..)\/(....)/, '$3$1$2') : '');
+/** 群消息里的日期写法：12/28/2026 */
+export const isDate = (d: string): boolean => /^(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\/20\d\d$/.test(d);
+/** 排 day 的班时，这张表还算不算数。顺延过的，从原来那天到上班那天都算 */
+export function boardCovers(b: BatchInfo, day: string): boolean {
+  const from = boardDay(b);
+  return day === from || (sortable(day) > sortable(from) && sortable(day) <= sortable(b.date));
 }
 
 // E-Binder types and helpers

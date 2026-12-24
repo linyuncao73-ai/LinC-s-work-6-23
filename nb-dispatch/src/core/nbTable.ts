@@ -1,10 +1,13 @@
 import type { DriverRegistry, RouteData } from '../types';
 import { findBatch } from '../types';
 import { t } from '../i18n';
-import { applyNbRanges, baseOf, buildLines, driverFields, isChecked, nbDriver, rangeText, segments, teamOfNbId, zonesOf } from './nb';
+import { applyNbRanges, baseOf, buildLines, driverFields, isChecked, nbDriver, rangeText, segments, teamOfNbId, zonesOf, type Line } from './nb';
 
-/** 书签「NB 排线助手」复制出来的号段表。每行：线 区 起-止 单量 已派司机 邮编；第二格是 ! 的是说明 */
-export interface TableLine { base: string; zones: { from: number; to: number }[]; parts: { from: number; to: number; driver: string }[]; note: string }
+/**
+ * 书签「NB 排线助手」复制出来的号段表。每行：线 区 起-止 单量 已派司机 邮编。
+ * 区写 - 的，书签不知道从哪切，只知道哪些号派掉了。第二格是 @ 的，是「司机」面板上一个人拿了几单；是 ! 的，是说明。
+ */
+export interface TableLine { base: string; zones: { from: number; to: number }[]; parts: { from: number; to: number; driver: string }[]; drivers: { id: string; n: number }[]; note: string }
 export interface NbTable { batchId: string; date: string; lines: TableLine[] }
 
 export const isNbTable = (text: string) => /(^|\n)NB号段/.test(text);
@@ -15,14 +18,16 @@ export function parseNbTable(text: string): NbTable | null {
   for (const raw of text.replace(/\r/g, '').split('\n')) {
     const c = raw.split('\t').map(x => x.trim());
     if (!/^33\d{3}$/.test(c[0])) continue;
-    const line = lines.get(c[0]) ?? { base: c[0], zones: [], parts: [], note: '' };
+    const line = lines.get(c[0]) ?? { base: c[0], zones: [], parts: [], drivers: [], note: '' };
     lines.set(c[0], line);
     if (c[1] === '!') { line.note = c[2] ?? ''; continue; }
+    if (c[1] === '@') { if (c[2] && +c[3] > 0) line.drivers.push({ id: c[2], n: +c[3] }); continue; }
     const r = c[2]?.match(/^(\d+)-(\d+)$/), z = c[1]?.match(/-(\d)NB$/);
-    if (!r || !z) continue;
-    const from = +r[1], to = +r[2], zone = +z[1];
+    if (!r || (!z && c[1] !== '-')) continue;
+    const from = +r[1], to = +r[2], zone = z ? +z[1] : 0;
     // 一个区里换过司机会分成几行，区的号段是它们合起来
-    if (zone === line.zones.length && zone > 0) line.zones[zone - 1].to = to;
+    if (!z) { /* 不知道是哪个区 */ }
+    else if (zone === line.zones.length && zone > 0) line.zones[zone - 1].to = to;
     else line.zones.push({ from, to });
     line.parts.push({ from, to, driver: c[4] ?? '' });
   }
@@ -30,10 +35,54 @@ export function parseNbTable(text: string): NbTable | null {
   return { batchId: batch?.batchId ?? '', date: batch?.date ?? '', lines: [...lines.values()] };
 }
 
-/** 一段号码在 NB 里派给了谁。'' = 没派，'?...' = 只派了一部分、派给了几个人，或号认不出 */
+/** 一段号码在 NB 里派给了谁。'' = 没派，'?' = 派掉了但看不出是谁，'?...' = 只派了一部分、派给了几个人，或号认不出 */
 export function assignedIn(from: number, to: number, parts: TableLine['parts']): string {
   const hit = parts.filter(p => p.to >= from && p.from <= to), ids = [...new Set(hit.map(p => p.driver))];
   return ids.length <= 1 ? ids[0] ?? '' : `?${ids.map(x => x || '未派').join('+')}`;
+}
+
+/**
+ * 派掉的单，NB 只在「司机」面板里写每人几单，所以按单数对回号段：一个人的单数要正好是他那几段加起来。
+ * 先信网站上排的人；剩下的把各种对法都试一遍，能对上的单最多、同一家中介最多、连着的段最多的算数。还是分不出就留 '?'，不猜。
+ */
+export function placeDrivers(rows: { n: number; want: string; team: string }[], drivers: { id: string; n: number }[]): string[] {
+  const out = rows.map(() => '?'), rest = drivers.filter(d => {
+    const mine = rows.flatMap((r, i) => (r.want === d.id ? [i] : []));
+    if (!mine.length || mine.reduce((s, i) => s + rows[i].n, 0) !== d.n) return true;
+    mine.forEach(i => { out[i] = d.id; });
+    return false;
+  });
+  const open = rows.map((_, i) => i).filter(i => out[i] === '?');
+  if (!open.length || !rest.length || open.length > 7 || rest.length > 7) return out;
+  let top: number[] | null = null, best: string[][] = [];
+  const walk = (picks: string[], left: number[]) => {
+    const row = rows[open[picks.length]];
+    if (row) {
+      walk([...picks, ''], left);
+      rest.forEach((d, j) => { if (left[j] >= row.n) walk([...picks, d.id], left.map((n, x) => (x === j ? n - row.n : n))); });
+      return;
+    }
+    if (left.some((n, j) => n && n !== rest[j].n)) return; // 有人的单只对上一半
+    const hit = picks.flatMap((id, j) => (id ? [{ id, row: rows[open[j]] }] : []));
+    const score = [hit.reduce((s, h) => s + h.row.n, 0), hit.filter(h => teamOfNbId(h.id) === h.row.team).length, -picks.filter((id, j) => id && id !== picks[j - 1]).length];
+    const more = top ? score.map((v, j) => v - top![j]).find(v => v) ?? 0 : 1;
+    if (more > 0) { top = score; best = [picks]; } else if (!more) best.push(picks);
+  };
+  walk([], rest.map(d => d.n));
+  open.forEach((i, j) => { if (best[0]?.[j] && best.every(p => p[j] === best[0][j])) out[i] = best[0][j]; });
+  return out;
+}
+
+/** 这条线每个区的号段。书签不知道从哪切时，用网站上照 NB 核对过的；总数变了就不能用 */
+function zonesFor(line: TableLine, old: Line | undefined): { zones: TableLine['zones']; why: string } {
+  if (line.zones.length) return { zones: line.zones, why: '' };
+  const n = line.parts[line.parts.length - 1]?.to ?? 0;
+  if (!n) return { zones: [], why: line.note || t('没有号段', 'No ranges') };
+  if (!old || !isChecked(old)) return { zones: [], why: t('NB 里已经派了司机，可是不知道每个区的号段。点开这条线，照 NB 填好号段，再贴一次', 'Drivers are already assigned in NB, but the range of each zone is unknown. Open this line, type the ranges from NB, then paste again') };
+  const own = zonesOf(old);
+  if (own.length === 1) return { zones: [{ from: 1, to: n }], why: '' };
+  return old.total === n ? { zones: own.map(z => ({ from: z.start, to: z.end })), why: '' }
+    : { zones: [], why: t(`NB 里排了 ${n} 单，网站上的号段一共 ${old.total} 单，对不上。照 NB 重新填这条线的号段，再贴一次`, `NB has ${n} scheduled orders, but the ranges here add up to ${old.total}. Type the ranges from NB again, then paste once more`) };
 }
 
 export interface LineResult { base: string; /** new 表里原来没有；rebuilt 段数和 NB 不同，按 NB 重排；ranges 号段更新；bad 用不了 */ kind: 'new' | 'rebuilt' | 'ranges' | 'bad'; note: string }
@@ -47,37 +96,45 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
   let next = routes;
   const results: LineResult[] = [];
   for (const line of table.lines) {
-    if (!line.zones.length) { results.push({ base: line.base, kind: 'bad', note: line.note || t('没有号段', 'No ranges') }); continue; }
-    const text = line.zones.map(z => `${z.from}-${z.to}`).join(',');
-    const old = buildLines(next).find(l => l.base === line.base);
-    let kind: LineResult['kind'] = 'ranges', note = line.note;
-    if (!old || zonesOf(old).length !== line.zones.length) {
+    const old = buildLines(next).find(l => l.base === line.base), { zones, why } = zonesFor(line, old);
+    if (!zones.length) { results.push({ base: line.base, kind: 'bad', note: why }); continue; }
+    const text = zones.map(z => `${z.from}-${z.to}`).join(','), notes = [line.note];
+    let kind: LineResult['kind'] = 'ranges';
+    if (!old || zonesOf(old).length !== zones.length) {
       kind = old ? 'rebuilt' : 'new';
-      if (old) note = [t(`网站原来是 ${zonesOf(old).length} 段，NB 里是 ${line.zones.length} 段，已按 NB 重排，司机要重新看一遍`, `The site had ${zonesOf(old).length} zones, NB has ${line.zones.length}. Rebuilt from NB, check the drivers again`), note].filter(Boolean).join(t('；', '; '));
-      next = [...next.filter(r => baseOf(r.routeNum) !== line.base), ...build(line.base, line.zones.map(z => z.to - z.from + 1))];
+      if (old) notes.unshift(t(`网站原来是 ${zonesOf(old).length} 段，NB 里是 ${zones.length} 段，已按 NB 重排，司机要重新看一遍`, `The site had ${zonesOf(old).length} zones, NB has ${zones.length}. Rebuilt from NB, check the drivers again`));
+      next = [...next.filter(r => baseOf(r.routeNum) !== line.base), ...build(line.base, zones.map(z => z.to - z.from + 1))];
     }
     const res = applyNbRanges(buildLines(next).find(l => l.base === line.base)!, text);
     if ('error' in res) { results.push({ base: line.base, kind: 'bad', note: res.error }); continue; }
     next = next.map(r => (res.patches[r.id] ? { ...r, ...res.patches[r.id] } : r));
-    const rows = new Map(buildLines(next).find(l => l.base === line.base)!.rows.map(r => [r.row.id, r]));
+    const rows = buildLines(next).find(l => l.base === line.base)!.rows.filter(r => r.end >= r.start), size = (r: { start: number; end: number }) => r.end - r.start + 1;
+    const got = rows.map(r => assignedIn(r.start, r.end, line.parts)), open = rows.flatMap((_, i) => (got[i] === '?' ? [i] : []));
+    const left = line.drivers.map(d => ({ id: d.id, n: d.n - rows.reduce((s, r, i) => s + (got[i] === d.id ? size(r) : 0), 0) })).filter(d => d.n > 0);
+    const who = placeDrivers(open.map(i => { const { row } = rows[i], nb = nbDriver(row.driverId || '', row.driverGroup, reg); return { n: size(rows[i]), want: nb.team ? '' : nb.id, team: row.driverGroup ?? '' }; }), left);
+    open.forEach((i, j) => { got[i] = who[j]; });
+    const lost = left.filter(d => !who.includes(d.id));
+    if (lost.length) notes.push(t(`NB 里 ${lost.map(d => `${d.id} 拿了 ${d.n} 单`).join('、')}，和号段对不上，去 NB 右边「司机」里看`, `In NB ${lost.map(d => `${d.id} has ${d.n} orders`).join(', ')}. That does not match any range. Look in the 「司机」 (drivers) tab in NB`));
+    const byId = new Map(rows.map((r, i) => [r.row.id, got[i]]));
     next = next.map(r => {
-      const at = rows.get(r.id);
-      if (!at || at.end < at.start) return r;
-      const got = assignedIn(at.start, at.end, line.parts), mine = nbDriver(r.driverId || '', r.driverGroup, reg);
-      const fill = got && !got.startsWith('?') && !r.isHold && (!r.driverId || (mine.team && teamOfNbId(got) === r.driverGroup));
-      return { ...r, nbAssigned: got, ...(fill ? { ...driverFields(got, reg), isDriverOff: false } : {}) };
+      const nbAssigned = byId.get(r.id);
+      if (nbAssigned === undefined) return r;
+      const mine = nbDriver(r.driverId || '', r.driverGroup, reg), same = teamOfNbId(nbAssigned) === r.driverGroup || reg[nbAssigned]?.group === r.driverGroup;
+      const fill = nbAssigned && !nbAssigned.startsWith('?') && !r.isHold && (!r.driverId || (mine.team && same));
+      return { ...r, nbAssigned, ...(fill ? { ...driverFields(nbAssigned, reg), isDriverOff: false } : {}) };
     });
-    results.push({ base: line.base, kind, note });
+    results.push({ base: line.base, kind, note: notes.filter(Boolean).join(t('；', '; ')) });
   }
   return { routes: next, results };
 }
 
-/** NB 里派的和网站上写的是不是一回事 */
-export type AssignState = 'unknown' | 'none' | 'ok' | 'wrong' | 'extra';
+/** NB 里派的和网站上写的是不是一回事。unsure：派掉了，看不出是谁 */
+export type AssignState = 'unknown' | 'none' | 'ok' | 'wrong' | 'extra' | 'unsure';
 export function assignState(row: RouteData, reg: DriverRegistry): AssignState {
   if (row.nbAssigned === undefined) return 'unknown';
   if (!row.nbAssigned) return row.isHold ? 'ok' : 'none';
   if (row.isHold) return 'extra';
+  if (row.nbAssigned === '?') return 'unsure';
   const nb = nbDriver(row.driverId || '', row.driverGroup, reg);
   return !nb.team && nb.id === row.nbAssigned ? 'ok' : 'wrong';
 }
@@ -89,7 +146,7 @@ export const shownInNb = (row: RouteData, reg: DriverRegistry): string => reg[ro
 export function assignList(routes: RouteData[], reg: DriverRegistry, off: Set<string>, batchId: string): { count: number; text: string } {
   const rows = buildLines(routes).filter(isChecked).flatMap(l => segments(l).flatMap(s => {
     const nb = nbDriver(s.driverId, s.row.driverGroup, reg), state = assignState(s.row, reg);
-    return s.hold || !s.driverId || !nb.id || nb.team || off.has(s.driverId) || state === 'ok' || state === 'wrong' ? [] : [[l.base, rangeText(s), nb.id, shownInNb(s.row, reg)].join('\t')];
+    return s.hold || !s.driverId || !nb.id || nb.team || off.has(s.driverId) || !['unknown', 'none'].includes(state) ? [] : [[l.base, rangeText(s), nb.id, shownInNb(s.row, reg)].join('\t')];
   }));
   return { count: rows.length, text: [`NB派单\t${batchId}`, ...rows].join('\n') };
 }

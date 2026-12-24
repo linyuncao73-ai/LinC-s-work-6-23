@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import type { BatchInfo, DriverRegistry, RouteData } from '../types';
+import { boardDay, isDate, type BatchInfo, type DriverRegistry, type RouteData } from '../types';
 import { buildLines, isChecked, nbDriver, segments } from '../core/nb';
 import { asCorrection, groupMessages, REPLACES } from '../core/message';
 import { t } from '../i18n';
 
 interface Props { routes: RouteData[]; registry: DriverRegistry; batchInfo: BatchInfo; off: Set<string>; contacts: Record<string, string>; color: (team: string) => string; onBatch: (b: Partial<BatchInfo>) => void }
-/** 每家上次复制走的内容，用来看出「发过之后又改了」 */
+/** 每家上次复制走的内容，用来看出「发过之后又改了」。date 是表本来那天，发完再改日期也看得出要重发 */
 type Sent = { date: string; text: Record<string, string> };
 const readSent = (): Sent => { try { return JSON.parse(localStorage.getItem('nb_sent') || '') as Sent; } catch { return { date: '', text: {} }; } };
 
@@ -16,18 +16,20 @@ export default function MessagesView({ routes, registry, batchInfo, off, contact
   const lines = useMemo(() => buildLines(routes).filter(l => l.total > 0), [routes]);
   const segs = lines.flatMap(segments).filter(s => !s.hold);
   const guess = lines.filter(l => !isChecked(l)).map(l => l.base), names = (xs: string[]) => [...new Set(xs)].join(t('、', ', '));
+  const day = boardDay(batchInfo);
   const warn = [
+    !isDate(batchInfo.date) && t('「哪天的班」写得不对，要像 12/28/2026 这样。', 'The shift date is not right. Write it like 12/28/2026.'),
     guess.length && t(`${names(guess)} 的单数和号段还是估的，消息里先不带号段。在 NB 圈好区后，去「NB 排单」贴上号段表再发。`, `Volumes for ${names(guess)} are still estimates, so the message leaves out the ranges. Draw the zones in NB, paste the ranges on the NB page, then send.`),
     segs.some(s => !s.driverId) && t(`还没派人：${names(segs.filter(s => !s.driverId).map(s => s.zone))}。不会出现在任何消息里。`, `No driver yet: ${names(segs.filter(s => !s.driverId).map(s => s.zone))}. These are not in any message.`),
     segs.some(s => off.has(s.driverId)) && t(`派给了休息的人：${names(segs.filter(s => off.has(s.driverId)).map(s => `${s.zone} ${s.row.driverName}`))}。`, `Assigned to someone who is off: ${names(segs.filter(s => off.has(s.driverId)).map(s => `${s.zone} ${s.row.driverName}`))}.`),
     segs.some(s => s.driverId && !nbDriver(s.driverId, s.row.driverGroup, registry).id) && t(`没有 NB 号：${names(segs.filter(s => s.driverId && !nbDriver(s.driverId, s.row.driverGroup, registry).id).map(s => s.row.driverName ?? ''))}。消息里写成 TBD，去「司机」页填上。`, `No NB ID: ${names(segs.filter(s => s.driverId && !nbDriver(s.driverId, s.row.driverGroup, registry).id).map(s => s.row.driverName ?? ''))}. Shown as TBD. Add it on the Drivers page.`),
   ].filter(Boolean) as string[];
 
-  const before = sent.date === batchInfo.date ? sent.text : {};
+  const before = sent.date === day ? sent.text : {};
   const take = async (team: string, text: string) => {
     const out = before[team] && before[team] !== text ? asCorrection(text) : text;
     try { await navigator.clipboard.writeText(out); } catch { window.prompt(t('浏览器不让自动复制，按 Ctrl+C：', 'Press Ctrl+C to copy:'), out); }
-    const next = { date: batchInfo.date, text: { ...before, [team]: text } };
+    const next = { date: day, text: { ...before, [team]: text } };
     setSent(next); try { localStorage.setItem('nb_sent', JSON.stringify(next)); } catch { /* 只是少个提醒 */ }
     setFlash(team); setTimeout(() => setFlash(f => (f === team ? '' : f)), 2500);
   };
@@ -36,9 +38,9 @@ export default function MessagesView({ routes, registry, batchInfo, off, contact
   return (
     <div className="space-y-5 pb-20">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm text-slate-700">
-        <label className="flex items-center gap-2">{t('哪天的班', 'Shift date')}<input value={batchInfo.date} onChange={e => onBatch({ date: e.target.value })} className={`${field} w-32`} /></label>
+        <label className="flex items-center gap-2">{t('哪天的班', 'Shift date')}<input value={batchInfo.date} onChange={e => onBatch({ date: e.target.value.trim() })} className={`${field} w-32`} /></label>
         <label className="flex items-center gap-2">{t('批次号', 'Batch')}<input value={batchInfo.batchId} onChange={e => onBatch({ batchId: e.target.value.trim() })} className={`${field} w-56`} /></label>
-        <span className="text-slate-600">{t('先核对日期和批次，再一条条复制去群里发。', 'Check the date and batch first, then copy each message to its group.')}</span>
+        <span className="text-slate-600">{t('先核对日期和批次。放假顺延的，把日期改成真正上班那天。再一条条复制去群里发。', 'Check the date and batch first. If a holiday moved the shift, change the date to the day people really work. Then copy each message to its group.')}</span>
       </div>
       {warn.length > 0 && <div role="alert" className="space-y-1 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-amber-900">{warn.map(w => <p key={w}>{w}</p>)}</div>}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
