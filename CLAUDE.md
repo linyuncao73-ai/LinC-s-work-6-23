@@ -40,6 +40,17 @@
 
 两者共享同一套真实数据（司机号、固定线、扫描 ID、区域名）。
 
+### 员工每天在用的两个网站，代码不在 main
+
+| 网站 | 分支 | 说明 |
+|---|---|---|
+| https://linyuncao73-ai.github.io/LinC-s-work-6-23/ | `claude/scheduling-system-improvements-pf3cni` | 旧派单工具，UniUni 系统用 |
+| https://linyuncao73-ai.github.io/LinC-s-work-6-23/nb/ | `nb-dispatch`（代码在 `nb-dispatch/`） | NB 排线网站和书签「NB 排线助手」 |
+
+- 推到这两个分支会**直接更新线上**，推之前跑测试。
+- 两个网站各由自己分支里的工作流发布到 `gh-pages`。**main 只走 Vercel，不要加回 GitHub Pages 发布**：main 的资源路径是给根域名用的，发上去旧派单工具会白屏，原来的工作流还会把 `nb/` 删掉。
+- 改 NB 的东西先看 `nb-dispatch` 分支的 `nb-dispatch/README.md`。
+
 ---
 
 ## 你的角色
