@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import raw from '../helper/core.js?raw';
 import zones from '../src/data/zones.json';
-import { BOOKMARK_VERSION, bookmarkCode, bookmarkHref, otherBookmark } from '../src/bookmarklet';
+import { BOOKMARK_VERSION, TRIAL_VERSION, bookmarkCode, bookmarkHref, otherBookmark } from '../src/bookmarklet';
 import { parseNbTable } from '../src/core/nbTable';
 import { parseLineTotals } from '../src/core/nb';
 import { findBatch } from '../src/types';
@@ -124,4 +124,17 @@ describe('书签本身', () => {
     expect([...new Set(clicks)].sort()).toEqual(['查看路线', '刷新', '清空', '确定清空', '结束排单并清空', '退出框选'].sort());
     for (const no of ['清除排单', '重置', '确定重置', '分配司机', '确认派单', '应用此结果', '撤销']) expect(code, no).not.toMatch(new RegExp(`btn\\('${no}'`));
   });
+});
+
+describe('试用书签', () => {
+  const code = bookmarkCode(true), normal = bookmarkCode();
+  it('拼得起来，占位都填上了；放进链接再取出来一字不差', () => {
+    expect(() => new Function(code)).not.toThrow(); expect(code).not.toMatch(/__(VERSION|K|ZONES_URL|CSS)__|\/\*AUTO/);
+    expect(decodeURIComponent(bookmarkHref(true).slice('javascript:'.length))).toBe(code); expect(code).toContain(TRIAL_VERSION);
+  });
+  it('普通书签里没有自动排线；试用的也不派司机、不点「重置」', () => {
+    for (const w of ['应用此结果', '自动排线', 'NBPlan', '清除排单\'']) expect(normal, w).not.toContain(w);
+    expect(code).not.toMatch(/(press|btns?)\('(分配司机|确认派单|重置|确定重置)'/);
+  });
+  it('复制出来的表网站照收', () => { expect(otherBookmark(C.totalsText('THIRD202612231200', [], TRIAL_VERSION))).toBe(false); });
 });

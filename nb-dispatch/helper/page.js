@@ -337,9 +337,10 @@
           el('span', { className: 'dim' }, v.length ? T(`读好 ${v.length - bad} 条`, `${v.length - bad} lines ready`) + (bad ? T(`，${bad} 条有问题`, `, ${bad} with problems`) : '') : T('排完、圈完区再读，一两分钟', 'After zones are done. Takes a minute or two'))),
         st.saw && !v.length ? el('p', { className: 'dim' }, T(`已记下 ${Object.keys(st.cuts[st.sub] || {}).join('、')} 的分区`, `Zones saved for ${Object.keys(st.cuts[st.sub] || {}).join(', ')}`)) : null,
         !v.length && !st.busy ? el('p', { className: 'hint' }, T('圈区、改名时让这个面板一直开着，它会记下每个区的号段。别刷新 NB。', 'Keep this panel open while you draw and rename zones. It saves each range. Do not refresh NB.')) : null,
-        jobBox(), v.map(lineBox))]), footEl);
+        /*AUTO_BOX*/jobBox(), v.map(lineBox))]), footEl);
     foot(); const b = box.querySelector('.body'); if (b) b.scrollTop = y;
   }
+  /*AUTO*/
   setInterval(() => { try { capture(); watch(); } catch { /* 页面还在加载 */ } }, 2500);
   // 点「应用区域排单」的那一刻是最终的号段，抢在页面处理之前记下
   document.addEventListener('click', e => { try { if (e.target.closest?.('button')?.innerText.trim() === '应用区域排单') capture(); } catch { /* 下一轮再记 */ } }, true);

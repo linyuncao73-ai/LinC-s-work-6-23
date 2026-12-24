@@ -1,0 +1,2 @@
+.auto{display:grid;grid-template-columns:auto 1fr auto 96px;gap:2px 10px;align-items:center;padding:6px 0;border-top:1px solid #eef1f4}.auto p{grid-column:1/-1;margin:4px 0 0;font-size:13px}
+.veil{position:fixed;inset:0;z-index:2147482999;background:rgba(20,30,45,.06);cursor:progress}.veil[hidden]{display:none}
