@@ -1,9 +1,10 @@
 name: Deploy to GitHub Pages
 
+# 不要加回 main。GitHub Pages 上有两个在用的网站：根目录的旧派单工具（claude/scheduling-system-improvements-pf3cni 分支发布）
+# 和 nb/ 的 NB 排线（nb-dispatch 分支发布）。main 上的是更早的版本，从 main 发布会盖掉前一个、删掉后一个。main 走 Vercel。
 on:
   push:
     branches:
-      - main
       - claude/scheduling-system-improvements-pf3cni
   workflow_dispatch:
 
@@ -36,4 +37,4 @@ jobs:
         with:
           folder: dist
           branch: gh-pages
-          clean: true
+          clean: false

@@ -1,6 +1,0 @@
-{
-  "name": "nb-helper",
-  "private": true,
-  "scripts": { "build": "node build.mjs", "test": "node --test test/core.test.cjs && node test/page.test.cjs" },
-  "devDependencies": { "vue": "3.5.13" }
-}
