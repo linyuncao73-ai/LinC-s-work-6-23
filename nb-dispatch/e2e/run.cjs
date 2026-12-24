@@ -110,6 +110,9 @@ const LINES = [
   await tick('33014', 1); A.deepEqual(await nb.evaluate(() => [nb.s.checked.length, nb.s.checked.every(i => nb.all[0].list.find(o => o.id === i).stop < 116)]), [116, true]); A.match(await panel(), /勾好了 116 单，号已复制/); await shot(nb, '11-helper-tick');
   A.deepEqual((await nb.evaluate(() => [...new Set(clicks)])).filter(c => /分配|确认派单|刷新|重置|清除/.test(c)), []); // 书签自己不点派单
   await confirm('90008'); A.ok((await jobs()).includes('33014 1 ok')); await tick('33014', 117); await confirm('90010'); // 派完一段接着勾下一段，不用自己清
+  // NB 报 Duplicate entry：一单没派。窗口开着不让勾；关掉、刷新、重新勾，就能接着派
+  await tick('33018', 1); await nb.evaluate(() => { nb.s.dup = true; }); await confirm('90002001'); A.ok((await jobs()).includes('33018 1 picked')); await tick('33018', 1); A.match(await panel(), /NB 里有弹窗开着/); A.equal(await nb.evaluate(() => nb.real.size), 233);
+  await nb.evaluate(() => { nb.s.dialog = ''; nb.s.who = ''; }); await nb.getByRole('button', { name: '刷新' }).click(); await ctx.clock.runFor(7000); await tick('33018', 1); A.deepEqual([(await jobs()).includes('33018 1 picked'), await nb.evaluate(() => nb.s.checked.length)], [true, 143]);
   await tick('33018', 1); await confirm('90002001'); await tick('33020', 1); await confirm('90003'); A.ok((await jobs()).some(j => j.startsWith('33020') && j.endsWith('bad'))); A.match(await panel(), /派成了 90003，应该是 90002007/); // 人派错了，马上看得出
   await nb.evaluate(() => { nb.assign('33018', 144, 302, '90017003'); });
   // 勾好了没派，又去读号段：勾掉的收了，面板不能还写着「勾好了」（NB 一单没勾时点「分配司机」会选中全部）

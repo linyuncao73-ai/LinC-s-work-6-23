@@ -3,7 +3,8 @@
  * Vue 3、OrderPanel 的几个 props、.el-collapse-item 列表、单子展开才加载、「查看路线」后号码晚一点才换、看完停在排单状态。
  * 线头写「总 / 没派 / 已派」，整条派完写「已全部规划」，也没有「查看路线」了。派掉的单刷新后不在「区域」里，
  * 只在「司机」面板看得到，那边也要刷新才是新的。dropNow：不等刷新，一派出去就从列表里消失。
- * 选批次的窗口关掉后还留在页面里，列着别的批次。window.nb 给测试用：圈区、派司机、改号。
+ * 选批次的窗口关掉后还留在页面里，列着别的批次。s.dup：下一次「确认派单」报 Duplicate entry，一单没派，窗口还开着。
+ * window.nb 给测试用：圈区、派司机、改号。
  */
 window.startMock = ({ lines, zones, driverFormat, dropNow = false }) => {
   const { createApp, h, reactive, shallowReactive, defineComponent } = Vue;
@@ -21,7 +22,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false }) => {
   });
   const lineOf = no => all.find(l => l.no === no), stored = new Set(all.flatMap(l => l.list.filter(o => !l.off.has(o.id)).map(o => o.id)));
   const real = new Map(), drivers = new Map(); let seen = new Map(); // real：服务器上谁拿了哪单；drivers：页面上刚派的；seen：上次刷新时页面看到的
-  const s = reactive({ on: {}, top: { YUL: true, YOW: true }, checked: [], session: false, who: '', dialog: '', region: null, tab: '司机', loading: false });
+  const s = reactive({ on: {}, top: { YUL: true, YOW: true }, checked: [], session: false, who: '', dialog: '', region: null, tab: '司机', loading: false, dup: false });
   const x = shallowReactive({ v: 0, map: new Map(), panel: [], routes: all.map(l => ({ routeNo: l.no, orderCount: l.list.length, orders: [], virtualRoutes: [] })) });
   const listed = l => l.list.filter(o => !seen.has(o.id)), numbered = l => listed(l).filter(o => !l.off.has(o.id));
   const wrap = id => (!id ? id : driverFormat === 'object' ? { driverId: 8123, driverNo: id, driverName: '某人' } : driverFormat === 'text' ? `某人(${id})` : driverFormat === 'internal' ? 8123 : Number(id));
@@ -54,7 +55,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false }) => {
       h('div', { style: 'position:absolute;right:20px;top:60px;width:300px;max-height:640px;overflow:auto' }, [tab('区域', () => { s.tab = '区域'; }), tab('司机', openDrivers),
         s.tab === '区域' ? h(OrderPanel, { subBatchList: [{ subBatchNo: 'YULSBT20261223001', routes: [{ routeNo: '55001', orderCount: 9, orders: [] }] }, { subBatchNo: 'YOWSBT20261223003', routes: x.routes }], storedOrders: stored, sortedCoordsMap: x.map, orderDriverMap: drivers, checkedOrderIds: s.checked, v: x.v, onToggleOrder: id => { s.checked = s.checked.includes(id) ? s.checked.filter(i => i !== id) : [...s.checked, id]; } }) : h(DriverPanel, { driversBySubBatch: x.panel })])]),
     s.dialog === '清空' ? h('div', { class: 'el-message-box' }, [b('确定清空', () => { s.dialog = ''; s.session = false; s.checked = []; })]) : null,
-    s.dialog === '派单' ? h('div', { class: 'el-dialog' }, [`本次分配 ${s.checked.length} 单 #1 – #${s.checked.length}`, h('input', { placeholder: '司机号', value: s.who, onInput: e => { s.who = e.target.value; } }), b('确认派单', () => { const ids = s.checked; s.dialog = ''; s.checked = []; give(ids, s.who.trim()); s.who = ''; })]) : null,
+    s.dialog === '派单' ? h('div', { class: 'el-dialog' }, [`本次分配 ${s.checked.length} 单 #1 – #${s.checked.length}`, h('input', { placeholder: '司机号', value: s.who, onInput: e => { s.who = e.target.value; } }), b('确认派单', () => { if (s.dup) { s.dup = false; return; } const ids = s.checked; s.dialog = ''; s.checked = []; give(ids, s.who.trim()); s.who = ''; })]) : null,
   ]) }).mount('#app');
   window.nb = {
     s, all, real,
