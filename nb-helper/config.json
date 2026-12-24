@@ -1,0 +1,24 @@
+{
+  "maxShare": 10,
+  "teams": { "90001": "KANEZA", "90002": "ALAWI", "90003": "CHRIS", "90004": "ALAIN", "90017": "PARFAIT" },
+  "lines": {
+    "33011": { "scan": "8257", "time": "06:00 AM", "place": "Kanata North", "k": 2, "to": [] },
+    "33012": { "scan": "8258", "time": "06:00 AM", "place": "Kanata South", "k": 3, "to": [] },
+    "33014": { "scan": "8259", "time": "06:00 AM", "place": "Barrhaven", "k": 3, "to": ["90008", null, "90020"] },
+    "33015": { "scan": "8260", "time": "06:00 AM", "place": "Riverside South / Manotick", "k": 3, "to": [] },
+    "33017": { "scan": "8217", "time": "06:00 AM", "place": "Orleans W/N", "k": 2, "to": ["90004", "90004"] },
+    "33018": { "scan": "8218", "time": "06:00 AM", "place": "Orleans E/M", "k": 2, "to": ["90002", "90017"] },
+    "33019": { "scan": "8219", "time": "06:00 AM", "place": "Hull/Plateau", "k": 2, "to": ["90019", "90023"] },
+    "33020": { "scan": "8220", "time": "06:00 AM", "place": "Aylmer", "k": 2, "to": ["90002", "90003"] },
+    "33022": { "scan": "8222", "time": "08:00 AM", "place": "Gatineau", "k": 4, "to": ["90001", "90001", "90001", "90001"] },
+    "33024": { "scan": "8224", "time": "08:00 AM", "place": "Gloucester/Alta Vista", "k": 2, "to": ["90001", "90001"] },
+    "33025": { "scan": "8225", "time": "08:00 AM", "place": "Vanier/Rockcliffe", "k": 2, "to": ["90011", "90017"] },
+    "33026": { "scan": "8226", "time": "06:00 AM", "place": "Sandyhill/DT/Glebe", "k": 3, "to": ["90001", "90018", "90024"] },
+    "33029": { "scan": "8229", "time": "08:00 AM", "place": "Nepean", "k": 3, "to": ["90004", "90004", "90004"] },
+    "33030": { "scan": "8230", "time": "06:00 AM", "place": "Bayshore/Westboro", "k": 3, "to": ["90007", "90022", "30880"] },
+    "33034": { "scan": "8234", "time": "06:00 AM", "place": "Hunt Club/Findlay", "k": 3, "to": ["90021", "90025", "90015"] },
+    "33045": { "scan": "8245", "time": "06:00 AM", "place": "Cornwall / Rockland", "k": 3, "to": [] },
+    "33050": { "scan": "8250", "time": "06:00 AM", "place": "Brockville / Arnprior", "k": 3, "to": [] },
+    "33055": { "scan": "8255", "time": "06:00 AM", "place": "Renfrew / Perth", "k": 4, "to": [] }
+  }
+}
