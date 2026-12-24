@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
-import { allot, applyNbRanges, buildFromTotals, buildLines, isChecked, learnShares, nbDriver, NB_IDS, parseLineTotals, rangeMap, rangeText, segments, zonesOf } from '../src/core/nb';
+import { allot, applyNbRanges, buildFromTotals, buildLines, driverFields, driverKey, isChecked, learnShares, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, rangeMap, rangeText, refreshTotals, segments, teamOfNbId, tidyRows, zonesOf } from '../src/core/nb';
 import { assignRoutes, countZones } from '../src/core/orders';
 import { parseText } from '../src/core/importer';
 import { LINES, ROUTES, TEMPLATES } from '../src/core/config';
-import { DEFAULT_SPLIT_COUNTS, INITIAL_DRIVER_REGISTRY, type RouteData } from '../src/types';
-import { parseFeedbackTextLocal } from '../src/services/feedbackParser';
+import { DEFAULT_DRIVERS, DEFAULT_SPLIT_COUNTS, findBatch, getDispatchDateString, INITIAL_DRIVER_REGISTRY, PLACEHOLDER_MAPPING, type RouteData } from '../src/types';
 import { parsePastedDispatchTable } from '../src/services/textTableParser';
 
 const day = '12/24/2026';
@@ -169,22 +168,110 @@ describe('新旧网站互不影响', () => {
 
 describe('NB 司机号', () => {
   const reg = INITIAL_DRIVER_REGISTRY;
-  it('公司司机用对好的号，名册里手填的优先', () => {
+  it('个人司机按总表对好，名册里手填的优先', () => {
     expect(nbDriver('19492', 'Company', reg)).toEqual({ id: '90012' });
+    expect(nbDriver('2218', 'Company', reg)).toEqual({ id: '30880' });
     expect(nbDriver('19492', 'Company', { ...reg, '19492': { ...reg['19492'], nbId: '90099' } })).toEqual({ id: '90099' });
   });
-  it('没有 NB 号就留空，不拿 UniUni 号顶替', () => {
-    expect(nbDriver('3261', 'Company', reg).id).toBe('');
-    for (const id of Object.keys(reg)) expect(nbDriver(id, reg[id].group, reg).id, id).toMatch(/^(900\d{2}(\d{3})?)?$/);
+  it('只剩这几个人没有 NB 号，绝不拿 UniUni 号顶替', () => {
+    const missing = Object.keys(reg).filter(id => !nbDriver(id, reg[id].group, reg).id).map(id => reg[id].name);
+    expect(missing.sort()).toEqual(['Nabil', 'Pio', 'Sijiang', 'Yousouf']);
+    for (const id of Object.keys(reg)) expect(nbDriver(id, reg[id].group, reg).id, id).toMatch(/^(900\d{2}(\d{3})?|30880)?$/);
   });
-  it('中介没报司机时用总号，报了 NB 号就用报的', () => {
+  it('五家中介都有主号；没报司机时是主号，报了就用报的', () => {
+    for (const [team, id] of Object.entries(NB_TEAMS)) { expect(nbDriver(id, team, reg)).toEqual({ id, team: true }); expect(teamOfNbId(`${id}003`)).toBe(team); }
     expect(nbDriver('20060', 'Kaneza', reg)).toEqual({ id: '90001', team: true });
     expect(nbDriver('90001003', 'Kaneza', reg)).toEqual({ id: '90001003' });
-    expect(nbDriver('27852', 'Parfait', reg).id).toBe('');
-    expect(new Set(Object.values(NB_IDS)).size).toBe(Object.keys(NB_IDS).length);
+    expect(teamOfNbId('90008')).toBe(''); expect(teamOfNbId('15165')).toBe('');
   });
-  it('中介用 8 位 NB 号回复也认得', () => {
-    const r = parseFeedbackTextLocal('90001003 22-1', [{ routeNum: '33022-4-1', orderVolume: 126, driverId: '20059', driverGroup: 'Kaneza' }]);
-    expect(r[0]).toMatchObject({ routeNum: '33022-4-1', segments: [{ driverId: '90001003' }] });
+  it('两个人不会用同一个号', () => {
+    expect(new Set(Object.values(NB_IDS)).size).toBe(Object.keys(NB_IDS).length);
+    for (const id of Object.values(NB_IDS)) expect(Object.values(NB_TEAMS)).not.toContain(id);
+  });
+  it('打 NB 号或 UniUni 号都找到同一个人；换号时名字、组一起换', () => {
+    expect(driverKey('90020', reg)).toBe('13952'); expect(driverKey('13952', reg)).toBe('13952'); expect(driverKey('30880', reg)).toBe('2218');
+    expect(driverFields('90020', reg)).toEqual({ driverId: '13952', driverName: 'Hamal', driver: 'Hamal', driverGroup: 'Company' });
+    expect(driverFields('90001005', reg)).toMatchObject({ driverId: '90001005', driverName: 'Kaneza Team', driverGroup: 'Kaneza' });
+    expect(driverFields('', reg)).toMatchObject({ driverId: '', driverName: 'Unassigned', driverGroup: 'Unassigned' });
+  });
+});
+
+describe('默认谁跑哪条线', () => {
+  it('每段都指到名册里的人，段数对得上', () => {
+    for (const [line, who] of Object.entries(DEFAULT_DRIVERS)) {
+      expect(who, line).toHaveLength(+line.split('-')[1]);
+      who.forEach((w, i) => { if (w) expect(INITIAL_DRIVER_REGISTRY[PLACEHOLDER_MAPPING[`${line}-${i + 1}`]], `${line}-${i + 1}`).toBeTruthy(); });
+    }
+  });
+  it('18 条线按默认段数都有默认司机', () => {
+    for (const r of ROUTES) expect(DEFAULT_DRIVERS[`${r}-${DEFAULT_SPLIT_COUNTS[r]}`], r).toBeTruthy();
+  });
+  it('17 全给 Alain，26-3 是 Grim', () => {
+    expect(PLACEHOLDER_MAPPING['33017-2-2']).toBe('90004'); expect(PLACEHOLDER_MAPPING['33026-3-3']).toBe('12412');
+  });
+});
+
+describe('排的是哪天的班', () => {
+  it('晚上排明天；半夜到早上 6 点前，排的是当天', () => {
+    expect(getDispatchDateString(new Date('2026-12-24T02:00:00Z'))).toBe('12/24/2026'); // 渥太华 12/23 21:00
+    expect(getDispatchDateString(new Date('2026-12-24T05:30:00Z'))).toBe('12/24/2026'); // 12/24 00:30
+    expect(getDispatchDateString(new Date('2026-12-24T10:59:00Z'))).toBe('12/24/2026'); // 05:59
+    expect(getDispatchDateString(new Date('2026-12-24T11:00:00Z'))).toBe('12/25/2026'); // 06:00
+  });
+  it('月底、年底、夏令时', () => {
+    expect(getDispatchDateString(new Date('2027-01-01T01:00:00Z'))).toBe('01/01/2027'); // 12/31 20:00
+    expect(getDispatchDateString(new Date('2026-07-01T01:00:00Z'))).toBe('07/01/2026'); // 6/30 21:00
+    expect(getDispatchDateString(new Date('2026-07-01T04:30:00Z'))).toBe('07/01/2026'); // 7/1 00:30
+  });
+  it('NB 批次号里是前一天', () => {
+    expect(findBatch('xx THIRD202612231200 yy')).toEqual({ batchId: 'THIRD202612231200', date: '12/24/2026' });
+    expect(findBatch('YOWSBT20261231003')).toEqual({ batchId: 'YOWSBT20261231003', date: '01/01/2027' });
+    expect(findBatch('33014 349')).toBeNull();
+  });
+});
+
+describe('地名', () => {
+  it('只在有现成分区图时用区名，不借别的分法的', () => {
+    expect(buildFromTotals({ '33014': { total: 100, k: 2 } }, day).map(r => r.routeLocation)).toEqual(['Barrhaven', 'Barrhaven']);
+    expect(buildFromTotals({ '33030': { total: 100, k: 3 } }, day).map(r => r.routeLocation)).toEqual(['Bayshore', 'Nepean W', 'Britannia']);
+    for (const r of ROUTES) expect(buildFromTotals({ [r]: { total: 100, k: DEFAULT_SPLIT_COUNTS[r] } }, day).every(x => x.routeLocation), r).toBe(true);
+  });
+});
+
+describe('剪单', () => {
+  it('下一个剪单号不重复，剪出去的再剪也从同一段往下数', () => {
+    const rows = [row('33014-3-1', 80), row('33014-3-1.1', 36), row('33014-3-2', 50)];
+    expect(nextCut(rows, '33014-3-1')).toBe('33014-3-1.2'); expect(nextCut(rows, '33014-3-1.1')).toBe('33014-3-1.2'); expect(nextCut(rows, '33014-3-2')).toBe('33014-3-2.1');
+  });
+  it('再剪前面那段，已经派出去的那段号码不变', () => {
+    const before = [row('33014-3-1', 80), row('33014-3-1.1', 36, 'x'), row('33014-3-2', 50)];
+    const after = [row('33014-3-1', 50), row('33014-3-1.2', 30), row('33014-3-1.1', 36, 'x'), row('33014-3-2', 50)];
+    const at = (rs: RouteData[]) => rangeText(buildLines(rs)[0].rows.find(r => r.row.routeNum === '33014-3-1.1')!);
+    expect(at(before)).toBe('81-116'); expect(at(after)).toBe('81-116');
+  });
+});
+
+describe('同一天又贴一次单量', () => {
+  const start = () => buildFromTotals({ '33014': { total: 300, k: 3 }, '33018': { total: 200, k: 2 }, '33025': { total: 80, k: 2 } }, day);
+  it('司机、时间、Hold 不动，只换单数；总数没变的线连剪单和号段都留着', () => {
+    const old = start().map(r => (r.routeNum === '33014-3-2' ? { ...r, driverId: '12699', driverName: 'Shebani', isHold: true, timeSlot: '08:00 AM' } : r));
+    const i = old.findIndex(r => r.routeNum === '33018-2-1');
+    old.splice(i, 1, { ...old[i], orderVolume: old[i].orderVolume - 20, nbRange: 'x' }, { ...old[i], id: 'cut', routeNum: '33018-2-1.1', orderVolume: 20 });
+    const up = refreshTotals(old, buildFromTotals({ '33014': { total: 349, k: 3 }, '33018': { total: 200, k: 2 }, '33019': { total: 90, k: 2 } }, day));
+    expect(up.changed).toEqual(['33014', '33019']); expect(up.lostCuts).toEqual([]);
+    expect(buildLines(up.routes).map(l => [l.base, l.total])).toEqual([['33014', 349], ['33018', 200], ['33019', 90], ['33025', 80]]);
+    expect(up.routes.find(r => r.routeNum === '33014-3-2')).toMatchObject({ driverId: '12699', driverName: 'Shebani', isHold: true, timeSlot: '08:00 AM' });
+    expect(up.routes.find(r => r.routeNum === '33018-2-1.1')).toMatchObject({ orderVolume: 20 }); expect(up.routes.find(r => r.routeNum === '33018-2-1')).toMatchObject({ nbRange: 'x' });
+  });
+  it('总数变了的线，剪过的单要重剪，会说出来', () => {
+    const old = [...start(), row('33014-3-1.1', 10)];
+    expect(refreshTotals(old, start()).lostCuts).toEqual(['33014']);
+  });
+});
+
+describe('旧版存下来的表', () => {
+  it('中介的 UniUni 号换成主号，个人司机不动', () => {
+    const got = tidyRows([row('33018-2-1', 5, '15165', { driverGroup: 'Alawi' }), row('33014-3-1', 5, '5528', { driverGroup: 'Company' }), row('33018-2-2', 5, '90017003', { driverGroup: 'Parfait' }), row('33029-3-1', 5, '32108', { driverGroup: 'Alain' })], INITIAL_DRIVER_REGISTRY);
+    expect(got.map(r => r.driverId)).toEqual(['90002', '5528', '90017003', '32108']);
   });
 });

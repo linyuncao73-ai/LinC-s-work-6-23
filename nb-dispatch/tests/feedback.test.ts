@@ -91,8 +91,8 @@ describe('applyFeedbackOps', () => {
     ];
     const unknowns = collectUnknownDrivers(ops, routes, registry);
     expect(unknowns).toEqual([
-      { id: '99999', group: 'Alain' }, // first occurrence wins the team
-      { id: '12588', group: 'Kaneza' },
+      { id: '99999', group: 'Alain', name: 'Alain Team' }, // first occurrence wins the team
+      { id: '12588', group: 'Kaneza', name: 'Kaneza Team' },
     ]);
   });
 

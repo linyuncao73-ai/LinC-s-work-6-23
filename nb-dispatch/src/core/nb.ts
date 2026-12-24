@@ -1,5 +1,7 @@
-import { DEFAULT_SPLIT_COUNTS, DriverRegistry, RouteData, SCAN_ID_MAP, ZONE_NAMES, getDefaultTimeSlot, PLACEHOLDER_MAPPING } from '../types';
-import { LINES } from './config';
+import { DEFAULT_SPLIT_COUNTS, DriverRegistry, NB_IDS, NB_TEAMS, RouteData, SCAN_ID_MAP, ZONE_NAMES, getDefaultTimeSlot, PLACEHOLDER_MAPPING } from '../types';
+import { t } from '../i18n';
+import { LINES, ROUTE_NAMES } from './config';
+export { NB_IDS, NB_TEAMS };
 
 /**
  * NB 的规则：一条线先框成几个区，改名 33014-1NB、33014-2NB…，应用后从 1 区到最后一区连续编号。
@@ -21,13 +23,18 @@ export function lineInfo(base: string, rows: RouteData[]) {
   return { k, info: LINES[`${base}-${k}`] };
 }
 
-/** 一条线的行，按区号 1、2、3 排，和 NB 的编号一致。剪给中介的 .1 紧跟在原来那段后面 */
+/**
+ * 一条线的行，按区号 1、2、3 排，和 NB 的编号一致。
+ * 同一个区里按表里的先后：剪出去的紧跟被剪的那段，再剪别的段也不会把它的号段挤走。
+ */
 export function sequenceRows(rows: RouteData[]): RouteData[] {
-  const rank = (r: RouteData): [number, number] => {
-    const p = parseRouteNum(r.routeNum);
-    return p ? [p.zone, p.cut] : [999, 0];
-  };
-  return rows.map((r, i) => ({ r, i, k: rank(r) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i).map(x => x.r);
+  return rows.map((r, i) => ({ r, i, zone: parseRouteNum(r.routeNum)?.zone ?? 999 })).sort((a, b) => a.zone - b.zone || a.i - b.i).map(x => x.r);
+}
+/** 剪单用的下一个号：33014-3-1 → 33014-3-1.1，已经有 .1 就是 .2。同一个号用两次会丢单 */
+export function nextCut(routes: RouteData[], routeNum: string): string {
+  const base = routeNum.split('.')[0];
+  const used = routes.filter(r => r.routeNum.startsWith(`${base}.`)).map(r => Number(r.routeNum.slice(base.length + 1)) || 0);
+  return `${base}.${Math.max(0, ...used) + 1}`;
 }
 
 export interface Ranged { row: RouteData; start: number; end: number }
@@ -61,11 +68,10 @@ export function zonesOf(line: Line): Zone[] {
   }
   return out;
 }
-/** 号段是不是照 NB 核对过。只有一个区的线从 1 到最后，不用核对；单数一变就自动失效 */
-export function isChecked(line: Line): boolean {
-  const zs = zonesOf(line);
-  return zs.length <= 1 || zs.every(z => z.rows.every(r => r.row.nbRange === rangeText(z)));
-}
+/** 号段照 NB 填过，而且之后没变过。单数一变就自动失效 */
+export const isConfirmed = (line: Line): boolean => zonesOf(line).every(z => z.rows.every(r => r.row.nbRange === rangeText(z)));
+/** 号段能不能用。只有一个区的线从 1 到最后，不用照 NB 填 */
+export const isChecked = (line: Line): boolean => zonesOf(line).length <= 1 || isConfirmed(line);
 /** 给人看的号段：没核对过的前面加 ≈ */
 export const rangeLabel = (line: Line, r: Ranged) => (isChecked(line) ? '' : '≈') + rangeText(r);
 export function rangeMap(routes: RouteData[]): Record<string, string> {
@@ -77,16 +83,16 @@ export type Patches = Record<string, Partial<RouteData>>;
 export function applyNbRanges(line: Line, text: string): { patches: Patches; total: number } | { error: string } {
   const zs = zonesOf(line);
   const got = [...text.matchAll(/(\d+)\s*[-–—~]\s*(\d+)/g)].map(m => [+m[1], +m[2]]);
-  if (got.length !== zs.length) return { error: `这条线有 ${zs.length} 个区，要填 ${zs.length} 段，现在是 ${got.length} 段` };
+  if (got.length !== zs.length) return { error: t(`这条线有 ${zs.length} 个区，要填 ${zs.length} 段，现在是 ${got.length} 段`, `This line has ${zs.length} zones, so it needs ${zs.length} ranges. You typed ${got.length}`) };
   let at = 1;
   for (const [a, b] of got) {
-    if (a !== at || b < a) return { error: `号段要从 1 开始连着，${a}-${b} 这里应该从 ${at} 开始` };
+    if (a !== at || b < a) return { error: t(`号段要从 1 开始连着，${a}-${b} 这里应该从 ${at} 开始`, `Ranges must run on from 1. ${a}-${b} should start at ${at}`) };
     at = b + 1;
   }
   const patches: Patches = {};
   for (const [i, z] of zs.entries()) {
     const [a, b] = got[i], [main, ...cuts] = z.rows, rest = b - a + 1 - cuts.reduce((n, r) => n + r.row.orderVolume, 0);
-    if (rest < 1) return { error: `${z.name} 只有 ${b - a + 1} 单，比剪出去的还少，先去 Editor 改剪单` };
+    if (rest < 1) return { error: t(`${z.name} 只有 ${b - a + 1} 单，比剪出去的还少，先去「排班」改剪单`, `${z.name} has only ${b - a + 1} orders, fewer than the part you cut off. Fix the split on the Editor page first`) };
     for (const r of z.rows) patches[r.row.id] = { nbRange: `${a}-${b}` };
     patches[main.row.id].orderVolume = rest;
   }
@@ -107,6 +113,10 @@ export function allot(total: number, weights: number[]): number[] {
   for (const i of raw.map((x, i) => [x - out[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(x => x[1])) if (left-- > 0) out[i]++;
   return out;
 }
+
+/** 第几区叫什么。只有这种分法有现成分区图时才用区名，否则「33014 分 2 段」会借到分 4 段时的地名 */
+export const placeOf = (base: string, k: number, zone: number): string =>
+  ZONE_NAMES[`${base}-${k}-${zone}`] || (k > 1 && LINES[`${base}-${k}`] && ZONE_NAMES[`${base}-${zone}`]) || ROUTE_NAMES[base] || '';
 
 export interface LineInput { total: number; k: number }
 export type Totals = Record<string, LineInput>;
@@ -132,12 +142,31 @@ export function buildFromTotals(totals: Totals, date: string, learned: Record<st
         id: `NB-${routeNum}`, routeNum, orderVolume, driver: 'Unassigned', driverName: 'Unassigned', driverGroup: 'Unassigned',
         // 占位号，交给 Auto-Assign 换成默认司机；没有默认司机就留空
         driverId: PLACEHOLDER_MAPPING[routeNum] ? routeNum : '',
-        routeLocation: ZONE_NAMES[routeNum] || (k === 1 ? ZONE_NAMES[base] : ZONE_NAMES[`${base}-${i + 1}`]) || '',
+        routeLocation: placeOf(base, k, i + 1),
         timeSlot: getDefaultTimeSlot(base, date), scanId: SCAN_ID_MAP[base] || '',
       });
     });
   }
   return out;
+}
+
+/**
+ * 同一天又贴了一次单量：单数换成新的，已经定好的司机、时间、Hold 不动。
+ * 总数没变的线原样留着，剪过的单、核对过的号段都在。没贴到的线也留着。
+ */
+export function refreshTotals(old: RouteData[], fresh: RouteData[]): { routes: RouteData[]; changed: string[]; lostCuts: string[] } {
+  const was = buildLines(old), now = buildLines(fresh), changed: string[] = [], lostCuts: string[] = [], out: RouteData[] = [];
+  for (const base of [...new Set([...was, ...now].map(l => l.base))].sort()) {
+    const o = was.find(l => l.base === base), f = now.find(l => l.base === base);
+    if (!f || !o || (f.total === o.total && zonesOf(f).length === zonesOf(o).length)) { out.push(...(f && !o ? f : o!).rows.map(r => r.row)); if (f && !o) changed.push(base); continue; }
+    changed.push(base);
+    if (o.rows.some(r => parseRouteNum(r.row.routeNum)?.cut)) lostCuts.push(base);
+    out.push(...f.rows.map(({ row }) => {
+      const m = o.rows.find(r => r.row.routeNum === row.routeNum)?.row;
+      return m ? { ...row, driverId: m.driverId, driverName: m.driverName, driverGroup: m.driverGroup, driver: m.driver, timeSlot: m.timeSlot, isHold: m.isHold } : row;
+    }));
+  }
+  return { routes: out, changed, lostCuts };
 }
 
 /** 旧系统的表带着每个子区的真实单数，记下来当作以后切段的比例 */
@@ -158,7 +187,7 @@ export function learnShares(routes: RouteData[]): Record<string, number[]> {
 const SCANS = new Set(Object.values(SCAN_ID_MAP));
 /**
  * 从任意粘贴的表里认出「线号 + 单数」。认不准没关系，导入前有一屏可以改。
- * 支持整张表、一行一条的「33011 92」、简写「11 92」。
+ * 支持整张表、一行一条的"33011 92"、简写"11 92"。
  */
 export function parseLineTotals(text: string): Record<string, number> {
   const t = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/\r/g, '');
@@ -195,22 +224,41 @@ export function totalsOnly(routes: RouteData[]): Record<string, number> | null {
   return out;
 }
 
-/** UniUni 司机号 → NB 司机号。2026-12-23 从 NB 后台的司机列表按姓名对出来的，名册里填了的优先 */
-export const NB_IDS: Record<string, string> = {
-  '13456': '90006', '6752': '90007', '5528': '90008', '12572': '90009', '14214': '90010', '2566': '90011', '19492': '90012',
-  '32108': '90004006',
-};
-/** 中介在 NB 里的总号，名下司机是总号后面加三位。Parfait 还没建 */
-export const NB_TEAMS: Record<string, string> = { Kaneza: '90001', Alawi: '90002', Chris: '90003', Alain: '90004' };
+const TEAM_OF = Object.fromEntries(Object.entries(NB_TEAMS).map(([team, id]) => [id, team]));
+/** 90002001 → Alawi。个人司机和认不出的返回空 */
+export const teamOfNbId = (id: string): string => (/^\d{5}(\d{3})?$/.test(id) && TEAM_OF[id.slice(0, 5)]) || '';
+export const isTeamMain = (id: string): boolean => id in TEAM_OF;
+/** 长得像 YOW 在 NB 里的司机号：900 开头 5 位或 8 位，外加几个例外 */
+const NB_LOOKS = new RegExp(`^(900\\d{2}(\\d{3})?|${Object.values(NB_IDS).filter(x => !x.startsWith('900')).join('|')})$`);
+export const looksNb = (id: string): boolean => NB_LOOKS.test(id);
 
-export interface NbId { id: string; /** 用的是中介总号，还没报具体司机 */ team?: boolean }
+export interface NbId { id: string; /** 是中介主号，还没报具体司机 */ team?: boolean }
 /**
  * NB 里该填的司机号。找不到就返回空，绝不拿 UniUni 号顶替：
  * 两边号码会撞，比如 20060、20061 在 NB 里是别的城市的司机。
  */
 export function nbDriver(id: string, group: string | undefined, reg: DriverRegistry): NbId {
-  const own = reg[id]?.nbId || NB_IDS[id] || (/^900\d{2}(\d{3})?$/.test(id) ? id : '');
-  if (own) return { id: own };
-  const team = NB_TEAMS[reg[id]?.group || group || ''];
+  const own = reg[id]?.nbId || NB_IDS[id] || (looksNb(id) ? id : '');
+  if (own && !isTeamMain(own)) return { id: own };
+  const team = own || NB_TEAMS[reg[id]?.group || group || ''];
   return team ? { id: team, team: true } : { id: '' };
+}
+
+/** 打进来的可能是 NB 号，也可能是 UniUni 号，统一换成名册里的那个号。名册里没有就原样返回 */
+export function driverKey(raw: string, reg: DriverRegistry): string {
+  if (!raw || reg[raw]) return raw;
+  return Object.keys(reg).find(k => (reg[k].nbId || NB_IDS[k]) === raw) ?? raw;
+}
+
+/** 旧版存下来的表里，中介是用 UniUni 司机号记的。NB 里用不到，统一换成中介主号，等报了司机再填 */
+export const tidyRows = (routes: RouteData[], reg: DriverRegistry): RouteData[] => routes.map(r => {
+  const id = r.driverId || '', team = reg[id]?.group || r.driverGroup || '';
+  return id && !looksNb(id) && NB_TEAMS[team] && !reg[id]?.nbId && !NB_IDS[id] ? { ...r, ...driverFields(NB_TEAMS[team], reg) } : r;
+});
+
+/** 换司机时一行要改的几项，一起改，免得号换了名字还是上一个人的 */
+export function driverFields(raw: string, reg: DriverRegistry): Pick<RouteData, 'driverId' | 'driverName' | 'driverGroup' | 'driver'> {
+  const id = driverKey(raw, reg), d = reg[id];
+  const team = teamOfNbId(id), name = !id ? 'Unassigned' : d?.name ?? (team ? `${team} Team` : `Driver ${id}`);
+  return { driverId: id, driverName: name, driver: name, driverGroup: !id ? 'Unassigned' : d?.group ?? (team || 'Unassigned') };
 }

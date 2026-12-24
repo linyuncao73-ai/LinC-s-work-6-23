@@ -2,57 +2,65 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import ImportModal, { type Prefill } from './views/ImportModal';
 import NbView from './views/NbView';
-import { buildFromTotals, buildLines, isChecked, learnShares, NB_IDS, NB_TEAMS, rangeLabel, rangeMap, totalsOnly, type Totals } from './core/nb';
+import MessagesView from './views/MessagesView';
+import InstallCard from './views/InstallCard';
+import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
+import { lang, setLang, t } from './i18n';
+import { baseOf, buildFromTotals, buildLines, driverFields, isChecked, isConfirmed, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
+import { applyNbTable, parseNbTable, type LineResult } from './core/nbTable';
+import { parseNbRoster } from './core/roster';
 import { parseExcelFile } from './services/excelParser';
-import { RouteData, AgencyGroup, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, DRIVER_PANEL_ORDER, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getOttawaTomorrowDateString, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
+import { RouteData, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, keepNames, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getDispatchDateString, findBatch, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
 import { getStoredApiKey, setStoredApiKey } from './services/apiKey';
 import { saveSnapshot, loadSnapshot, fetchCloudUpdatedAt, saveRoster, loadRoster, savePending, loadPending, saveArchive, listArchives, loadArchive, ArchiveEntry, getTeamPasscode, setTeamPasscode, DispatchSnapshot } from './services/cloudSync';
-import type { FeedbackOp } from './services/feedbackParser';
+import { applyFeedbackOps, collectUnknownDrivers, findTeamMismatches, parseReply, replyProblems, type FeedbackOp, type SkippedLine } from './services/feedbackParser';
 import { getHoldSuggestions } from './services/holdSuggestions';
 
-const ApiKeyModal: React.FC<{ onClose: () => void; onSaved: (hasKey: boolean) => void }> = ({ onClose, onSaved }) => {
+/** 页面上一段的叫法和 NB 一致：33014-3-1 → 33014-1NB，剪出去的写成 33014-1NB ✂1 */
+const zoneName = (routeNum: string) => { const p = parseRouteNum(routeNum); return p ? `${p.base}-${p.zone}NB${p.cut ? ` ✂${p.cut}` : ''}` : routeNum; };
+
+const ApiKeyModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [value, setValue] = useState(getStoredApiKey());
   const [passcode, setPasscode] = useState(getTeamPasscode());
   const save = () => {
     setStoredApiKey(value);
     setTeamPasscode(passcode);
-    onSaved(!!value.trim());
     onClose();
   };
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[1100] flex items-center justify-center p-4" onClick={onClose}>
       <div className="bg-white rounded-3xl p-8 max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 bg-amber-50 rounded-xl flex items-center justify-center text-amber-500"><i className="fa-solid fa-key"></i></div>
-          <h3 className="text-lg font-black text-slate-900">Settings</h3>
+          <div className="w-10 h-10 bg-slate-100 rounded-xl flex items-center justify-center text-slate-600"><i className="fa-solid fa-gear"></i></div>
+          <h3 className="text-lg font-black text-slate-900">{t('设置', 'Settings')}</h3>
         </div>
-        <p className="text-[10px] font-black text-slate-400 uppercase mb-1">Gemini API Key</p>
-        <p className="text-xs text-slate-500 mb-3 leading-relaxed">
-          只保存在本机浏览器，不会上传。没有 key？去 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-blue-600 underline">aistudio.google.com/apikey</a> 免费创建。
+        <label htmlFor="nb-passcode" className="block text-sm font-bold text-slate-800 mb-1">{t('团队口令', 'Team passcode')}</label>
+        <p className="text-xs text-slate-600 mb-3 leading-relaxed">
+          {t('存到云端的排线用它加密，填了同一个口令的电脑才读得到。口令问 Lin。留空就是不加密，知道网址的人都能读。', 'Locks what you save to the cloud. Only computers with the same passcode can read it. Ask Lin for it. Left empty, anyone with the site address can read it.')}
         </p>
         <input
-          type="password"
-          value={value}
-          onChange={e => setValue(e.target.value)}
-          placeholder="AIza..."
-          className="w-full px-4 py-3 border-2 border-slate-200 rounded-xl text-sm font-mono focus:border-amber-400 focus:outline-none mb-5"
-          autoFocus
-        />
-        <p className="text-[10px] font-black text-slate-400 uppercase mb-1">团队口令（云同步加密）</p>
-        <p className="text-xs text-slate-500 mb-3 leading-relaxed">
-          设置后 ☁ 云端数据会用它加密，只有输入相同口令的人才能读取。团队所有人要填同一个口令。留空 = 不加密。
-        </p>
-        <input
+          id="nb-passcode"
           type="password"
           value={passcode}
           onChange={e => setPasscode(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') save(); }}
-          placeholder="例如 yow2026"
-          className="w-full px-4 py-3 border-2 border-slate-200 rounded-xl text-sm font-mono focus:border-amber-400 focus:outline-none mb-4"
+          className="w-full px-4 py-3 border-2 border-slate-200 rounded-xl text-sm font-mono focus:border-teal-600 focus:outline-none mb-5"
+          autoFocus
+        />
+        <label htmlFor="nb-key" className="block text-sm font-bold text-slate-800 mb-1">{t('Gemini key（只有「用截图」要）', 'Gemini key (only for screenshots)')}</label>
+        <p className="text-xs text-slate-600 mb-3 leading-relaxed">
+          {t('平时不用填。只存在这台电脑，不会上传。', 'Normally leave it empty. Kept on this computer only.')} <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-blue-700 underline">aistudio.google.com/apikey</a>
+        </p>
+        <input
+          id="nb-key"
+          type="password"
+          value={value}
+          onChange={e => setValue(e.target.value)}
+          className="w-full px-4 py-3 border-2 border-slate-200 rounded-xl text-sm font-mono focus:border-teal-600 focus:outline-none mb-4"
         />
         <div className="flex gap-3">
-          <button onClick={onClose} className="flex-1 py-3 rounded-xl text-xs font-black bg-slate-100 text-slate-500 hover:bg-slate-200 transition-all">Cancel</button>
-          <button onClick={save} className="flex-1 py-3 rounded-xl text-xs font-black bg-amber-500 text-white hover:bg-amber-600 transition-all">Save</button>
+          <button onClick={onClose} className="flex-1 py-3 rounded-xl text-xs font-black bg-slate-100 text-slate-500 hover:bg-slate-200 transition-all">{t('取消', 'Cancel')}</button>
+          <button onClick={save} className="flex-1 py-3 rounded-xl text-xs font-black bg-teal-700 text-white hover:bg-teal-800 transition-all">{t('保存', 'Save')}</button>
         </div>
       </div>
     </div>
@@ -108,11 +116,10 @@ const getAgencyColor = (group: string) => {
 const SplitModal: React.FC<{
   route: RouteData;
   teamDrivers: { id: string; name: string }[];
-  agencyFirstDriverIds: Record<string, string>;
   driverCap?: number;
   onClose: () => void;
   onConfirm: (firstVolume: number, secondDriverId: string | null) => void;
-}> = ({ route, teamDrivers, agencyFirstDriverIds, driverCap, onClose, onConfirm }) => {
+}> = ({ route, teamDrivers, driverCap, onClose, onConfirm }) => {
   const isCapacitySplit = route.capacityStatus === 'split-recommended' && (route.capacityExcess ?? 0) > 0;
   // Broker routes split within the same team: one step, pick the driver ID directly.
   const isBrokerRoute = AGENCIES.includes(route.driverGroup || '');
@@ -138,8 +145,8 @@ const SplitModal: React.FC<{
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose}></div>
       <div className="bg-white rounded-[32px] shadow-2xl border border-slate-100 w-full max-w-md relative overflow-hidden">
         <div className="p-8 border-b border-slate-50">
-          <h3 className="text-xl font-black text-slate-800">Split Route</h3>
-          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">Route {route.routeNum} · Step {step === 'volume' ? '1/2: Volume' : '2/2: Pick Broker'}</p>
+          <h3 className="text-xl font-black text-slate-800">{t('剪单', 'Split')} {zoneName(route.routeNum)}</h3>
+          <p className="text-slate-600 text-xs font-bold mt-1">{step === 'volume' ? t('第 1 步：留多少', 'Step 1: how many to keep') : t('第 2 步：剪给谁', 'Step 2: who takes the rest')}</p>
         </div>
 
         {step === 'volume' ? (
@@ -147,13 +154,12 @@ const SplitModal: React.FC<{
             <div className="p-8 space-y-6">
               {isCapacitySplit && (
                 <div className="bg-orange-50 border border-orange-100 rounded-2xl px-5 py-4">
-                  <p className="text-[10px] font-black text-orange-600 uppercase tracking-wider mb-1">Capacity Split Recommended</p>
-                  <p className="text-xs text-orange-500">Driver is over capacity by <span className="font-black">{route.capacityExcess}</span> parcels. Pre-filled: driver keeps their max, broker takes the rest.</p>
+                  <p className="text-xs text-orange-800">{t(`超过司机上限 ${route.capacityExcess} 单。已按上限填好，多的剪出去。`, `${route.capacityExcess} orders over the driver's limit. Filled in for you: the driver keeps the limit, the rest is cut.`)}</p>
                 </div>
               )}
               <div className="bg-slate-50 p-6 rounded-2xl flex justify-between items-center">
                 <div>
-                  <p className="text-[10px] font-black text-slate-400 uppercase">Original Total</p>
+                  <p className="text-[10px] font-black text-slate-400 uppercase">{t('一共', 'Total')}</p>
                   <p className="text-2xl font-black text-slate-800">{route.orderVolume}</p>
                 </div>
                 <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center text-slate-300">
@@ -161,7 +167,7 @@ const SplitModal: React.FC<{
                 </div>
               </div>
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-400 uppercase ml-1">Volume for Part 1 (Driver)</label>
+                <label className="text-[10px] font-black text-slate-400 uppercase ml-1">{t('这个司机留多少单', 'Orders this driver keeps')}</label>
                 <input
                   type="number"
                   value={splitVal}
@@ -173,37 +179,37 @@ const SplitModal: React.FC<{
               </div>
               <div className="grid grid-cols-2 gap-3 text-center">
                 <div className={`p-3 rounded-xl ${overCap ? 'bg-red-50 border-2 border-red-300' : 'bg-blue-50'}`}>
-                  <p className={`text-[9px] font-black uppercase ${overCap ? 'text-red-400' : 'text-blue-400'}`}>Part 1 (Keeps)</p>
+                  <p className={`text-[9px] font-black uppercase ${overCap ? 'text-red-400' : 'text-blue-400'}`}>{t('留下', 'Keeps')}</p>
                   <p className={`text-xl font-black ${overCap ? 'text-red-600' : 'text-blue-700'}`}>{splitVal}</p>
                 </div>
                 <div className={`p-3 rounded-xl ${brokerTooSmall ? 'bg-red-50 border-2 border-red-300' : 'bg-orange-50'}`}>
-                  <p className={`text-[9px] font-black uppercase ${brokerTooSmall ? 'text-red-400' : 'text-orange-400'}`}>Part 2 (Cut)</p>
+                  <p className={`text-[9px] font-black uppercase ${brokerTooSmall ? 'text-red-400' : 'text-orange-400'}`}>{t('剪出去', 'Cut')}</p>
                   <p className={`text-xl font-black ${brokerTooSmall ? 'text-red-600' : 'text-orange-700'}`}>{part2Vol}</p>
                 </div>
               </div>
               {overCap && (
                 <p className="text-xs font-bold text-red-600 -mt-3">
                   <i className="fa-solid fa-triangle-exclamation mr-1"></i>
-                  超过{route.driverName ? ` ${route.driverName} 的` : '司机'}上限 {driverCap} 件
+                  {t(`超过${route.driverName ? ` ${route.driverName} 的` : '司机'}上限 ${driverCap} 单`, `Over the limit of ${driverCap}${route.driverName ? ` for ${route.driverName}` : ''}`)}
                 </p>
               )}
               {brokerTooSmall && (
                 <p className="text-xs font-bold text-red-600 -mt-3">
                   <i className="fa-solid fa-triangle-exclamation mr-1"></i>
-                  给中介少于 {BROKER_MIN_CUT} 件，中介可能不接单
+                  {t(`给中介少于 ${BROKER_MIN_CUT} 单，中介可能不接`, `Fewer than ${BROKER_MIN_CUT} orders. The broker may refuse`)}
                 </p>
               )}
               {isBrokerRoute && (
                 <div className="space-y-2">
-                  <p className="text-[10px] font-black text-slate-400 uppercase">Part 2 driver · Team {route.driverGroup} — 点司机号直接完成拆分</p>
+                  <p className="text-[10px] font-black text-slate-400 uppercase">{t(`剪给 ${route.driverGroup} 的谁，点一下就好`, `Pick the ${route.driverGroup} driver for the cut`)}</p>
                   <div className="grid grid-cols-3 gap-2 max-h-40 overflow-y-auto">
                     {teamDrivers.filter(d => d.id !== route.driverId).map(d => (
                       <button
                         key={d.id}
                         onClick={() => onConfirm(splitVal, d.id)}
-                        className="py-2.5 px-2 rounded-xl text-xs font-black font-mono border border-slate-200 text-slate-700 hover:border-orange-400 hover:bg-orange-50 transition-all"
+                        className="py-2 px-2 rounded-xl text-xs font-bold border border-slate-200 text-slate-700 hover:border-orange-400 hover:bg-orange-50 transition-all"
                       >
-                        {d.id}
+                        {d.name}<span className="block font-mono text-[11px] text-slate-500">{d.id}</span>
                       </button>
                     ))}
                   </div>
@@ -212,7 +218,7 @@ const SplitModal: React.FC<{
                       value={manualId}
                       onChange={e => setManualId(e.target.value.replace(/\D/g, ''))}
                       onKeyDown={e => { if (e.key === 'Enter' && manualId) onConfirm(splitVal, manualId); }}
-                      placeholder="或手输司机号"
+                      placeholder={t('或手填 NB 司机号', 'or type an NB driver ID')}
                       className="flex-1 px-4 py-2.5 border-2 border-slate-100 rounded-xl text-xs font-mono focus:border-teal-600 focus:outline-none"
                     />
                     <button
@@ -227,14 +233,14 @@ const SplitModal: React.FC<{
               )}
             </div>
             <div className="p-8 bg-slate-50 grid grid-cols-2 gap-4">
-              <button onClick={onClose} className="px-6 py-4 rounded-2xl font-black text-xs text-slate-400 hover:text-slate-600 transition-all">Cancel</button>
+              <button onClick={onClose} className="px-6 py-4 rounded-2xl font-black text-xs text-slate-400 hover:text-slate-600 transition-all">{t('取消', 'Cancel')}</button>
               {isBrokerRoute ? (
                 <button onClick={() => onConfirm(splitVal, null)} className="px-6 py-4 rounded-2xl font-black text-xs border border-slate-200 text-slate-500 hover:bg-slate-100 transition-all">
-                  Split · Part 2 留空
+                  {t('先剪开，人等中介报', 'Split now, driver later')}
                 </button>
               ) : (
                 <button onClick={() => setStep('broker')} className="px-6 py-4 rounded-2xl bg-slate-900 text-white font-black text-xs hover:bg-slate-800 transition-all shadow-lg shadow-slate-200">
-                  Next: Pick Broker →
+                  {t('下一步：剪给谁', 'Next: who takes it')}
                 </button>
               )}
             </div>
@@ -243,21 +249,21 @@ const SplitModal: React.FC<{
           <>
             <div className="p-8 space-y-4">
               <div className={`rounded-2xl px-5 py-3 flex justify-between text-sm border ${brokerTooSmall || overCap ? 'bg-red-50 border-red-200' : 'bg-orange-50 border-orange-100'}`}>
-                <span className={`font-black ${overCap ? 'text-red-600' : 'text-blue-700'}`}>Part 1 (Driver): {splitVal}</span>
-                <span className={`font-black ${brokerTooSmall ? 'text-red-600' : 'text-orange-700'}`}>Part 2 (Broker): {part2Vol}</span>
+                <span className={`font-black ${overCap ? 'text-red-600' : 'text-blue-700'}`}>{t('留下', 'Keeps')} {splitVal}</span>
+                <span className={`font-black ${brokerTooSmall ? 'text-red-600' : 'text-orange-700'}`}>{t('剪出去', 'Cut')} {part2Vol}</span>
               </div>
               {brokerTooSmall && (
                 <p className="text-xs font-bold text-red-600">
                   <i className="fa-solid fa-triangle-exclamation mr-1"></i>
-                  给中介少于 {BROKER_MIN_CUT} 件，中介可能不接单 —— 可返回上一步调大 Part 2
+                  {t(`给中介少于 ${BROKER_MIN_CUT} 单，中介可能不接。可以回上一步改`, `Fewer than ${BROKER_MIN_CUT} orders. The broker may refuse. Go back to change it`)}
                 </p>
               )}
-              <p className="text-[10px] font-black text-slate-400 uppercase">Select broker for Part 2</p>
+              <p className="text-[10px] font-black text-slate-400 uppercase">{t('剪给哪家', 'Which broker')}</p>
               <div className="grid grid-cols-3 gap-3">
                 {AGENCIES.map(agency => (
                   <button
                     key={agency}
-                    onClick={() => onConfirm(splitVal, agencyFirstDriverIds[agency] || null)}
+                    onClick={() => onConfirm(splitVal, NB_TEAMS[agency])}
                     className={`py-3 px-2 rounded-2xl text-xs font-black border transition-all hover:shadow-md ${getAgencyColor(agency)}`}
                   >
                     {agency}
@@ -267,13 +273,13 @@ const SplitModal: React.FC<{
                   onClick={() => onConfirm(splitVal, null)}
                   className="py-3 px-2 rounded-2xl text-xs font-black border border-slate-200 text-slate-500 hover:bg-slate-50 transition-all"
                 >
-                  Skip
+                  {t('还没定', 'Not sure yet')}
                 </button>
               </div>
             </div>
             <div className="p-8 bg-slate-50">
-              <button onClick={() => setStep('volume')} className="w-full py-3 rounded-2xl font-black text-xs text-slate-400 hover:text-slate-600 transition-all">
-                ← Back
+              <button onClick={() => setStep('volume')} className="w-full py-3 rounded-2xl font-black text-xs text-slate-600 hover:text-slate-800 transition-all">
+                {t('← 上一步', '← Back')}
               </button>
             </div>
           </>
@@ -285,46 +291,42 @@ const SplitModal: React.FC<{
 
 const ReassignModal: React.FC<{
   route: RouteData;
-  availableDrivers: { id: string; name: string }[];
-  agencyFirstDriverIds: Record<string, string>;
+  registry: DriverRegistry;
+  availableDrivers: string[];
   onClose: () => void;
   onReassign: (driverId: string) => void;
-}> = ({ route, availableDrivers, agencyFirstDriverIds, onClose, onReassign }) => (
+}> = ({ route, registry, availableDrivers, onClose, onReassign }) => (
   <div className="fixed inset-0 z-[1100] flex items-center justify-center p-6">
     <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose}></div>
-    <div className="bg-white rounded-[32px] shadow-2xl border border-slate-100 w-full max-w-sm relative overflow-hidden">
-      <div className="p-6 border-b border-slate-50">
-        <h3 className="text-lg font-black text-slate-800">Quick Reassign</h3>
-        <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">
-          {route.routeNum} · {route.driverName} is off
-        </p>
+    <div role="dialog" aria-label={t('换人', 'Reassign')} className="bg-white rounded-3xl shadow-2xl border border-slate-100 w-full max-w-sm relative overflow-hidden">
+      <div className="p-6 border-b border-slate-100">
+        <h3 className="text-lg font-black text-slate-800">{t('换人', 'Reassign')} {zoneName(route.routeNum)}</h3>
+        <p className="text-slate-600 text-xs font-bold mt-1">{t(`${route.driverName} 休息，${route.orderVolume} 单给谁`, `${route.driverName} is off. Who takes the ${route.orderVolume} orders?`)}</p>
       </div>
       <div className="p-6 space-y-4">
         <div>
-          <p className="text-[10px] font-black text-slate-400 uppercase mb-2">Available Company Drivers</p>
-          <div className="space-y-1 max-h-44 overflow-y-auto">
-            {availableDrivers.length === 0 && <p className="text-xs text-slate-400 px-2">No company drivers available today</p>}
-            {availableDrivers.map(d => (
-              <button key={d.id} onClick={() => onReassign(d.id)} className="w-full text-left px-3 py-2 rounded-xl text-xs font-bold hover:bg-slate-50 flex justify-between items-center transition-all">
-                <span className="text-slate-800">{d.name}</span>
-                <span className="font-mono text-slate-400">#{d.id}</span>
-              </button>
+          <p className="text-xs font-bold text-slate-600 mb-2">{t('中介', 'Broker teams')}</p>
+          <div className="flex flex-wrap gap-2">
+            {AGENCIES.map(agency => (
+              <button key={agency} onClick={() => onReassign(NB_TEAMS[agency])} className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all hover:shadow-sm ${getAgencyColor(agency)}`}>{agency}</button>
             ))}
           </div>
         </div>
         <div>
-          <p className="text-[10px] font-black text-slate-400 uppercase mb-2">Broker Teams</p>
-          <div className="flex flex-wrap gap-2">
-            {AGENCIES.map(agency => agencyFirstDriverIds[agency] ? (
-              <button key={agency} onClick={() => onReassign(agencyFirstDriverIds[agency])} className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all hover:shadow-sm ${getAgencyColor(agency)}`}>
-                {agency}
+          <p className="text-xs font-bold text-slate-600 mb-2">{t('没休息的个人司机', 'Own drivers who are working')}</p>
+          <div className="space-y-1 max-h-52 overflow-y-auto">
+            {availableDrivers.length === 0 && <p className="text-xs text-slate-600 px-2">{t('没有了', 'Nobody left')}</p>}
+            {availableDrivers.map(id => (
+              <button key={id} onClick={() => onReassign(id)} className="w-full text-left px-3 py-2 rounded-xl text-xs font-bold hover:bg-slate-50 flex justify-between items-center transition-all">
+                <span className="text-slate-800">{registry[id].name}</span>
+                <span className="font-mono text-slate-600">{nbDriver(id, 'Company', registry).id || t('没有 NB 号', 'no NB ID')}</span>
               </button>
-            ) : null)}
+            ))}
           </div>
         </div>
       </div>
-      <div className="p-6 bg-slate-50">
-        <button onClick={onClose} className="w-full py-3 rounded-2xl font-black text-xs text-slate-400 hover:text-slate-600 transition-all">Cancel</button>
+      <div className="p-5 bg-slate-50">
+        <button onClick={onClose} className="w-full py-2 rounded-2xl font-black text-xs text-slate-600 hover:text-slate-800 transition-all">{t('取消', 'Cancel')}</button>
       </div>
     </div>
   </div>
@@ -332,18 +334,17 @@ const ReassignModal: React.FC<{
 
 const BatchSplitModal: React.FC<{
   overRoutes: RouteData[];
-  agencyFirstDriverIds: Record<string, string>;
   onClose: () => void;
   onConfirm: (picks: Record<string, string | null>) => void;
-}> = ({ overRoutes, agencyFirstDriverIds, onClose, onConfirm }) => {
+}> = ({ overRoutes, onClose, onConfirm }) => {
   const [picks, setPicks] = useState<Record<string, string | null>>({});
   return (
     <div className="fixed inset-0 z-[1100] flex items-center justify-center p-6">
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose}></div>
       <div className="bg-white rounded-[32px] shadow-2xl border border-slate-100 w-full max-w-xl relative flex flex-col max-h-[85vh]">
         <div className="p-7 border-b border-slate-50 flex-shrink-0">
-          <h3 className="text-xl font-black text-slate-800">Batch Split · {overRoutes.length} Routes</h3>
-          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">Select a broker for each route's excess volume</p>
+          <h3 className="text-xl font-black text-slate-800">{t(`${overRoutes.length} 段超过司机上限`, `${overRoutes.length} routes over the driver's limit`)}</h3>
+          <p className="text-slate-600 text-xs font-bold mt-1">{t('多出来的单剪给哪家', 'Pick a broker for the extra orders')}</p>
         </div>
         <div className="overflow-y-auto flex-1 p-6 space-y-4">
           {overRoutes.map(route => {
@@ -354,20 +355,20 @@ const BatchSplitModal: React.FC<{
               <div key={route.id} className="bg-slate-50 rounded-2xl p-5">
                 <div className="flex items-center justify-between mb-3">
                   <div>
-                    <p className="font-black text-slate-800">{route.routeNum}</p>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      {route.driverName} · <span className="text-blue-600 font-bold">{driverKeeps} keeps</span> + <span className="text-orange-600 font-bold">{brokerTakes} to broker</span>
+                    <p className="font-black text-slate-800">{zoneName(route.routeNum)}</p>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {route.driverName} <span className="text-blue-700 font-bold">{t(`留 ${driverKeeps}`, `keeps ${driverKeeps}`)}</span>{t('，', ', ')}<span className="text-orange-700 font-bold">{t(`剪出 ${brokerTakes}`, `cut ${brokerTakes}`)}</span>
                     </p>
                   </div>
                   {picked && (
-                    <span className="text-[10px] font-black text-emerald-700 bg-emerald-50 px-2 py-1 rounded-lg border border-emerald-200">✓ Assigned</span>
+                    <span className="text-[10px] font-black text-emerald-700 bg-emerald-50 px-2 py-1 rounded-lg border border-emerald-200">✓</span>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {AGENCIES.map(agency => {
-                    const agId = agencyFirstDriverIds[agency];
+                    const agId = NB_TEAMS[agency];
                     const isSelected = picked === agId;
-                    return agId ? (
+                    return (
                       <button
                         key={agency}
                         onClick={() => setPicks(p => ({ ...p, [route.id]: agId }))}
@@ -375,13 +376,13 @@ const BatchSplitModal: React.FC<{
                       >
                         {agency}
                       </button>
-                    ) : null;
+                    );
                   })}
                   <button
                     onClick={() => setPicks(p => { const n = { ...p }; delete n[route.id]; return n; })}
                     className="px-3 py-1.5 rounded-xl text-xs font-black border border-slate-200 text-slate-400 hover:bg-slate-100 transition-all"
                   >
-                    Skip
+                    {t('先不剪', 'Leave it')}
                   </button>
                 </div>
               </div>
@@ -389,9 +390,9 @@ const BatchSplitModal: React.FC<{
           })}
         </div>
         <div className="p-6 bg-slate-50 flex-shrink-0 grid grid-cols-2 gap-4">
-          <button onClick={onClose} className="py-4 rounded-2xl font-black text-xs text-slate-400 hover:text-slate-600 transition-all">Cancel</button>
-          <button onClick={() => onConfirm(picks)} className="py-4 rounded-2xl bg-slate-900 text-white font-black text-xs hover:bg-slate-800 transition-all shadow-lg shadow-slate-200">
-            Apply All Splits
+          <button onClick={onClose} className="py-4 rounded-2xl font-black text-xs text-slate-400 hover:text-slate-600 transition-all">{t('取消', 'Cancel')}</button>
+          <button onClick={() => onConfirm(picks)} disabled={!Object.keys(picks).length} className="py-4 rounded-2xl bg-slate-900 text-white font-black text-xs hover:bg-slate-800 transition-all shadow-lg shadow-slate-200 disabled:opacity-40">
+            {t(`剪 ${Object.keys(picks).length} 段`, `Split ${Object.keys(picks).length}`)}
           </button>
         </div>
       </div>
@@ -400,78 +401,33 @@ const BatchSplitModal: React.FC<{
 };
 
 const AvailabilityPanel: React.FC<{
-  ebinderData: EbinderData | null;
   offDriverIds: Set<string>;
   registry: DriverRegistry;
   batchDate: string;
   onManualToggle: (driverId: string, setOff: boolean) => void;
   onClose: () => void;
-}> = ({ ebinderData, offDriverIds, registry, batchDate, onManualToggle, onClose }) => {
-  const removed = new Set(REMOVED_DRIVER_IDS);
-  const ebRows = (ebinderData?.drivers || []).filter(d => !removed.has(d.driverId));
-  const ebById = new Map(ebRows.map(d => [d.driverId, d]));
-  type PanelDriver = [string, { name: string; maxCapacity?: number; notOnSheet?: boolean }];
-  // Laid out in DRIVER_PANEL_ORDER (the e-binder sheet, top to bottom). Neither
-  // the roster nor the registry can carry that order: driver ids are
-  // integer-like, so a plain object is always walked in numeric order. The
-  // parsed sheet can't carry it either — it is often weeks stale and misses
-  // whoever joined or came back since, and is read here only for a name or
-  // capacity the roster lacks. Anyone in neither list follows at the end.
-  const rank = (id: string) => {
-    const i = DRIVER_PANEL_ORDER.indexOf(id);
-    return i === -1 ? Number.MAX_SAFE_INTEGER : i;
-  };
-  const companyDrivers: PanelDriver[] = [...new Set([
-    ...Object.keys(registry).filter(id => registry[id]?.group === 'Company'),
-    ...ebRows.map(d => d.driverId),
-  ])]
-    .filter(id => !removed.has(id))
-    .sort((a, b) => rank(a) - rank(b))
-    .map(id => {
-      const d = registry[id];
-      const eb = ebById.get(id);
-      return [id, {
-        name: d?.name || eb?.driverName || id,
-        maxCapacity: d?.maxCapacity ?? eb?.maxCapacity ?? undefined,
-        notOnSheet: !!ebinderData && !eb,
-      }] as PanelDriver;
-    });
-  const offCount = companyDrivers.filter(([id]) => offDriverIds.has(id)).length;
-  const parsedAgo = ebinderData ? Math.round((Date.now() - ebinderData.parsedAt) / 60000) : null;
-
+}> = ({ offDriverIds, registry, batchDate, onManualToggle, onClose }) => {
+  const removed = new Set(REMOVED_DRIVER_IDS), ids = companyDrivers(registry).filter(id => !removed.has(id));
+  const offCount = ids.filter(id => offDriverIds.has(id)).length;
   return (
     <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-6 mb-6">
-      <div className="flex justify-between items-start mb-4">
-        <div>
-          <h3 className="font-black text-slate-800 text-sm uppercase tracking-wider">Driver Availability</h3>
-          <p className="text-[10px] text-slate-400 mt-0.5">For tomorrow · {batchDate}{parsedAgo !== null && ` · Parsed ${parsedAgo < 1 ? 'just now' : `${parsedAgo}m ago`}`}</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button onClick={onClose} className="text-slate-300 hover:text-slate-500 transition-all p-1"><i className="fa-solid fa-xmark"></i></button>
-        </div>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-4">
+        <h3 className="font-black text-slate-800">{t(`${batchDate} 谁休息`, `Who is off on ${batchDate}`)}</h3>
+        <p className="text-xs text-slate-600">{t('点名字就是休息，再点一次取消。他的线会变红，点「换人」改派。', 'Click a name to mark them off, click again to undo. Their routes turn red. Press "Reassign" there.')}</p>
+        <span className={`text-xs font-black px-3 py-1 rounded-lg ${offCount > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>{t(`${offCount} 人休息，${ids.length - offCount} 人能上`, `${offCount} off, ${ids.length - offCount} working`)}</span>
+        <button onClick={onClose} aria-label={t('收起', 'Hide')} className="ml-auto text-slate-500 hover:text-slate-800 p-1"><i className="fa-solid fa-xmark"></i></button>
       </div>
       <div className="flex flex-wrap gap-2">
-        {companyDrivers.map(([id, driver]) => {
-          const isOff = offDriverIds.has(id);
-          const maxCap = driver.maxCapacity ?? DRIVER_MAX_CAPACITIES[id];
+        {ids.map(id => {
+          const isOff = offDriverIds.has(id), cap = registry[id].maxCapacity ?? DRIVER_MAX_CAPACITIES[id], nb = nbDriver(id, 'Company', registry).id;
           return (
-            <button
-              key={id}
-              onClick={() => onManualToggle(id, !isOff)}
-              title={`Click to toggle · Max: ${maxCap ?? 'No limit'}${driver.notOnSheet ? ' · 不在 e-binder 表里' : ''}`}
-              className={`flex flex-col items-center px-3 py-2 rounded-xl border text-left transition-all ${isOff ? 'bg-amber-50 border-amber-200 opacity-70' : 'bg-emerald-50 border-emerald-200 hover:border-emerald-400'}`}
-            >
-              <span className={`text-[10px] font-black ${isOff ? 'text-amber-700 line-through' : 'text-emerald-800'}`}>{id} {driver.name}</span>
-              <span className={`text-[8px] ${isOff ? 'text-amber-500' : 'text-emerald-500'}`}>{isOff ? 'OFF' : `Max: ${maxCap ?? '∞'}`}</span>
+            <button key={id} onClick={() => onManualToggle(id, !isOff)} aria-pressed={isOff}
+              className={`px-3 py-1.5 rounded-xl border text-left transition-all ${isOff ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-200 hover:border-emerald-500'}`}>
+              <span className={`block text-xs font-black ${isOff ? 'text-amber-800 line-through' : 'text-emerald-900'}`}>{registry[id].name}</span>
+              <span className={`block text-[11px] ${isOff ? 'text-amber-800' : nb ? 'text-emerald-800' : 'text-red-700'}`}>{isOff ? t('休息', 'off') : `${nb || t('没有 NB 号', 'no NB ID')}${cap ? t(`，最多 ${cap}`, `, max ${cap}`) : ''}`}</span>
             </button>
           );
         })}
-      </div>
-      <div className="flex justify-between items-center mt-3">
-        <p className="text-[9px] text-slate-400">Click a driver to manually toggle. Run Auto-Assign to apply changes.</p>
-        <span className={`text-[11px] font-black px-3 py-1 rounded-lg ${offCount > 0 ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}>
-          {offCount} off tomorrow · {companyDrivers.length - offCount} available
-        </span>
       </div>
     </div>
   );
@@ -495,12 +451,12 @@ const HistoryModal: React.FC<{
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose}></div>
       <div className="bg-white rounded-[32px] shadow-2xl border border-slate-100 w-full max-w-md relative flex flex-col max-h-[80vh]">
         <div className="p-7 border-b border-slate-50 flex-shrink-0">
-          <h3 className="text-xl font-black text-slate-800">历史存档</h3>
-          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">每次 ☁ 保存都会按排班日期自动存档一份</p>
+          <h3 className="text-xl font-black text-slate-800">{t('以前的排线', 'Past days')}</h3>
+          <p className="text-slate-600 text-xs font-bold mt-1">{t('每次存到云端，都会按日期留一份', 'Each time you save to the cloud, a copy is kept for that day')}</p>
         </div>
         <div className="flex-1 overflow-y-auto p-5 space-y-2">
-          {entries === null && <p className="text-xs text-slate-400 text-center py-8"><i className="fa-solid fa-spinner animate-spin mr-2"></i>加载中…</p>}
-          {entries !== null && entries.length === 0 && <p className="text-xs text-slate-400 text-center py-8">还没有存档。点 ☁↑ 保存一次即产生当天的存档。</p>}
+          {entries === null && <p className="text-xs text-slate-400 text-center py-8"><i className="fa-solid fa-spinner animate-spin mr-2"></i>{t('加载中…', 'Loading…')}</p>}
+          {entries !== null && entries.length === 0 && <p className="text-xs text-slate-400 text-center py-8">{t('还没有。存一次云端就有当天的。', 'Nothing yet. Save to the cloud once to create one.')}</p>}
           {entries?.map(entry => (
             <button
               key={entry.id}
@@ -508,12 +464,12 @@ const HistoryModal: React.FC<{
               className="w-full flex justify-between items-center px-5 py-3.5 rounded-2xl border border-slate-100 hover:border-orange-300 hover:bg-orange-50/40 transition-all text-left"
             >
               <span className="font-black text-slate-800 text-sm">{entry.dateLabel}</span>
-              <span className="text-[10px] text-slate-400">保存于 {fmtTime(entry.updatedAt)}</span>
+              <span className="text-xs text-slate-600">{t('存于', 'saved')} {fmtTime(entry.updatedAt)}</span>
             </button>
           ))}
         </div>
         <div className="p-5 bg-slate-50 flex-shrink-0">
-          <button onClick={onClose} className="w-full py-3 rounded-2xl font-black text-xs text-slate-400 hover:text-slate-600 transition-all">关闭</button>
+          <button onClick={onClose} className="w-full py-3 rounded-2xl font-black text-xs text-slate-600 hover:text-slate-800 transition-all">{t('关闭', 'Close')}</button>
         </div>
       </div>
     </div>
@@ -529,210 +485,151 @@ const FeedbackModal: React.FC<{
   const [text, setText] = useState('');
   const [phase, setPhase] = useState<'input' | 'parsing' | 'preview'>('input');
   const [ops, setOps] = useState<FeedbackOp[]>([]);
+  const [skipped, setSkipped] = useState<SkippedLine[]>([]);
   const [checked, setChecked] = useState<Record<number, boolean>>({});
-  const [mismatches, setMismatches] = useState<{ opIndex: number; routeNum: string; currentDriverId: string; currentTeam: string; suggestRouteNum: string | null }[]>([]);
   const [addUnknown, setAddUnknown] = useState(true);
   const [error, setError] = useState('');
 
-  const unknownDrivers = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const op of ops) {
-      const route = routes.find(r => r.routeNum === op.routeNum);
-      for (const seg of op.segments) {
-        if (seg.driverId && !registry[seg.driverId] && !seen.has(seg.driverId)) {
-          seen.set(seg.driverId, route?.driverGroup || 'Unassigned');
-        }
-      }
-    }
-    return [...seen.entries()].map(([id, group]) => ({ id, group }));
-  }, [ops, routes, registry]);
+  const problems = useMemo(() => ops.map(op => replyProblems(op, routes, registry)), [ops, routes, registry]);
+  // 中介只改自己的线。落到别人线上的，多半是子线号打错了
+  const mismatches = useMemo(() => findTeamMismatches(ops, routes, registry), [ops, routes, registry]);
+  const unknownDrivers = useMemo(() => collectUnknownDrivers(ops.filter((_, i) => checked[i]), routes, registry), [ops, checked, routes, registry]);
 
   const parse = async () => {
     setPhase('parsing');
     setError('');
     try {
-      const { parseFeedbackTextLocal, parseBrokerFeedback } = await import('./services/feedbackParser');
       // All base routes qualify: a company-owned base can have a broker ".1"
       // cut that the reply re-assigns (e.g. "5003303 15-1.1").
       const candidates = routes
         .filter(r => !r.routeNum.includes('.'))
         .map(r => ({ routeNum: r.routeNum, orderVolume: r.orderVolume, driverId: r.driverId || '', driverGroup: r.driverGroup || '' }));
-      // Rule-based parse first: instant, offline, immune to AI outages.
-      let parsed = parseFeedbackTextLocal(text, candidates);
-      if (parsed.length === 0) {
-        parsed = await parseBrokerFeedback(text, candidates);
-      }
-      if (parsed.length === 0) {
-        setError('没有解析出任何派工内容。请确认粘贴的是中介的回复文字，且这些路线已经分给了中介团队。');
+      // 规则读：马上出结果，不联网。一条都没读出来、又填过 key 时才用 AI
+      const read = parseReply(text, candidates);
+      let found = read.ops;
+      if (!found.length && getStoredApiKey()) found = await (await import('./services/feedbackAi')).parseBrokerFeedback(text, candidates);
+      if (!found.length) {
+        setError([t('没读出「哪条线派给谁」。每行要有线号和 NB 司机号，例如 18-1 90002001 Adam。', 'Could not find any route with a driver. Each line needs a route and an NB driver ID, e.g. 18-1 90002001 Adam.'), ...read.skipped.map(x => `${x.line}: ${x.why}`)].join('\n'));
         setPhase('input');
         return;
       }
-      const { findTeamMismatches } = await import('./services/feedbackParser');
-      // A broker only re-assigns its own routes, so a main-segment hit on
-      // somebody else's line is a mistyped sub-route number — leave those
-      // unchecked so they can't quietly take a company driver's route.
-      const bad = findTeamMismatches(parsed, routes, registry);
-      setMismatches(bad);
-      const badIdx = new Set(bad.map(m => m.opIndex));
-      setOps(parsed);
-      setChecked(Object.fromEntries(parsed.map((_, i) => [i, !badIdx.has(i)])));
+      const bad = new Set(findTeamMismatches(found, routes, registry).map(m => m.opIndex));
+      setOps(found);
+      setSkipped(read.skipped);
+      // 有疑问的默认不勾，问清楚了再勾
+      setChecked(Object.fromEntries(found.map((op, i) => [i, !bad.has(i) && !replyProblems(op, routes, registry).length])));
       setPhase('preview');
     } catch (err: any) {
-      setError(err.message || '解析失败，请重试');
+      setError(err.message || t('没读出来，再试一次', 'Could not read it. Try again'));
       setPhase('input');
     }
   };
-
-  const routeByNum = (num: string) => routes.find(r => r.routeNum === num);
+  const change = (i: number, op: FeedbackOp) => { setOps(prev => prev.map((o, idx) => (idx === i ? op : o))); setChecked(prev => ({ ...prev, [i]: true })); };
   const selectedCount = ops.filter((_, i) => checked[i]).length;
 
   return (
-    <div className="fixed inset-0 z-[1100] flex items-center justify-center p-6">
+    <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm" onClick={onClose}></div>
-      <div className="bg-white rounded-[32px] shadow-2xl border border-slate-100 w-full max-w-2xl relative flex flex-col max-h-[85vh]">
-        <div className="p-7 border-b border-slate-50 flex-shrink-0">
-          <h3 className="text-xl font-black text-slate-800">Paste Broker Feedback</h3>
-          <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">
-            {phase === 'preview' ? '确认改动后一键套用' : '把中介回复的文字整段粘进来，AI 自动解析成改动清单'}
+      <div role="dialog" aria-label={t('中介回复', 'Broker reply')} className="bg-white rounded-3xl shadow-2xl border border-slate-100 w-full max-w-2xl relative flex flex-col max-h-[90vh]">
+        <div className="p-6 border-b border-slate-100 flex-shrink-0">
+          <h3 className="text-xl font-black text-slate-800">{t('粘贴中介回复', 'Paste a broker reply')}</h3>
+          <p className="text-slate-600 text-sm mt-1">
+            {phase === 'preview' ? t('红字的先问清楚再勾。勾好了点下面的绿按钮。', 'Ask about anything in red before ticking it. Then press the green button.') : t('把一家中介在 WhatsApp 里的回复整段粘进来，一家一家来。', 'Paste the whole WhatsApp reply from one broker. Do one broker at a time.')}
           </p>
         </div>
 
         {phase !== 'preview' ? (
           <>
-            <div className="p-7 flex-1 overflow-y-auto">
+            <div className="p-6 flex-1 overflow-y-auto">
               <textarea
                 value={text}
                 onChange={e => setText(e.target.value)}
-                placeholder={"例如：\n19994  14-1\n18944  29-1  #120\n18943  29-1.1  #67\n22-1: 20059(190) to 12588(100)\nDriver ID 19749: 33020 - 2 (1 - 150)"}
-                className="w-full h-64 px-5 py-4 border-2 border-slate-100 rounded-2xl text-xs font-mono focus:border-teal-600 focus:outline-none resize-none"
+                aria-label={t('中介回复', 'Broker reply')}
+                placeholder={'18-1  90002001  Adam\n20-1  90002007  Bilal\n18-2  90017003 (1-80), 90017004 (81-159)'}
+                className="w-full h-56 px-4 py-3 border-2 border-slate-200 rounded-2xl text-sm font-mono focus:border-teal-600 focus:outline-none resize-none"
                 autoFocus
               />
-              {error && <p className="text-xs text-red-600 font-bold mt-3">{error}</p>}
-              {phase === 'parsing' && (
-                <p className="text-xs text-blue-600 font-bold mt-3"><i className="fa-solid fa-spinner animate-spin mr-1"></i>正在解析（模型繁忙时会自动重试）…</p>
-              )}
+              {error && <p role="alert" className="text-sm text-red-700 font-bold mt-3 whitespace-pre-line">{error}</p>}
+              {phase === 'parsing' && <p className="text-sm text-blue-700 font-bold mt-3"><i className="fa-solid fa-spinner animate-spin mr-1"></i>{t('正在读…', 'Reading…')}</p>}
             </div>
-            <div className="p-7 bg-slate-50 grid grid-cols-2 gap-4 flex-shrink-0">
-              <button onClick={onClose} className="px-6 py-4 rounded-2xl font-black text-xs text-slate-400 hover:text-slate-600 transition-all">Cancel</button>
-              <button
-                onClick={parse}
-                disabled={!text.trim() || phase === 'parsing'}
-                className="px-6 py-4 rounded-2xl bg-slate-900 text-white font-black text-xs hover:bg-slate-800 transition-all shadow-lg disabled:opacity-40"
-              >
-                解析反馈 →
-              </button>
+            <div className="p-5 bg-slate-50 rounded-b-3xl grid grid-cols-2 gap-4 flex-shrink-0">
+              <button onClick={onClose} className="px-6 py-3 rounded-2xl font-black text-sm text-slate-600 hover:text-slate-800">{t('取消', 'Cancel')}</button>
+              <button onClick={parse} disabled={!text.trim() || phase === 'parsing'} className="px-6 py-3 rounded-2xl bg-slate-900 text-white font-black text-sm hover:bg-slate-800 disabled:opacity-40">{t('读一下', 'Read it')}</button>
             </div>
           </>
         ) : (
           <>
-            <div className="flex-1 overflow-y-auto p-7 space-y-3">
+            <div className="flex-1 overflow-y-auto p-6 space-y-3">
+              {skipped.length > 0 && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                  <b>{t('这几行没用上，看一眼：', 'These lines were not used. Check them:')}</b>
+                  {skipped.map((x, i) => <p key={i} className="mt-1"><span className="font-mono">{x.line}</span> <b>{x.why}</b></p>)}
+                </div>
+              )}
               {ops.map((op, i) => {
-                const route = routeByNum(op.routeNum);
-                const partRows = routes.filter(r => r.routeNum.startsWith(`${op.routeNum}.`) && /^\d+$/.test(r.routeNum.slice(op.routeNum.length + 1)));
-                const partsTotal = (route?.orderVolume || 0) + partRows.reduce((s, r) => s + (Number(r.orderVolume) || 0), 0);
-                const coversBase = op.segments.some(s => s.partIdx === 0);
-                const hasNull = op.segments.some(s => s.volume === null);
-                const givenSum = op.segments.reduce((s, seg) => s + (seg.volume ?? 0), 0);
-                const mismatch = route && coversBase && !hasNull && givenSum !== partsTotal;
-                const wrongTeam = mismatches.find(m => m.opIndex === i);
+                const route = routes.find(x => x.routeNum === op.routeNum);
+                const parts = routes.filter(x => x.routeNum.startsWith(`${op.routeNum}.`) && /^\d+$/.test(x.routeNum.slice(op.routeNum.length + 1)));
+                const total = (route?.orderVolume || 0) + parts.reduce((n, x) => n + (Number(x.orderVolume) || 0), 0);
+                const given = op.segments.reduce((n, x) => n + (x.volume ?? 0), 0);
+                const offCount = op.segments.some(x => x.partIdx === 0) && !op.segments.some(x => x.volume === null) && given !== total;
+                const wrong = mismatches.find(m => m.opIndex === i), ask = wrong ? [] : problems[i];
+                const several = op.segments.length > 1 && op.segments.every(x => x.volume === null);
                 return (
-                  <label key={i} className={`flex items-start gap-3 p-4 rounded-2xl border cursor-pointer transition-all ${
-                    wrongTeam ? 'border-red-300 bg-red-50/60'
-                    : checked[i] ? 'border-orange-200 bg-orange-50/40' : 'border-slate-100 opacity-50'
-                  }`}>
-                    <input
-                      type="checkbox"
-                      checked={!!checked[i]}
-                      onChange={() => setChecked(prev => ({ ...prev, [i]: !prev[i] }))}
-                      className="mt-1"
-                    />
-                    <div className="flex-1">
+                  <label key={i} className={`flex items-start gap-3 p-4 rounded-2xl border cursor-pointer ${wrong || ask.length ? 'border-red-300 bg-red-50/60' : checked[i] ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-200 opacity-60'}`}>
+                    <input type="checkbox" checked={!!checked[i]} onChange={() => setChecked(prev => ({ ...prev, [i]: !prev[i] }))} className="mt-1 h-4 w-4" />
+                    <div className="flex-1 min-w-0">
                       <div className="flex items-baseline gap-3 flex-wrap">
-                        <span className="font-black text-orange-600 text-sm">{op.routeNum}</span>
-                        {route?.routeLocation && <span className="text-[10px] font-bold text-slate-500">{route.routeLocation}</span>}
-                        {route && <span className="text-[10px] text-slate-400">共 {partsTotal} 件{partRows.length > 0 && `（含 ${partRows.length} 个切段）`}</span>}
-                        {mismatch && <span className="text-[10px] font-black text-yellow-700 bg-yellow-100 px-2 py-0.5 rounded">⚠ 件数合计 {givenSum} ≠ 货量 {partsTotal}，套用时自动补差</span>}
+                        <span className="font-black text-slate-900">{zoneName(op.routeNum)}</span>
+                        <span className="text-xs text-slate-600">{[route?.routeLocation, t(`${total} 单`, `${total} orders`)].filter(Boolean).join(t('，', ', '))}</span>
+                        {offCount && <span className="text-xs font-bold text-amber-900 bg-amber-100 px-2 py-0.5 rounded">{t(`报的加起来 ${given} 单，这段是 ${total}，差的自动补`, `Reply adds up to ${given}, route has ${total}. The rest is filled in`)}</span>}
                       </div>
-                      {wrongTeam && (
-                        <div className="mt-2 p-2.5 rounded-xl bg-red-100 border border-red-200">
-                          <p className="text-[11px] font-black text-red-800">
-                            ⚠ 中介多半是打错了子线号 —— 已默认不勾选
-                          </p>
-                          <p className="text-[11px] text-red-700 mt-0.5">
-                            {op.routeNum} 现在是 <b>{wrongTeam.currentTeam}</b> 的 {wrongTeam.currentDriverId}
-                            {registry[wrongTeam.currentDriverId]?.name ? ` ${registry[wrongTeam.currentDriverId].name}` : ''}，
-                            不是这个中介的线。套用会把整条线从对方手里改派走。
-                          </p>
-                          {wrongTeam.suggestRouteNum && (
-                            <button
-                              type="button"
-                              onClick={e => {
-                                e.preventDefault();
-                                setOps(prev => prev.map((o, idx) => idx === i ? { ...o, routeNum: wrongTeam.suggestRouteNum! } : o));
-                                setMismatches(prev => prev.filter(m => m.opIndex !== i));
-                                setChecked(prev => ({ ...prev, [i]: true }));
-                              }}
-                              className="mt-2 px-3 py-1.5 rounded-lg bg-red-600 text-white text-[11px] font-black hover:bg-red-700 transition-all"
-                            >
-                              改用 {wrongTeam.suggestRouteNum}（本区唯一属于该中介的线）
+                      {wrong && (
+                        <div className="mt-2 text-sm text-red-800">
+                          <p className="font-bold">{t(`这条线现在是 ${wrong.currentTeam === 'Company' ? registry[wrong.currentDriverId]?.name ?? wrong.currentDriverId : wrong.currentTeam} 的，不是这家中介的。多半是线号打错了。`, `This route belongs to ${wrong.currentTeam === 'Company' ? registry[wrong.currentDriverId]?.name ?? wrong.currentDriverId : wrong.currentTeam}, not this broker. The route number is probably a typo.`)}</p>
+                          {wrong.suggestRouteNum && (
+                            <button type="button" onClick={e => { e.preventDefault(); change(i, { ...op, routeNum: wrong.suggestRouteNum! }); }} className="mt-2 px-3 py-1.5 rounded-lg bg-red-700 text-white text-xs font-bold hover:bg-red-800">
+                              {t(`改成 ${zoneName(wrong.suggestRouteNum)}（这片区里他家只有这一段）`, `Use ${zoneName(wrong.suggestRouteNum)} (their only route in this area)`)}
                             </button>
                           )}
                         </div>
                       )}
+                      {ask.map(x => <p key={x} className="mt-2 text-sm font-bold text-red-800">{x}</p>)}
+                      {ask.length > 0 && several && (
+                        <button type="button" onClick={e => { e.preventDefault(); const last = op.segments[op.segments.length - 1]; change(i, { ...op, segments: [{ ...last, partIdx: 0 }] }); }} className="mt-2 px-3 py-1.5 rounded-lg bg-red-700 text-white text-xs font-bold hover:bg-red-800">
+                          {t(`是换人，用最后一个 ${op.segments[op.segments.length - 1].driverId}`, `It is a change. Use the last one, ${op.segments[op.segments.length - 1].driverId}`)}
+                        </button>
+                      )}
                       <div className="space-y-1.5 mt-2">
                         {op.segments.map((seg, si) => {
-                          const target = seg.partIdx === 0
-                            ? route
-                            : partRows.find(r => r.routeNum === `${op.routeNum}.${seg.partIdx}`);
-                          const oldId = target?.driverId || '';
-                          const d = registry[seg.driverId];
-                          const isNewDriver = !d;
-                          const teamBadge = isNewDriver
-                            ? 'bg-yellow-100 text-yellow-800 border-yellow-300'
-                            : getAgencyColor(d.group);
+                          const target = seg.partIdx === 0 ? route : parts.find(x => x.routeNum === `${op.routeNum}.${seg.partIdx}`);
+                          const next = driverFields(seg.driverId, registry), known = registry[next.driverId!], was = target?.driverId && target.driverId !== next.driverId ? target.driverName : '';
                           return (
-                            <div key={si} className="flex items-center gap-2 flex-wrap bg-white border border-slate-200 rounded-xl px-3 py-2">
-                              <span className="text-[9px] font-black text-slate-400 uppercase w-9">{seg.partIdx === 0 ? '主段' : `.${seg.partIdx} 段`}</span>
-                              {oldId && oldId !== seg.driverId && (
-                                <span className="text-[10px] text-slate-400"><s>{oldId}</s> →</span>
-                              )}
-                              <span className="font-black text-sm text-slate-900 font-mono">{seg.driverId}</span>
-                              <span className="text-xs font-bold text-slate-600">{d?.name || `Driver ${seg.driverId}`}</span>
-                              <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase border ${teamBadge}`}>
-                                {isNewDriver ? '新司机' : d.group}
-                              </span>
-                              <span className="text-[10px] font-bold text-slate-500 ml-auto">{seg.volume !== null ? `× ${seg.volume} 件` : '× 不变/剩余'}</span>
+                            <div key={si} className="flex items-center gap-2 flex-wrap bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm">
+                              {was && <span className="text-slate-500"><s>{was}</s> →</span>}
+                              <span className="font-black font-mono text-slate-900">{nbDriver(next.driverId!, next.driverGroup, registry).id || seg.driverId}</span>
+                              <span className="font-bold text-slate-700">{known?.name ?? seg.name ?? ''}</span>
+                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-black border ${known ? getAgencyColor(known.group) : 'bg-amber-100 text-amber-900 border-amber-300'}`}>{known ? known.group : t('新司机', 'new driver')}</span>
+                              <span className="text-xs font-bold text-slate-600 ml-auto">{seg.volume !== null ? t(`${seg.volume} 单`, `${seg.volume} orders`) : op.segments.length > 1 ? t('剩下的', 'the rest') : t('整段', 'whole route')}</span>
                             </div>
                           );
                         })}
                       </div>
-                      {route && (
-                        <p className="text-[10px] text-slate-400 mt-1.5">改前：{route.driverId || '未分配'}{registry[route.driverId || '']?.name ? ` ${registry[route.driverId!].name}` : ''} · 主段 {route.orderVolume} 件</p>
-                      )}
                     </div>
                   </label>
                 );
               })}
             </div>
-            <div className="p-7 bg-slate-50 flex-shrink-0 space-y-4">
+            <div className="p-5 bg-slate-50 rounded-b-3xl flex-shrink-0 space-y-3">
               {unknownDrivers.length > 0 && (
-                <label className="flex items-start gap-3 p-3 rounded-xl bg-orange-50 border border-orange-200 cursor-pointer">
-                  <input type="checkbox" checked={addUnknown} onChange={() => setAddUnknown(v => !v)} className="mt-0.5" />
-                  <span className="text-xs text-orange-800">
-                    <span className="font-black">发现 {unknownDrivers.length} 个名册里没有的司机号：</span>
-                    {unknownDrivers.map(u => `${u.id}（${u.group}）`).join('、')}
-                    <span className="block mt-1 text-orange-600">勾选 = 套用时临时加入对应中介名册（之后可在 Drivers 页上传到 Supabase 或删除）</span>
-                  </span>
+                <label className="flex items-start gap-3 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer text-sm text-amber-900">
+                  <input type="checkbox" checked={addUnknown} onChange={() => setAddUnknown(v => !v)} className="mt-1" />
+                  <span><b>{t(`${unknownDrivers.length} 个新司机号，记进名册：`, `${unknownDrivers.length} new driver IDs, add to the roster: `)}</b>{unknownDrivers.map(u => `${u.id} ${u.name}`).join(t('、', ', '))}{t('。派单时看 NB 里的名字对不对。', '. Check the name in NB when you assign.')}</span>
                 </label>
               )}
               <div className="grid grid-cols-2 gap-4">
-                <button onClick={() => setPhase('input')} className="px-6 py-4 rounded-2xl font-black text-xs text-slate-400 hover:text-slate-600 transition-all">← 改文字重新解析</button>
-                <button
-                  onClick={() => onApply(ops.filter((_, i) => checked[i]), addUnknown)}
-                  disabled={selectedCount === 0}
-                  className="px-6 py-4 rounded-2xl bg-emerald-600 text-white font-black text-xs hover:bg-emerald-700 transition-all shadow-lg disabled:opacity-40"
-                >
-                  套用 {selectedCount} 条改动 ✓
+                <button onClick={() => setPhase('input')} className="px-6 py-3 rounded-2xl font-black text-sm text-slate-600 hover:text-slate-800">{t('← 改文字', '← Edit the text')}</button>
+                <button onClick={() => onApply(ops.filter((_, i) => checked[i]), addUnknown)} disabled={selectedCount === 0} className="px-6 py-3 rounded-2xl bg-emerald-700 text-white font-black text-sm hover:bg-emerald-800 disabled:opacity-40">
+                  {t(`用这 ${selectedCount} 条`, `Use these ${selectedCount}`)}
                 </button>
               </div>
             </div>
@@ -746,16 +643,19 @@ const FeedbackModal: React.FC<{
 const DriversView: React.FC<{
   registry: DriverRegistry;
   dirty: boolean;
-  onUpsert: (id: string, entry: { name: string; group: string; maxCapacity?: number; nbId?: string }) => void;
+  onUpsert: (id: string, entry: DriverRegistry[string]) => void;
   onDelete: (id: string) => void;
   onPush: () => void;
+  onImport: (text: string) => string;
   onApproveTemp: (id: string) => void;
   onApproveAllTemp: () => void;
   onDeleteTemp: (id: string) => void;
   teamContacts: Record<string, string>;
   onSetContact: (team: string, link: string) => void;
-}> = ({ registry, dirty, onUpsert, onDelete, onPush, onApproveTemp, onApproveAllTemp, onDeleteTemp, teamContacts, onSetContact }) => {
+}> = ({ registry, dirty, onUpsert, onDelete, onPush, onImport, onApproveTemp, onApproveAllTemp, onDeleteTemp, teamContacts, onSetContact }) => {
   const [search, setSearch] = useState('');
+  const [showUni, setShowUni] = useState(false);
+  const [imported, setImported] = useState('');
   const [newId, setNewId] = useState('');
   const [newName, setNewName] = useState('');
   const [newGroup, setNewGroup] = useState('Company');
@@ -763,6 +663,10 @@ const DriversView: React.FC<{
   const [approveId, setApproveId] = useState('');
   const [approveMsg, setApproveMsg] = useState('');
   const groupsOrder = ['Company', ...AGENCIES];
+
+  /** 中介司机的 UniUni 号，NB 里用不到，平时不显示 */
+  const isOldBrokerId = (id: string) => AGENCIES.includes(registry[id].group) && !looksNb(id);
+  const oldCount = Object.keys(registry).filter(id => !registry[id].temp && isOldBrokerId(id)).length;
 
   const tempRows = useMemo(
     () => Object.entries(registry).filter(([, d]) => d.temp).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })),
@@ -774,12 +678,12 @@ const DriversView: React.FC<{
     if (!id) return;
     if (registry[id]?.temp) {
       onApproveTemp(id);
-      setApproveMsg(`✓ ${id} 已转为永久司机（记得点 Update 上传）`);
+      setApproveMsg(t(`✓ ${id} 已转正，记得点「上传名册」`, `✓ ${id} approved. Remember to upload the roster`));
       setApproveId('');
     } else if (registry[id]) {
-      setApproveMsg(`${id} 已经是永久司机`);
+      setApproveMsg(t(`${id} 已经是正式司机`, `${id} is already on the roster`));
     } else {
-      setApproveMsg(`临时名单里没有 ${id}`);
+      setApproveMsg(t(`临时名单里没有 ${id}`, `${id} is not on the temporary list`));
     }
   };
 
@@ -787,19 +691,21 @@ const DriversView: React.FC<{
     const q = search.trim().toLowerCase();
     return Object.entries(registry)
       .filter(([, d]) => !d.temp)
-      .filter(([id, d]) => !q || id.includes(q) || d.name.toLowerCase().includes(q))
+      .filter(([id]) => showUni || !isOldBrokerId(id))
+      .filter(([id, d]) => !q || id.includes(q) || (d.nbId || NB_IDS[id] || '').includes(q) || `${d.name} ${d.nbName ?? ''} ${d.group}`.toLowerCase().includes(q))
       .sort((a, b) => {
         const ga = groupsOrder.indexOf(a[1].group);
         const gb = groupsOrder.indexOf(b[1].group);
         if (ga !== gb) return (ga === -1 ? 99 : ga) - (gb === -1 ? 99 : gb);
         return a[0].localeCompare(b[0], undefined, { numeric: true });
       });
-  }, [registry, search]);
+  }, [registry, search, showUni]);
 
   const addDriver = () => {
     const id = newId.replace(/\D/g, '');
     if (!id || !newName.trim()) return;
-    onUpsert(id, { name: newName.trim(), group: newGroup, maxCapacity: newMax ? parseInt(newMax) : undefined });
+    if (registry[id] && !window.confirm(t(`${id} 已经是 ${registry[id].name}，要改成 ${newName.trim()} 吗？`, `${id} is already ${registry[id].name}. Change it to ${newName.trim()}?`))) return;
+    onUpsert(id, { ...registry[id], name: newName.trim(), group: newGroup, maxCapacity: newMax ? parseInt(newMax) : registry[id]?.maxCapacity, temp: undefined });
     setNewId(''); setNewName(''); setNewMax('');
   };
 
@@ -807,48 +713,56 @@ const DriversView: React.FC<{
     <div className="bg-white rounded-3xl shadow-xl border border-slate-100 overflow-hidden">
       <div className="bg-slate-50 border-b border-slate-100 px-8 py-4 flex flex-wrap justify-between items-center gap-4">
         <div>
-          <h3 className="text-lg font-black text-slate-800">Driver Roster</h3>
-          <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest">
-            {Object.keys(registry).length} drivers · 改完点 Update 上传，其他电脑打开自动拉取
-            {dirty && <span className="text-red-500 ml-2">● 本机有未上传的改动</span>}
+          <h3 className="text-lg font-black text-slate-800">{t('司机名册', 'Driver roster')}</h3>
+          <p className="text-slate-600 text-xs font-bold">
+            {t('改完点「上传名册」，别的电脑打开网页就是新的', 'Press "Upload roster" after changes. Other computers get it when they open the site')}
+            {dirty && <span className="text-red-700 ml-2">{t('有改动还没上传', 'You have changes that are not uploaded')}</span>}
           </p>
         </div>
         <div className="flex items-center gap-3">
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="搜索 ID 或名字…"
+            placeholder={t('搜号码或名字', 'Search ID or name')} aria-label={t('搜号码或名字', 'Search ID or name')}
             className="px-4 py-2 border-2 border-slate-100 rounded-xl text-xs focus:border-teal-600 focus:outline-none w-48"
           />
           <button
             onClick={onPush}
             className={`relative px-6 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-2 shadow-lg ${dirty ? 'bg-red-500 text-white hover:bg-red-600 shadow-red-100 animate-pulse' : 'bg-blue-600 text-white hover:bg-blue-700 shadow-blue-100'}`}
-            title="需要修改密码"
+            title={t('要密码', 'Needs the password')}
           >
-            <i className="fa-solid fa-lock text-[10px]"></i> Update to Supabase
+            <i className="fa-solid fa-lock text-[10px]"></i> {t('上传名册', 'Upload roster')}
           </button>
         </div>
+      </div>
+      <div className="px-8 py-4 border-b border-slate-100 bg-teal-50/50">
+        <label htmlFor="nb-roster" className="block text-sm font-bold text-slate-900">{t('粘贴「YOW NB 司机号总表」：中介报的号和名字就能自动核对', 'Paste the "YOW NB 司机号总表" sheet: broker IDs and names are then checked for you')}</label>
+        <p className="text-xs text-slate-600 mt-0.5">{t('在总表里全选（Ctrl + A）、复制，点下面的框，Ctrl + V。名字只存在这台电脑，点「上传名册」才给同事。', 'Select all in the sheet (Ctrl + A), copy, click the box below, Ctrl + V. Names stay on this computer until you press "Upload roster".')}</p>
+        <input id="nb-roster" value="" onChange={() => { /* 只收粘贴 */ }} onPaste={e => { e.preventDefault(); setImported(onImport(e.clipboardData.getData('text'))); }}
+          placeholder={t('点这里，Ctrl + V', 'Click here, Ctrl + V')} className="mt-2 w-full max-w-md px-4 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:border-teal-600 focus:outline-none" />
+        {imported && <p role="status" className="mt-2 text-sm font-bold text-teal-900">{imported}</p>}
       </div>
       {tempRows.length > 0 && (
         <div className="px-8 py-5 bg-orange-50 border-b-2 border-orange-200">
           <div className="flex flex-wrap justify-between items-center gap-3 mb-3">
             <h4 className="font-black text-orange-800 text-sm">
-              <i className="fa-solid fa-hourglass-half mr-2"></i>临时司机 · 待批准（{tempRows.length}）
+              <i className="fa-solid fa-hourglass-half mr-2"></i>{t(`中介新报的司机，${tempRows.length} 个`, `${tempRows.length} new drivers from brokers`)}
             </h4>
             <button
               onClick={onApproveAllTemp}
               className="px-4 py-2 rounded-xl bg-orange-500 text-white text-xs font-black hover:bg-orange-600 transition-all"
             >
-              全部转正 ✓
+              {t('全部转正', 'Approve all')}
             </button>
           </div>
           <div className="flex flex-wrap gap-2 mb-3">
             {tempRows.map(([id, d]) => (
               <span key={id} className="inline-flex items-center gap-2 bg-white border border-orange-200 rounded-xl px-3 py-1.5">
                 <span className="font-mono text-xs font-bold text-slate-700">{id}</span>
+                {!/ Team$/.test(d.name) && <span className="text-xs text-slate-700">{d.name}</span>}
                 <span className={`text-[9px] font-black px-1.5 py-0.5 rounded border ${getAgencyColor(d.group)}`}>{d.group}</span>
-                <button onClick={() => onApproveTemp(id)} className="text-emerald-600 hover:text-emerald-800 text-xs font-black" title="转为永久司机">转正</button>
-                <button onClick={() => { if (window.confirm(`删除临时司机 ${id}？`)) onDeleteTemp(id); }} className="text-slate-300 hover:text-red-500 text-xs" title="删除"><i className="fa-solid fa-xmark"></i></button>
+                <button onClick={() => onApproveTemp(id)} className="text-emerald-600 hover:text-emerald-800 text-xs font-black">{t('转正', 'Approve')}</button>
+                <button onClick={() => { if (window.confirm(t(`删除 ${id}？`, `Delete ${id}?`))) onDeleteTemp(id); }} className="text-slate-400 hover:text-red-600 text-xs" aria-label={t(`删除 ${id}`, `Delete ${id}`)}><i className="fa-solid fa-xmark"></i></button>
               </span>
             ))}
           </div>
@@ -857,18 +771,18 @@ const DriversView: React.FC<{
               value={approveId}
               onChange={e => { setApproveId(e.target.value.replace(/\D/g, '')); setApproveMsg(''); }}
               onKeyDown={e => { if (e.key === 'Enter') approveByInput(); }}
-              placeholder="输入司机号转为永久"
+              placeholder={t('输司机号转正', 'Driver ID to approve')}
               className="w-44 px-3 py-2 border-2 border-orange-200 rounded-xl text-xs font-mono focus:border-teal-600 focus:outline-none bg-white"
             />
-            <button onClick={approveByInput} disabled={!approveId} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800 transition-all disabled:opacity-30">转正</button>
+            <button onClick={approveByInput} disabled={!approveId} className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800 transition-all disabled:opacity-30">{t('转正', 'Approve')}</button>
             {approveMsg && <span className="text-xs font-bold text-orange-700">{approveMsg}</span>}
-            <span className="text-[10px] text-orange-500 ml-auto">临时司机自动同步给同事；转正后记得点 Update to Supabase 上传正式名册</span>
+            <span className="text-xs text-orange-800 ml-auto">{t('会自动同步给同事。转正后再点「上传名册」', 'Shared with colleagues automatically. After approving, press "Upload roster"')}</span>
           </div>
         </div>
       )}
       <div className="px-8 py-4 bg-emerald-50/40 border-b border-slate-100">
-        <p className="text-[10px] font-black text-slate-500 uppercase mb-1">中介 WhatsApp 群组链接</p>
-        <p className="text-[10px] text-slate-400 mb-3">在各中介群里点"群资料 → 邀请链接"复制后粘贴到这里；填好后 Reports 页可一键"复制并打开群聊"。记得点 Update 上传共享给同事。</p>
+        <p className="text-sm font-bold text-slate-900 mb-1">{t('中介 WhatsApp 群链接', 'Broker WhatsApp groups')}</p>
+        <p className="text-xs text-slate-600 mb-3">{t('群资料里的邀请链接。填好后「发群」页能一键打开群。', 'The invite link from the group info. The Messages page then opens the group in one click.')}</p>
         <div className="flex flex-wrap gap-3">
           {AGENCIES.map(team => (
             <div key={team}>
@@ -885,54 +799,63 @@ const DriversView: React.FC<{
       </div>
       <div className="px-8 py-4 bg-orange-50/40 border-b border-slate-100 flex flex-wrap items-end gap-3">
         <div>
-          <p className="text-[9px] font-black text-slate-400 uppercase mb-1">Driver ID</p>
-          <input value={newId} onChange={e => setNewId(e.target.value.replace(/\D/g, ''))} placeholder="12345" className="w-24 px-3 py-2 border-2 border-slate-100 rounded-xl text-xs font-mono focus:border-teal-600 focus:outline-none bg-white" />
+          <p className="text-xs font-bold text-slate-600 mb-1">{t('NB 号', 'NB ID')}</p>
+          <input value={newId} onChange={e => setNewId(e.target.value.replace(/\D/g, ''))} aria-label={t('新司机的 NB 号', 'New driver NB ID')} placeholder="90001024" className="w-24 px-3 py-2 border-2 border-slate-100 rounded-xl text-xs font-mono focus:border-teal-600 focus:outline-none bg-white" />
         </div>
         <div>
-          <p className="text-[9px] font-black text-slate-400 uppercase mb-1">Name</p>
-          <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="名字" className="w-32 px-3 py-2 border-2 border-slate-100 rounded-xl text-xs focus:border-teal-600 focus:outline-none bg-white" />
+          <p className="text-[9px] font-black text-slate-400 uppercase mb-1">{t('名字', 'Name')}</p>
+          <input value={newName} onChange={e => setNewName(e.target.value)} aria-label={t('新司机的名字', 'New driver name')} className="w-32 px-3 py-2 border-2 border-slate-100 rounded-xl text-xs focus:border-teal-600 focus:outline-none bg-white" />
         </div>
         <div>
-          <p className="text-[9px] font-black text-slate-400 uppercase mb-1">Team</p>
-          <select value={newGroup} onChange={e => setNewGroup(e.target.value)} className="px-3 py-2 border-2 border-slate-100 rounded-xl text-xs font-bold focus:border-teal-600 focus:outline-none bg-white">
-            {groupsOrder.map(g => <option key={g} value={g}>{g}</option>)}
+          <p className="text-[9px] font-black text-slate-400 uppercase mb-1">{t('归属', 'Team')}</p>
+          <select value={newGroup} aria-label={t('新司机归哪家', 'New driver team')} onChange={e => setNewGroup(e.target.value)} className="px-3 py-2 border-2 border-slate-100 rounded-xl text-xs font-bold focus:border-teal-600 focus:outline-none bg-white">
+            {groupsOrder.map(g => <option key={g} value={g}>{g === 'Company' ? t('个人司机', 'Own driver') : g}</option>)}
           </select>
         </div>
         <div>
-          <p className="text-[9px] font-black text-slate-400 uppercase mb-1">Max</p>
-          <input value={newMax} onChange={e => setNewMax(e.target.value.replace(/\D/g, ''))} placeholder="300" className="w-20 px-3 py-2 border-2 border-slate-100 rounded-xl text-xs font-mono focus:border-teal-600 focus:outline-none bg-white" />
+          <p className="text-[9px] font-black text-slate-400 uppercase mb-1">{t('最多几单', 'Max')}</p>
+          <input value={newMax} aria-label={t('新司机最多几单', 'New driver max orders')} onChange={e => setNewMax(e.target.value.replace(/\D/g, ''))} placeholder="300" className="w-20 px-3 py-2 border-2 border-slate-100 rounded-xl text-xs font-mono focus:border-teal-600 focus:outline-none bg-white" />
         </div>
         <button onClick={addDriver} disabled={!newId || !newName.trim()} className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800 transition-all disabled:opacity-30">
-          <i className="fa-solid fa-plus mr-1"></i>Add Driver
+          <i className="fa-solid fa-plus mr-1"></i>{t('加司机', 'Add driver')}
         </button>
       </div>
       <div className="overflow-x-auto max-h-[60vh] overflow-y-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 border-b border-slate-100 sticky top-0">
             <tr className="text-slate-400 font-black uppercase text-[10px] tracking-widest">
-              <th className="px-8 py-3">ID</th>
-              <th className="px-4 py-3">Name</th>
-              <th className="px-4 py-3">Team</th>
-              <th className="px-4 py-3">Max Capacity</th>
-              <th className="px-4 py-3" title="灰字是已经对好的号，不对或没有时在这里填">NB 司机号</th>
-              <th className="px-8 py-3 text-right">Actions</th>
+              <th className="px-8 py-3">{t('NB 司机号', 'NB ID')}</th>
+              <th className="px-4 py-3">{t('名字', 'Name')}</th>
+              <th className="px-4 py-3">{t('归属', 'Team')}</th>
+              <th className="px-4 py-3">{t('最多几单', 'Max')}</th>
+              <th className="px-4 py-3">{t('UniUni 号', 'UniUni ID')}</th>
+              <th className="px-8 py-3 text-right"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-50">
             {rows.map(([id, d]) => (
               <tr key={id} className="hover:bg-slate-50/50">
-                <td className="px-8 py-2.5 font-mono text-xs text-slate-500">{id}</td>
+                <td className="px-8 py-2.5">
+                  {looksNb(id) ? <span className="font-mono text-xs font-bold text-slate-800">{id}{isTeamMain(id) && <span className="ml-1 font-sans font-normal text-slate-600">{t('主号', 'main')}</span>}</span> : (
+                    <input value={d.nbId ?? NB_IDS[id] ?? ''} placeholder={NB_TEAMS[d.group] ? t(`主号 ${NB_TEAMS[d.group]}`, `main ${NB_TEAMS[d.group]}`) : t('还没有', 'none yet')} aria-label={t(`${d.name} 的 NB 司机号`, `NB ID of ${d.name}`)}
+                      onChange={e => { const v = e.target.value.replace(/\D/g, ''); onUpsert(id, { ...d, nbId: v || undefined }); }}
+                      className="w-24 font-mono text-xs font-bold text-slate-800 bg-transparent border-b border-slate-200 focus:border-teal-600 focus:outline-none" />
+                  )}
+                </td>
                 <td className="px-4 py-2.5">
                   <input
                     value={d.name}
-                    onChange={e => onUpsert(id, { name: e.target.value, group: d.group, maxCapacity: d.maxCapacity, nbId: d.nbId })}
+                    title={d.nbName}
+                    aria-label={t(`${id} 的名字`, `Name of ${id}`)}
+                    onChange={e => onUpsert(id, { ...d, name: e.target.value })}
                     className="font-bold text-slate-800 bg-transparent border-b border-transparent focus:border-teal-600 focus:outline-none w-36"
                   />
                 </td>
                 <td className="px-4 py-2.5">
                   <select
                     value={d.group}
-                    onChange={e => onUpsert(id, { name: d.name, group: e.target.value, maxCapacity: d.maxCapacity, nbId: d.nbId })}
+                    aria-label={t(`${d.name} 归哪家`, `Team of ${d.name}`)}
+                    onChange={e => onUpsert(id, { ...d, group: e.target.value })}
                     className={`px-2 py-1 rounded-lg text-[10px] font-black uppercase border cursor-pointer ${getAgencyColor(d.group)}`}
                   >
                     {groupsOrder.map(g => <option key={g} value={g}>{g}</option>)}
@@ -943,30 +866,28 @@ const DriversView: React.FC<{
                     value={d.maxCapacity ?? DRIVER_MAX_CAPACITIES[id] ?? ''}
                     onChange={e => {
                       const v = e.target.value.replace(/\D/g, '');
-                      onUpsert(id, { name: d.name, group: d.group, maxCapacity: v ? parseInt(v) : undefined, nbId: d.nbId });
+                      onUpsert(id, { ...d, maxCapacity: v ? parseInt(v) : undefined });
                     }}
+                    aria-label={t(`${d.name} 最多几单`, `Max orders for ${d.name}`)}
                     placeholder="∞"
                     className="w-16 font-mono text-xs bg-transparent border-b border-transparent focus:border-teal-600 focus:outline-none"
                   />
                 </td>
-                <td className="px-4 py-2.5">
-                  <input value={d.nbId ?? ''} placeholder={NB_IDS[id] || (NB_TEAMS[d.group] ? `总号 ${NB_TEAMS[d.group]}` : '还没有')} aria-label={`${d.name} 的 NB 司机号`}
-                    onChange={e => onUpsert(id, { name: d.name, group: d.group, maxCapacity: d.maxCapacity, nbId: e.target.value.trim() || undefined })}
-                    className="w-24 font-mono text-xs bg-transparent border-b border-slate-200 focus:border-teal-600 focus:outline-none" />
-                </td>
+                <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{looksNb(id) ? '' : id}</td>
                 <td className="px-8 py-2.5 text-right">
-                  <button
-                    onClick={() => { if (window.confirm(`删除司机 ${id} ${d.name}？他将从名册和排班选项中消失。`)) onDelete(id); }}
-                    className="p-2 text-slate-300 hover:text-red-500 transition-all"
-                    title="Delete driver"
+                  {!isTeamMain(id) && <button
+                    onClick={() => { if (window.confirm(t(`删除 ${d.name}（${id}）？名册和选司机的地方都会没有这个人。`, `Delete ${d.name} (${id})? They disappear from the roster and from every driver list.`))) onDelete(id); }}
+                    className="p-2 text-slate-400 hover:text-red-600 transition-all"
+                    aria-label={t(`删除 ${d.name}`, `Delete ${d.name}`)}
                   >
                     <i className="fa-solid fa-trash-can text-xs"></i>
-                  </button>
+                  </button>}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
+        {oldCount > 0 && <button onClick={() => setShowUni(v => !v)} className="m-4 text-xs font-bold text-slate-600 underline underline-offset-4 hover:text-slate-900">{showUni ? t('不看中介的 UniUni 号', 'Hide UniUni broker IDs') : t(`还有 ${oldCount} 个中介的 UniUni 号，NB 用不到，点这里看`, `${oldCount} UniUni broker IDs are hidden. NB does not use them. Show`)}</button>}
       </div>
     </div>
   );
@@ -974,7 +895,7 @@ const DriversView: React.FC<{
 
 const BookmarksView: React.FC = () => {
   const bookmarks = [
-    { title: 'NB 派送规划', desc: '排单、切号段、派司机', url: 'https://manage.neighbourexpress.com/#/m-basic/planning/index', icon: 'fa-route' },
+    { title: 'NB 派送规划', desc: '排单、圈区、派司机', url: 'https://manage.neighbourexpress.com/#/m-basic/planning/index', icon: 'fa-route' },
     { title: 'NB 后台首页', desc: '订单、批次、司机', url: 'https://manage.neighbourexpress.com/', icon: 'fa-house' },
     { title: '旧派单工具', desc: 'UniUni 系统用这个', url: 'https://linyuncao73-ai.github.io/LinC-s-work-6-23/', icon: 'fa-clock-rotate-left' },
     { title: '司机取货表', desc: 'Check in, Check out, Hopper', url: 'https://dispatch_ca.uniuni.site/', icon: 'fa-truck-ramp-box' },
@@ -985,30 +906,34 @@ const BookmarksView: React.FC = () => {
     { title: '远区Bonus', desc: '19，22，45，50，55 Bonus记录', url: 'https://docs.google.com/spreadsheets/d/1BtVe8esXwSQ9NUR6V0nGxrD1YqBYxuXjv9ioCRHlmNk/edit?gid=874354702#gid=874354702', icon: 'fa-star' }
   ];
   return (
+    <div className="space-y-6">
+    <InstallCard open />
     <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-6">
       {bookmarks.map((b, i) => (
         <a key={i} href={b.url} target="_blank" rel="noopener noreferrer" className="p-6 rounded-2xl bg-slate-50 border border-slate-100 hover:border-orange-200 hover:bg-orange-50 transition-all group">
           <i className={`fa-solid ${b.icon} text-2xl text-orange-500 mb-4 block`}></i>
           <h4 className="font-bold text-slate-800">{b.title}</h4>
-          <p className="text-xs text-slate-400 mt-1">{b.desc}</p>
+          <p className="text-xs text-slate-600 mt-1">{b.desc}</p>
         </a>
       ))}
+    </div>
     </div>
   );
 };
 
-const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ routes, batchInfo }) => {
+const PrintView: React.FC<{ routes: RouteData[], registry: DriverRegistry, batchInfo: BatchInfo }> = ({ routes, registry, batchInfo }) => {
   const printRef = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState<'none' | 'png' | 'print' | 'excel'>('none');
 
   const groups = useMemo(() => buildLines(routes).map(l => ({
     base: l.base,
     scanId: SCAN_ID_MAP[l.base] || l.rows[0]?.row.scanId || '',
-    rows: l.rows.map(x => ({
-      routeNum: x.row.routeNum, driverId: x.row.driverId, driverName: x.row.driverName, range: rangeLabel(l, x),
-      volume: Number(x.row.orderVolume) || 0, location: x.row.routeLocation, time: x.row.timeSlot, isHold: x.row.isHold,
-    })),
-  })), [routes]);
+    rows: l.rows.map(x => {
+      const nb = nbDriver(x.row.driverId || '', x.row.driverGroup, registry);
+      return { routeNum: zoneName(x.row.routeNum).replace(/ ✂\d+$/, ''), driverId: nb.id && !nb.team ? nb.id : 'TBD', driverName: x.row.driverId ? x.row.driverName : '', range: rangeLabel(l, x), isHold: x.row.isHold };
+    }),
+  })), [routes, registry]);
+  const guess = buildLines(routes).filter(l => l.total > 0 && !isChecked(l)).map(l => l.base);
 
   const captureCanvas = async () => {
     if (!printRef.current) return null;
@@ -1027,7 +952,7 @@ const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ ro
     const canvas = await captureCanvas();
     if (canvas) {
       const link = document.createElement('a');
-      link.download = `YOW-Dispatch-${batchInfo.batchId}.png`;
+      link.download = `YOW-NB-${batchInfo.date.replace(/\//g, '-')}.png`;
       link.href = canvas.toDataURL('image/png');
       link.click();
     }
@@ -1132,7 +1057,7 @@ const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ ro
             'text/html': htmlBlob
         });
         navigator.clipboard.write([item]).then(() => {
-            alert('Square-grid layout copied! (If pasted into Excel, routes on hold will look bold and highlight in red)');
+            alert(t('已复制。粘到 Excel，HOLD 的是红字', 'Copied. Paste it into Excel. Routes on hold are red'));
             setExporting('none');
         }).catch(err => {
             throw err;
@@ -1140,7 +1065,7 @@ const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ ro
     } catch (e) {
         // Fallback for browsers/contexts with strict clipboard policies
         navigator.clipboard.writeText(tsvContent).then(() => {
-            alert('Square-grid layout copied to clipboard! (Plain-text fallback, hold rows contain "HOLD")');
+            alert(t('已复制（没有颜色）', 'Copied (no colors)'));
             setExporting('none');
         }).catch(err => {
             console.error('Failed to copy: ', err);
@@ -1175,8 +1100,8 @@ const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ ro
       <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-8">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
           <div>
-            <h3 className="text-xl font-black text-slate-800">Dispatch Sheet Export</h3>
-            <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mt-1">Side-by-side "Square" layout for easy cutting after printing</p>
+            <h3 className="text-xl font-black text-slate-800">{t('打印装车表', 'Print the load sheet')}</h3>
+            {guess.length > 0 && <p role="alert" className="text-amber-900 text-sm font-bold mt-1">{t(`带 ≈ 的号段还是估的：${guess.join('、')}`, `Ranges with ≈ are still estimates: ${guess.join(', ')}`)}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-3">
              <button 
@@ -1185,7 +1110,7 @@ const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ ro
                 className="bg-slate-100 text-slate-800 px-6 py-3 rounded-2xl text-sm font-black hover:bg-slate-200 transition-all flex items-center gap-2 disabled:opacity-50"
               >
                 {exporting === 'png' ? <i className="fa-solid fa-spinner animate-spin"></i> : <i className="fa-solid fa-image"></i>}
-                Save Image
+                {t('存图片', 'Save image')}
               </button>
               <button 
                 onClick={handleCopyForExcelGrid}
@@ -1193,7 +1118,7 @@ const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ ro
                 className="bg-slate-900 text-white px-6 py-3 rounded-2xl text-sm font-black hover:bg-slate-800 transition-all shadow-lg flex items-center gap-2 disabled:opacity-50"
               >
                 {exporting === 'excel' ? <i className="fa-solid fa-spinner animate-spin"></i> : <i className="fa-solid fa-table-columns"></i>}
-                Copy for Excel Grid
+                {t('复制到 Excel', 'Copy for Excel')}
               </button>
               <button 
                 onClick={handlePrint}
@@ -1201,7 +1126,7 @@ const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ ro
                 className="bg-orange-500 text-white px-8 py-3 rounded-2xl text-sm font-black hover:bg-orange-600 transition-all shadow-lg shadow-orange-100 flex items-center gap-2 disabled:opacity-50"
               >
                 {exporting === 'print' ? <i className="fa-solid fa-spinner animate-spin"></i> : <i className="fa-solid fa-print"></i>}
-                Print Now
+                {t('打印', 'Print')}
               </button>
           </div>
         </div>
@@ -1274,7 +1199,7 @@ const PrintView: React.FC<{ routes: RouteData[], batchInfo: BatchInfo }> = ({ ro
                              <div className="font-black text-slate-900 text-[11px] leading-tight mb-0.5">
                                 {row.routeNum}—{row.driverId}
                              </div>
-                             <div className="text-[9px] text-slate-400 font-bold uppercase truncate max-w-[90px]">{row.driverName}</div>
+                             <div className="text-[10px] text-slate-600 font-bold uppercase truncate max-w-[110px]">{row.driverName}</div>
                           </td>
                           <td className="px-2 py-2 text-center">
                              <span className="inline-block px-1.5 py-0.5 rounded bg-orange-50 text-orange-600 font-mono font-black text-[10px]">
@@ -1305,12 +1230,13 @@ const MainEditor: React.FC<{
     registry: DriverRegistry,
     offDriverIds: Set<string>,
     onUpdate: (id: string, updates: Partial<RouteData>) => void,
+    onAssign: (id: string, driverId: string) => void,
     onAddRow: () => void,
     onDeleteRow: (id: string) => void,
     onOpenSplit: (route: RouteData) => void,
     onOpenReassign: (route: RouteData) => void,
     onOpenFeedback: () => void,
-}> = ({ routes, registry, offDriverIds, onUpdate, onAddRow, onDeleteRow, onOpenSplit, onOpenReassign, onOpenFeedback }) => {
+}> = ({ routes, registry, offDriverIds, onUpdate, onAssign, onAddRow, onDeleteRow, onOpenSplit, onOpenReassign, onOpenFeedback }) => {
     const [teamFilter, setTeamFilter] = useState<string>('All');
     const sortedRoutes = useMemo(() => [...routes].sort((a, b) => compareRouteNums(a.routeNum, b.routeNum)), [routes]);
     const holdSuggestions = useMemo(() => getHoldSuggestions(routes), [routes]);
@@ -1340,34 +1266,34 @@ const MainEditor: React.FC<{
         <div className="bg-white rounded-3xl shadow-xl border border-slate-100 overflow-hidden min-h-[400px]">
             <div className="bg-slate-50 border-b border-slate-100 px-8 py-4 flex justify-between items-center">
                 <div>
-                    <h3 className="text-lg font-black text-slate-800">Route Spreadsheet</h3>
-                    <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest">Interactive Schedule Editor</p>
+                    <h3 className="text-lg font-black text-slate-800">{t('谁跑哪条线', 'Who runs which route')}</h3>
+                    <p className="text-slate-600 text-xs font-bold">{t('带 ≈ 的单数和号段是估的，在 NB 圈好区后会换成真的', 'Numbers with ≈ are estimates until the zones are drawn in NB')}</p>
                 </div>
                 <div className="flex items-center gap-3">
                   <button onClick={onOpenFeedback} className="bg-emerald-600 text-white px-6 py-2 rounded-xl text-xs font-black hover:bg-emerald-700 transition-all flex items-center gap-2 shadow-lg shadow-emerald-100">
-                      <i className="fa-solid fa-paste"></i> Paste Broker Feedback
+                      <i className="fa-solid fa-paste"></i> {t('粘贴中介回复', 'Paste broker reply')}
                   </button>
                   <button onClick={onAddRow} className="bg-slate-900 text-white px-6 py-2 rounded-xl text-xs font-black hover:bg-slate-800 transition-all flex items-center gap-2 shadow-lg shadow-slate-100">
-                      <i className="fa-solid fa-plus"></i> Add New Route
+                      <i className="fa-solid fa-plus"></i> {t('加一段', 'Add a route')}
                   </button>
                 </div>
             </div>
             {holdSuggestions.length > 0 && (
               <div className="px-8 py-3 border-b border-amber-100 bg-amber-50/70 flex flex-wrap items-center gap-2">
                 <span className="text-[11px] font-black text-amber-700 uppercase tracking-wider">
-                  <i className="fa-solid fa-hand mr-1"></i>Hold 建议
+                  <i className="fa-solid fa-hand mr-1"></i>{t('建议 Hold', 'Suggested holds')}
                 </span>
                 {holdSuggestions.map(s => (
                   <button
                     key={s.label}
                     onClick={() => s.routeIds.forEach(id => onUpdate(id, { isHold: true }))}
                     className="px-3 py-1.5 rounded-xl text-[11px] font-black bg-white text-amber-800 border border-amber-300 hover:bg-amber-100 transition-all shadow-sm"
-                    title={`点击将 ${s.routeNums.join(' + ')} 标记为 Hold`}
+                    title={s.routeNums.map(zoneName).join(' + ')}
                   >
-                    {s.label} · {s.volume} 件 ≤ {s.threshold} — 一键 Hold
+                    {t(`${s.label} 只有 ${s.volume} 单，点这里 Hold`, `${s.label} has only ${s.volume} orders. Hold it`)}
                   </button>
                 ))}
-                <span className="text-[10px] text-amber-600/80 font-bold">货量低于门槛的偏远线，点击即标 HOLD（可在行内取消）</span>
+                <span className="text-xs text-amber-800">{t('偏远线单太少，押一天一起送。点错了在那一行取消', 'Remote routes with few orders wait a day. Undo it in the row')}</span>
               </div>
             )}
             {routes.length > 0 && (
@@ -1376,7 +1302,7 @@ const MainEditor: React.FC<{
                   onClick={() => setTeamFilter('All')}
                   className={`px-3.5 py-1.5 rounded-xl text-[11px] font-black border transition-all ${teamFilter === 'All' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'}`}
                 >
-                  All · {routes.length}
+                  {t('全部', 'All')} {routes.length}
                 </button>
                 {filterChips.map(g => (
                   <button
@@ -1384,11 +1310,11 @@ const MainEditor: React.FC<{
                     onClick={() => setTeamFilter(teamFilter === g ? 'All' : g)}
                     className={`px-3.5 py-1.5 rounded-xl text-[11px] font-black border transition-all ${teamFilter === g ? getAgencyColor(g) + ' ring-2 ring-offset-1 ring-slate-400' : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'}`}
                   >
-                    {g} · {teamCounts[g]}{totalVolume > 0 && <span className="ml-1 opacity-70" title={`${volumeByTeam[g] || 0} 单`}>{Math.round((volumeByTeam[g] || 0) / totalVolume * 100)}%</span>}
+                    {g === 'Company' ? t('个人司机', 'Own drivers') : g === 'Unassigned' ? t('未定', 'Not set') : g} {teamCounts[g]}{totalVolume > 0 && <span className="ml-1 opacity-70" title={t(`${volumeByTeam[g] || 0} 单`, `${volumeByTeam[g] || 0} orders`)}>{Math.round((volumeByTeam[g] || 0) / totalVolume * 100)}%</span>}
                   </button>
                 ))}
                 {teamFilter !== 'All' && (
-                  <span className="text-[10px] text-slate-400 font-bold ml-2">只显示 {teamFilter} 的 {visibleRoutes.length} 条线 — 中介反馈改号/剪切都在这里完成</span>
+                  <span className="text-xs text-slate-600 ml-2">{t(`只看这 ${visibleRoutes.length} 段`, `Showing ${visibleRoutes.length} routes`)}</span>
                 )}
               </div>
             )}
@@ -1396,22 +1322,23 @@ const MainEditor: React.FC<{
                 <table className="w-full text-left text-sm">
                     <thead className="bg-slate-50 border-b border-slate-100">
                         <tr className="text-slate-400 font-black uppercase text-[10px] tracking-widest">
-                            <th className="px-4 py-4">Route #</th>
-                            <th className="px-4 py-4">Location</th>
-                            <th className="px-4 py-4">Time</th>
-                            <th className="px-4 py-4">Team</th>
-                            <th className="px-4 py-4">Driver ID</th>
-                            <th className="px-4 py-4">Driver Name</th>
-                            <th className="px-4 py-4 text-center">Volume</th>
-                            <th className="px-4 py-4 text-center">号段</th>
-                            <th className="px-4 py-4 text-right">Actions</th>
+                            <th className="px-4 py-4">{t('线', 'Route')}</th>
+                            <th className="px-4 py-4">{t('地方', 'Area')}</th>
+                            <th className="px-4 py-4">{t('时间', 'Time')}</th>
+                            <th className="px-4 py-4">{t('归属', 'Team')}</th>
+                            <th className="px-4 py-4">{t('谁跑', 'Driver')}</th>
+                            <th className="px-4 py-4">{t('NB 号', 'NB ID')}</th>
+                            <th className="px-4 py-4 text-center">{t('单数', 'Orders')}</th>
+                            <th className="px-4 py-4 text-center">{t('号段', 'Range')}</th>
+                            <th className="px-4 py-4 text-right"></th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-50">
                         {visibleRoutes.map(route => {
                             const baseRoutePart = route.routeNum.split('-')[0];
                             const showHoldBtn = ['33045', '33050', '33055'].includes(baseRoutePart);
-                            const isOff = route.isDriverOff || (route.driverId ? offDriverIds.has(route.driverId) : false);
+                            const isOff = !!route.driverId && offDriverIds.has(route.driverId);
+                            const nb = nbDriver(route.driverId || '', route.driverGroup, registry), manual = !/^33\d{3}-\d-\d/.test(route.routeNum) || route.id.startsWith('manual-');
                             const rowBg = route.isHold
                               ? 'bg-rose-50/40'
                               : isOff
@@ -1425,63 +1352,61 @@ const MainEditor: React.FC<{
                                 <tr key={route.id} className={`hover:bg-slate-50/50 transition-all group ${rowBg}`}>
                                     <td className="px-4 py-4">
                                         <div className="flex items-center gap-2 flex-wrap">
-                                            <input value={route.routeNum} onChange={e => onUpdate(route.id, { routeNum: e.target.value })} className={`w-32 bg-transparent border-b border-transparent focus:border-teal-600 focus:outline-none font-bold ${route.isHold ? 'text-red-600 line-through' : 'text-orange-600'}`} />
+                                            {manual ? (
+                                              <input value={route.routeNum} aria-label={t('线号，例如 33014-1', 'Route number, e.g. 33014-1')} onChange={e => onUpdate(route.id, { routeNum: e.target.value })} className={`w-32 bg-transparent border-b border-slate-300 focus:border-teal-600 focus:outline-none font-bold ${route.isHold ? 'text-red-700 line-through' : 'text-slate-900'}`} />
+                                            ) : <span className={`font-bold whitespace-nowrap ${route.isHold ? 'text-red-700 line-through' : 'text-slate-900'}`}>{zoneName(route.routeNum)}</span>}
                                             {route.isHold && <span className="bg-red-100 text-red-800 text-[8px] font-black px-1.5 py-0.5 rounded border border-red-200 uppercase tracking-wider">HOLD</span>}
                                             {!route.isHold && suggestedHoldIds.has(route.id) && (
-                                              <span className="bg-amber-100 text-amber-700 text-[8px] font-black px-1.5 py-0.5 rounded border border-amber-200 uppercase tracking-wider" title="货量低于 Hold 门槛，见表格上方建议条">可 Hold</span>
+                                              <span className="bg-amber-100 text-amber-700 text-[8px] font-black px-1.5 py-0.5 rounded border border-amber-200 uppercase tracking-wider" >{t('可 Hold', 'can hold')}</span>
                                             )}
                                             {isOff && (
                                               <>
-                                                <span className="bg-red-500 text-white text-[9px] font-black px-2 py-1 rounded-md border border-red-600 uppercase tracking-wider animate-pulse shadow-sm">Driver Off</span>
+                                                <span className="bg-red-600 text-white text-[11px] font-black px-2 py-0.5 rounded-md">{t('休息', 'Off')}</span>
                                                 <button
                                                   onClick={e => { e.stopPropagation(); onOpenReassign(route); }}
-                                                  className="bg-amber-400 text-white text-[10px] font-black px-3 py-1.5 rounded-lg hover:bg-amber-500 shadow-md transition-all uppercase tracking-wider"
-                                                  title="Quick Reassign"
+                                                  className="bg-amber-300 text-slate-900 text-[11px] font-black px-3 py-1 rounded-lg hover:bg-amber-400"
                                                 >
-                                                  <i className="fa-solid fa-arrow-right-arrow-left mr-1"></i>Reassign
+                                                  {t('换人', 'Reassign')}
                                                 </button>
                                               </>
                                             )}
                                             {!isOff && route.capacityStatus === 'split-recommended' && (
-                                              <span className="bg-orange-100 text-orange-700 text-[8px] font-black px-1.5 py-0.5 rounded border border-orange-200 uppercase tracking-wider" title={`Over by ${route.capacityExcess} parcels`}>Split</span>
+                                              <span className="bg-orange-100 text-orange-700 text-[8px] font-black px-1.5 py-0.5 rounded border border-orange-200 ">{t('要剪单', 'split')}</span>
                                             )}
                                             {!isOff && route.capacityStatus === 'warn' && (
-                                              <span className="bg-yellow-100 text-yellow-700 text-[8px] font-black px-1.5 py-0.5 rounded border border-yellow-200 uppercase tracking-wider" title={`Over by ${route.capacityExcess} parcels`}>Over Cap</span>
+                                              <span className="bg-yellow-100 text-yellow-700 text-[8px] font-black px-1.5 py-0.5 rounded border border-yellow-200 ">{t('偏多', 'over')}</span>
                                             )}
                                         </div>
                                     </td>
                                     <td className="px-4 py-4">
-                                        <input value={route.routeLocation || ''} onChange={e => onUpdate(route.id, { routeLocation: e.target.value })} className="w-32 bg-transparent border-b border-transparent focus:border-teal-600 focus:outline-none font-bold text-slate-800 placeholder:text-slate-300" placeholder="Location" />
+                                        <input value={route.routeLocation || ''} onChange={e => onUpdate(route.id, { routeLocation: e.target.value })} className="w-32 bg-transparent border-b border-transparent focus:border-teal-600 focus:outline-none font-bold text-slate-800" aria-label={t(`${zoneName(route.routeNum)} 的地方`, `Area of ${zoneName(route.routeNum)}`)} />
                                     </td>
                                     <td className="px-4 py-4">
                                         <select
                                             value={route.timeSlot || ''}
                                             onChange={e => onUpdate(route.id, { timeSlot: e.target.value })}
+                                            aria-label={t(`${zoneName(route.routeNum)} 几点`, `Time for ${zoneName(route.routeNum)}`)}
                                             className="w-28 bg-transparent border-b border-transparent focus:border-teal-600 focus:outline-none font-bold text-blue-600 appearance-none cursor-pointer"
                                         >
-                                            <option value="" disabled>Select Time</option>
-                                            {ALLOWED_TIME_SLOTS.map(t => <option key={t} value={t}>{t}</option>)}
+                                            <option value="" disabled>{t('时间', 'Time')}</option>
+                                            {ALLOWED_TIME_SLOTS.map(x => <option key={x} value={x}>{x}</option>)}
                                         </select>
                                     </td>
                                     <td className="px-4 py-4">
                                         <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase border transition-colors ${getAgencyColor(route.driverGroup || '')}`}>
-                                            {route.driverGroup || 'Unassigned'}
+                                            {route.driverGroup === 'Company' ? t('个人', 'Own') : !route.driverGroup || route.driverGroup === 'Unassigned' ? t('未定', 'Not set') : route.driverGroup}
                                         </span>
                                     </td>
                                     <td className="px-4 py-4">
-                                        <input value={route.driverId || ''} onChange={e => {
-                                            const id = e.target.value.replace(/\D/g, '');
-                                            const d = registry[id];
-                                            onUpdate(route.id, { driverId: id, driverName: d?.name || route.driverName || `Driver ${id}`, driverGroup: d?.group || route.driverGroup || 'Unassigned', driver: d?.name || route.driverName || `Driver ${id}` });
-                                        }} className="w-20 font-mono text-xs border-b border-transparent focus:border-teal-600 focus:outline-none" placeholder="ID" />
+                                        <DriverSelect value={route.driverId || ''} group={route.driverGroup} registry={registry} off={offDriverIds} label={t(`${zoneName(route.routeNum)} 谁跑`, `Driver for ${zoneName(route.routeNum)}`)} onPick={id => onAssign(route.id, id)} />
                                     </td>
-                                    <td className="px-4 py-4">
-                                        <input value={route.driverName || ''} onChange={e => onUpdate(route.id, { driverName: e.target.value, driver: e.target.value })} className="w-28 font-bold text-slate-800 border-b border-transparent focus:border-teal-600 focus:outline-none" placeholder="Name" />
+                                    <td className="px-4 py-4 font-mono text-xs font-bold whitespace-nowrap">
+                                        {!route.driverId ? '' : nb.team ? <span className="font-sans text-amber-800">{t('等报司机', 'waiting')}</span> : nb.id ? <span className="text-slate-800">{nb.id}</span> : <span className="font-sans text-red-700">{t('没有', 'none')}</span>}
                                     </td>
                                     <td className="px-4 py-4 text-center">
-                                        <input type="number" value={route.orderVolume} onChange={e => onUpdate(route.id, { orderVolume: parseInt(e.target.value) || 0 })} className={`w-16 text-center border-b border-transparent focus:border-teal-600 focus:outline-none font-black ${route.capacityStatus === 'split-recommended' ? 'text-orange-600' : route.capacityStatus === 'warn' ? 'text-yellow-600' : ''}`} />
+                                        <input type="number" value={route.orderVolume} aria-label={t(`${zoneName(route.routeNum)} 单数`, `Orders for ${zoneName(route.routeNum)}`)} onChange={e => onUpdate(route.id, { orderVolume: parseInt(e.target.value) || 0 })} className={`w-16 text-center border-b border-transparent focus:border-teal-600 focus:outline-none font-black ${route.capacityStatus === 'split-recommended' ? 'text-orange-600' : route.capacityStatus === 'warn' ? 'text-yellow-600' : ''}`} />
                                         {(route.capacityExcess ?? 0) > 0 && (
-                                          <div className="text-[9px] text-orange-500 font-bold mt-0.5">+{route.capacityExcess} over</div>
+                                          <div className="text-[11px] text-orange-700 font-bold mt-0.5">{t(`多 ${route.capacityExcess}`, `+${route.capacityExcess}`)}</div>
                                         )}
                                     </td>
                                     <td className="px-4 py-4 text-center font-mono text-xs font-bold text-slate-600 whitespace-nowrap">{ranges[route.id]}</td>
@@ -1490,7 +1415,7 @@ const MainEditor: React.FC<{
                                             <button
                                                 onClick={(e) => { e.stopPropagation(); onUpdate(route.id, { isHold: !route.isHold }); }}
                                                 className={`p-2 transition-all shadow-sm rounded-lg ${route.isHold ? 'text-red-600 bg-red-100/50 hover:bg-red-100' : 'text-slate-300 hover:text-red-500'}`}
-                                                title={route.isHold ? "Unhold Route" : "Hold Route"}
+                                                aria-label={route.isHold ? t('取消 Hold', 'Undo hold') : 'Hold'}
                                             >
                                                 <i className="fa-solid fa-hand"></i>
                                             </button>
@@ -1498,11 +1423,11 @@ const MainEditor: React.FC<{
                                         <button
                                           onClick={(e) => { e.stopPropagation(); onOpenSplit(route); }}
                                           className={`p-2 transition-all shadow-sm rounded-lg ${route.capacityStatus === 'split-recommended' ? 'text-orange-500 bg-orange-50 hover:bg-orange-100 animate-pulse' : 'text-slate-300 hover:text-orange-600'}`}
-                                          title={route.capacityStatus === 'split-recommended' ? `Split recommended: over by ${route.capacityExcess} parcels` : 'Split Route'}
+                                          title={t('剪单', 'Split')} aria-label={t(`${zoneName(route.routeNum)} 剪单`, `Split ${zoneName(route.routeNum)}`)}
                                         >
                                           <i className="fa-solid fa-scissors"></i>
                                         </button>
-                                        <button onClick={(e) => { e.stopPropagation(); onDeleteRow(route.id); }} className="p-2 text-slate-300 hover:text-red-500 transition-all shadow-sm"><i className="fa-solid fa-trash-can"></i></button>
+                                        <button onClick={(e) => { e.stopPropagation(); onDeleteRow(route.id); }} aria-label={t(`删除 ${zoneName(route.routeNum)}`, `Delete ${zoneName(route.routeNum)}`)} className="p-2 text-slate-300 hover:text-red-500 transition-all shadow-sm"><i className="fa-solid fa-trash-can"></i></button>
                                     </td>
                                 </tr>
                             );
@@ -1514,163 +1439,30 @@ const MainEditor: React.FC<{
     );
 };
 
-interface ReportOptions { scan: boolean; range: boolean }
-const WhatsAppReports: React.FC<{ unchecked: string[], groups: AgencyGroup[], ranges: Record<string, string>, batchInfo: BatchInfo, teamContacts: Record<string, string> }> = ({ unchecked, groups, ranges, batchInfo, teamContacts }) => {
-  const [opts, setOpts] = useState<ReportOptions>(() => { try { return { scan: false, range: true, ...JSON.parse(localStorage.getItem('nb_report_opts') || '{}') }; } catch { return { scan: false, range: true }; } });
-  useEffect(() => localStorage.setItem('nb_report_opts', JSON.stringify(opts)), [opts]);
-  return (
-    <>
-    {groups.length > 0 && (
-      <div className="flex flex-wrap gap-6 mb-5 text-sm text-slate-700">
-        <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={opts.range} onChange={e => setOpts(o => ({ ...o, range: e.target.checked }))} />消息里带号段（No.1-63）</label>
-        <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={opts.scan} onChange={e => setOpts(o => ({ ...o, scan: e.target.checked }))} />标题用旧扫单号（8257），不用路线号</label>
-      </div>
-    )}
-    {groups.length > 0 && unchecked.length > 0 && <p role="alert" className="mb-5 bg-red-50 border border-red-200 rounded-2xl px-4 py-3 text-sm text-red-800"><b>{unchecked.join('、')} 的单数和号段还是估的。</b>消息里先不带这些线的号段。在 NB 框好区后，去「NB 排单」把真实号段填回来再发。</p>}
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-      {groups.length === 0 ? (
-        <div className="col-span-full py-40 bg-white rounded-3xl border border-slate-100 border-dashed text-center">
-          <p className="text-slate-400 font-bold uppercase tracking-widest text-[10px]">No assigned routes to generate reports</p>
-        </div>
-      ) : (
-        groups.map(group => (
-          <AgencyReport
-            key={group.name}
-            group={group}
-            batchInfo={batchInfo}
-            ranges={ranges}
-            opts={opts}
-            groupLink={teamContacts[group.name.replace('Team ', '')] || ''}
-          />
-        ))
-      )}
-    </div>
-    </>
-  );
-};
-
-const AgencyReport: React.FC<{ group: AgencyGroup, batchInfo: BatchInfo, ranges: Record<string, string>, opts: ReportOptions, groupLink?: string }> = ({ group, batchInfo, ranges, opts, groupLink }) => {
-  const [copied, setCopied] = useState(false);
-  const [sent, setSent] = useState(false);
-  
-  const generateWhatsAppMessage = () => {
-    const isCompany = group.name === 'Company Drivers';
-    const teamTitle = isCompany ? "Dispatch" : group.name.replace('Team ', '');
-    
-    const simplifyRouteNum = (route: string) => {
-        const parts = route.split('-');
-        if (parts.length >= 3) return `${parts[0]}-${parts[parts.length - 1]}`;
-        return route;
-    };
-
-    const activeRoutes = group.routes.filter(r => !r.isHold);
-    const holdRoutes = group.routes.filter(r => r.isHold).sort((a, b) => compareRouteNums(a.routeNum, b.routeNum));
-
-    // Requirement: For brokers, attach Batch ID after the date
-    const dateLine = isCompany ? batchInfo.date : `${batchInfo.date} | ${batchInfo.batchId}`;
-    let message = `*${teamTitle.toUpperCase()}* | ${dateLine}\n`;
-    
-    const routesByAccount: Record<string, RouteData[]> = {};
-    activeRoutes.forEach(r => {
-        const parts = (r.routeNum || '').split('-');
-        const majorId = parts[0];
-        const resolvedScanId = opts.scan ? (SCAN_ID_MAP[majorId] || r.scanId) : majorId;
-        if (!routesByAccount[resolvedScanId]) routesByAccount[resolvedScanId] = [];
-        routesByAccount[resolvedScanId].push(r);
-    });
-    
-    const sortedScanEntries = Object.entries(routesByAccount).map(([scanId, rts]) => {
-        const sortedRts = [...rts].sort((a, b) => compareRouteNums(a.routeNum, b.routeNum));
-        return [scanId, sortedRts] as [string, RouteData[]];
-    }).sort((a, b) => {
-        const routeA = a[1][0]?.routeNum || '';
-        const routeB = b[1][0]?.routeNum || '';
-        return compareRouteNums(routeA, routeB);
-    });
-
-    sortedScanEntries.forEach(([scanId, routes]) => {
-        message += `\n📍 *${scanId}*\n`;
-        routes.forEach(r => {
-            const driverInfo = isCompany ? ` - ${r.driverName}` : '';
-            const volumeInfo = !isCompany ? ` [${r.orderVolume}]` : '';
-            const locInfo = r.routeLocation ? ` [${r.routeLocation}]` : '';
-            const timeInfo = r.timeSlot ? ` @ ${r.timeSlot}` : '';
-            message += `• ${r.driverId}${driverInfo}${timeInfo} (#${simplifyRouteNum(r.routeNum)})${locInfo}${volumeInfo}${opts.range && ranges[r.id] && !ranges[r.id].startsWith('≈') ? ` No.${ranges[r.id]}` : ''}\n`;
-        });
-    });
-    
-    const totalVol = activeRoutes.reduce((s, r) => s + (Number(r.orderVolume) || 0), 0);
-    const volumeSummary = !isCompany ? ` / ${totalVol} items` : '';
-    message += `\n*Sum:* ${activeRoutes.length} Routes${volumeSummary}`;
-
-    // Requirement: Add closing sentence
-    message += `\n\nTomorrow's routes, thanks`;
-
-    if (holdRoutes.length > 0) {
-        const listStr = holdRoutes.map(r => r.routeNum).join('，');
-        message += `\nWe are holding ${listStr}`;
-    }
-
-    return message;
-  };
-
-  const copyToClipboard = () => {
-    navigator.clipboard.writeText(generateWhatsAppMessage());
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const copyAndOpenGroup = async () => {
-    try { await navigator.clipboard.writeText(generateWhatsAppMessage()); } catch { /* still open the group */ }
-    setSent(true);
-    setTimeout(() => setSent(false), 4000);
-    window.open(groupLink, '_blank', 'noopener');
-  };
-
-  return (
-    <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden flex flex-col h-full">
-      <div className={`px-8 py-4 flex justify-between items-center gap-2 ${getAgencyColor(group.name.replace('Team ', '').replace(' Drivers', ''))}`}>
-        <h3 className="font-black text-sm uppercase tracking-wider">{group.name}</h3>
-        <div className="flex items-center gap-2">
-          {groupLink && (
-            <button
-              onClick={copyAndOpenGroup}
-              title="文案已复制，群聊打开后 Ctrl+V 发送"
-              className={`px-4 py-2 rounded-lg text-xs font-black transition-all shadow-md ${sent ? 'bg-emerald-800 text-white' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}`}
-            >
-              {sent ? <><i className="fa-solid fa-check mr-1"></i>已复制 · 粘贴发送</> : <><i className="fa-brands fa-whatsapp mr-1"></i>打开群聊</>}
-            </button>
-          )}
-          <button onClick={copyToClipboard} className={`px-4 py-2 rounded-lg text-xs font-black transition-all shadow-md ${copied ? 'bg-emerald-600 text-white' : 'bg-slate-900 hover:bg-slate-800 text-white'}`}>
-              {copied ? <><i className="fa-solid fa-check mr-1"></i>Copied!</> : <><i className="fa-regular fa-copy mr-1"></i>Copy</>}
-          </button>
-        </div>
-      </div>
-      <div className="p-4 bg-slate-50 flex-grow">
-        <div className="text-[11px] whitespace-pre-wrap font-sans text-slate-700 leading-tight">
-            {generateWhatsAppMessage()}
-        </div>
-      </div>
-    </div>
-  );
-};
-
 /** Delete tombstones minus anyone who has been brought back onto the roster. */
 const liveTombstones = (ids: string[]): string[] =>
   ids.filter(id => !REVIVED_DRIVER_IDS.includes(id));
 
+/** 代码里的名册打底，存下来的优先，删掉的去掉。旧存档里没有后来加的人（比如中介主号），不补上就认不出 */
+const withCodeDrivers = (reg: DriverRegistry, deleted: string[]): DriverRegistry => {
+  const out = { ...INITIAL_DRIVER_REGISTRY, ...reg };
+  for (const id of [...REMOVED_DRIVER_IDS, ...deleted]) delete out[id];
+  return out;
+};
+/** 换一天，昨天做到哪一步、发过什么都不算数了 */
+const forgetProgress = () => { for (const k of ['nb_steps', 'nb_steps2', 'nb_sent']) try { localStorage.removeItem(k); } catch { /* 没有就算了 */ } };
+
 const App: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
-  const imageInputRef = useRef<HTMLInputElement>(null);
   
   const [batchInfo, setBatchInfo] = useState<BatchInfo>(() => {
     const saved = localStorage.getItem('nb_dispatch_batch');
-    return saved ? JSON.parse(saved) : { date: getOttawaTomorrowDateString(), batchId: 'YOW-' + Date.now(), totalVolume: 0 };
+    return saved ? JSON.parse(saved) : { date: getDispatchDateString(), batchId: '', totalVolume: 0 };
   });
   const [routes, setRoutes] = useState<RouteData[]>(() => {
     const saved = localStorage.getItem('nb_dispatch_routes');
-    return saved ? JSON.parse(saved) : [];
+    return saved ? tidyRows(JSON.parse(saved), INITIAL_DRIVER_REGISTRY) : [];
   });
   const [view, setView] = useState<'main' | 'reports' | 'allocations' | 'print' | 'bookmarks' | 'drivers'>('main');
   const [deletedDriverIds, setDeletedDriverIds] = useState<string[]>(() => {
@@ -1740,10 +1532,10 @@ const App: React.FC = () => {
       return JSON.parse(localStorage.getItem('nb_dispatch_overrides') || '{}');
     } catch { return {}; }
   });
-  const [ebinderLoading, setEbinderLoading] = useState(false);
-  const [ebinderStatus, setEbinderStatus] = useState<{ type: 'loading' | 'success' | 'error'; message: string } | null>(null);
+  /** 休息名单是给哪天点的。先点休息、后贴单量也不会丢；换了一天才清 */
+  const [offDate, setOffDate] = useState(() => localStorage.getItem('nb_off_date') || '');
+  useEffect(() => localStorage.setItem('nb_off_date', offDate), [offDate]);
   const [showAvailabilityPanel, setShowAvailabilityPanel] = useState(true);
-  const ebinderInputRef = useRef<HTMLInputElement>(null);
   const [reassigningRoute, setReassigningRoute] = useState<RouteData | null>(null);
   const [showBatchSplitModal, setShowBatchSplitModal] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
@@ -1755,12 +1547,17 @@ const App: React.FC = () => {
   useEffect(() => { localStorage.setItem('nb_shares', JSON.stringify(learned)); }, [learned]);
   const openImport = (p: Prefill | null = null) => { setPasteTableError(''); setPrefill(p); setShowPasteTableModal(true); };
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
-  const [hasApiKey, setHasApiKey] = useState(() => !!getStoredApiKey());
   const [cloudStatus, setCloudStatus] = useState<{ type: 'loading' | 'success' | 'error'; message: string } | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
 
-  // 排班目标日：始终为明天（今天排的是明天的班）
-  const dispatchDate = useMemo(() => getOttawaTomorrowDateString(), []);
+  // 正在排哪天的班。页面常常开着不关，所以每分钟看一次
+  const [dispatchDate, setDispatchDate] = useState(() => getDispatchDateString());
+  useEffect(() => {
+    const tick = () => setDispatchDate(getDispatchDateString());
+    const timer = setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, []);
 
   const offDriverIdsFinal = useMemo<Set<string>>(() => {
     const result = ebinderData ? getOffDriverIds(ebinderData, dispatchDate) : new Set<string>();
@@ -1791,11 +1588,6 @@ const App: React.FC = () => {
   useEffect(() => { localStorage.setItem('nb_team_contacts', JSON.stringify(teamContacts)); }, [teamContacts]);
   useEffect(() => { localStorage.setItem('nb_temp_deleted', JSON.stringify(tempTombstones)); }, [tempTombstones]);
   useEffect(() => {
-    if (ebinderStatus?.type !== 'success') return;
-    const t = setTimeout(() => setEbinderStatus(null), 5000);
-    return () => clearTimeout(t);
-  }, [ebinderStatus]);
-  useEffect(() => {
     if (cloudStatus?.type !== 'success') return;
     const t = setTimeout(() => setCloudStatus(null), 5000);
     return () => clearTimeout(t);
@@ -1816,7 +1608,7 @@ const App: React.FC = () => {
     try { localStorage.setItem('nb_roster_dirty', dirty ? '1' : '0'); } catch { /* non-fatal */ }
   };
 
-  const handleUpsertDriver = (id: string, entry: { name: string; group: string; maxCapacity?: number; nbId?: string }) => {
+  const handleUpsertDriver = (id: string, entry: DriverRegistry[string]) => {
     setRegistry(prev => ({ ...prev, [id]: { ...entry, edited: true } }));
     setDeletedDriverIds(prev => prev.filter(x => x !== id));
     markRosterDirty(true);
@@ -1845,7 +1637,7 @@ const App: React.FC = () => {
       if (validGroups.has(d.group) && !REMOVED_DRIVER_IDS.includes(id) && !deleted.includes(id)) cleaned[id] = d;
     }
     // The cloud roster only holds approved drivers — keep local temp ones
-    setRegistry(prev => ({ ...cleaned, ...partitionRegistry(prev).temp }));
+    setRegistry(prev => ({ ...keepNames(cleaned, prev), ...partitionRegistry(prev).temp }));
     setDeletedDriverIds(deleted);
   };
 
@@ -1938,73 +1730,79 @@ const App: React.FC = () => {
     markRosterDirty(true);
   };
 
+  /** 从总表粘贴进来，返回一句话说明结果 */
+  const handleRosterImport = (text: string): string => {
+    const got = parseNbRoster(text, registry);
+    if (!got) return t('没认出来。要连表头一起复制，表头里有「NB 司机号」和「姓名」。', 'Could not read it. Copy the header row too. It must have "NB 司机号" and "姓名".');
+    setRegistry(got.registry);
+    setDeletedDriverIds(prev => prev.filter(id => !got.registry[id]));
+    markRosterDirty(true);
+    return t(`对好 ${got.matched} 个个人司机，新加 ${got.added} 个中介司机。${got.skipped.length ? `没用上：${got.skipped.join('、')}。` : ''}想让同事也看到，点「上传名册」。`, `Matched ${got.matched} own drivers, added ${got.added} broker drivers. ${got.skipped.length ? `Not used: ${got.skipped.join(', ')}. ` : ''}Press "Upload roster" to share it.`);
+  };
+
   const handleRestoreArchive = async (entry: ArchiveEntry) => {
-    if (!window.confirm(`用 ${entry.dateLabel} 的存档覆盖当前表格？\n（只恢复到本机，不影响云端最新数据；确认后想固化再点 ☁↑）`)) return;
-    setCloudStatus({ type: 'loading', message: `正在恢复 ${entry.dateLabel} 的存档…` });
+    if (!window.confirm(t(`用 ${entry.dateLabel} 的排线盖掉现在这张表？\n只改这台电脑，云端不变。`, `Replace this board with the one from ${entry.dateLabel}?\nOnly this computer changes. The cloud copy stays.`))) return;
+    setCloudStatus({ type: 'loading', message: t(`正在打开 ${entry.dateLabel} 的…`, `Opening ${entry.dateLabel}…`) });
     try {
       const snap = await loadArchive(entry.id);
-      if (!snap) { setCloudStatus({ type: 'error', message: '该存档不存在或已损坏' }); return; }
+      if (!snap) { setCloudStatus({ type: 'error', message: t('这一份打不开', 'This copy cannot be opened') }); return; }
       applySnapshot(snap);
       setShowHistoryModal(false);
-      setCloudStatus({ type: 'success', message: `已恢复 ${entry.dateLabel} 的排班表` });
+      setCloudStatus({ type: 'success', message: t(`这是 ${entry.dateLabel} 的排线`, `Showing the board from ${entry.dateLabel}`) });
     } catch (err: any) {
-      setCloudStatus({ type: 'error', message: err.message || '恢复失败，请重试' });
+      setCloudStatus({ type: 'error', message: err.message || t('没打开，再试一次', 'Could not open it. Try again') });
     }
   };
 
   const handleRosterPush = async () => {
-    const pw = window.prompt('输入修改密码后上传名册到 Supabase：');
+    if (!getTeamPasscode() && !window.confirm(t('这台电脑没填团队口令，名册会不加密地存到云端，知道网址的人都能读到司机名字和号码。\n要先去右上角「设置」填口令，点「取消」。', 'No team passcode on this computer. The roster will be stored without encryption, so anyone with the site address can read driver names and IDs.\nPress Cancel to set a passcode first (Settings, top right).'))) return;
+    const pw = window.prompt(t('输入密码，上传名册：', 'Type the password to upload the roster:'));
     if (pw === null) return;
     if (pw !== '1011') {
-      setCloudStatus({ type: 'error', message: '密码不对，名册未上传。' });
+      setCloudStatus({ type: 'error', message: t('密码不对，没有上传。', 'Wrong password. Nothing uploaded.') });
       return;
     }
-    setCloudStatus({ type: 'loading', message: '正在上传名册到 Supabase…' });
+    setCloudStatus({ type: 'loading', message: t('正在上传名册…', 'Uploading the roster…') });
     try {
       const { permanent } = partitionRegistry(registry);
       await saveRoster({ registry: permanent, deletedDriverIds, teamContacts, savedAt: new Date().toISOString() });
       markRosterDirty(false);
-      setCloudStatus({ type: 'success', message: `名册已更新到 Supabase（${Object.keys(permanent).length} 名司机）。其他电脑打开网页会自动拉取。` });
+      setCloudStatus({ type: 'success', message: t(`名册已上传，${Object.keys(permanent).length} 个号。别的电脑打开网页就是新的。`, `Roster uploaded, ${Object.keys(permanent).length} IDs. Other computers get it when they open the site.`) });
     } catch (err: any) {
-      setCloudStatus({ type: 'error', message: err.message || '名册上传失败，请重试' });
+      setCloudStatus({ type: 'error', message: err.message || t('没传上去，再试一次', 'Upload failed. Try again') });
     }
   };
 
-  const handleApplyFeedback = async (ops: FeedbackOp[], addUnknownDrivers: boolean) => {
-    const { applyFeedbackOps, collectUnknownDrivers } = await import('./services/feedbackParser');
-    let effectiveRegistry = registry;
-    let addedNote = '';
-    if (addUnknownDrivers) {
-      const unknowns = collectUnknownDrivers(ops, routes, registry);
-      if (unknowns.length > 0) {
-        const additions: DriverRegistry = {};
-        for (const u of unknowns) {
-          additions[u.id] = { name: `${u.group} Team`, group: u.group, temp: true };
-        }
-        effectiveRegistry = { ...registry, ...additions };
-        // A deliberately re-added ID must escape its old tombstone
-        setTempTombstones(prev => prev.filter(x => !unknowns.some(u => u.id === x)));
-        setRegistry(effectiveRegistry);
-        setDeletedDriverIds(prev => prev.filter(id => !additions[id]));
-        addedNote = ` · ${unknowns.length} 个新司机号已登记为临时司机（Drivers 页可批准转正）`;
-      }
+  const handleApplyFeedback = (ops: FeedbackOp[], addUnknownDrivers: boolean) => {
+    const fresh = addUnknownDrivers ? collectUnknownDrivers(ops, routes, registry) : [];
+    const additions: DriverRegistry = Object.fromEntries(fresh.map(u => [u.id, { name: u.name, group: u.group, temp: true }]));
+    const all = { ...registry, ...additions };
+    if (fresh.length) {
+      // A deliberately re-added ID must escape its old tombstone
+      setTempTombstones(prev => prev.filter(x => !additions[x]));
+      setDeletedDriverIds(prev => prev.filter(x => !additions[x]));
+      setRegistry(all);
     }
-    const { routes: next, notes } = applyFeedbackOps(routes, ops, effectiveRegistry);
-    setRoutes(next);
+    const { routes: next, notes } = applyFeedbackOps(routes, ops, all);
+    setRoutes(next.map(r => (r.driverId ? { ...r, ...evalCapacity(r.driverId, r.orderVolume) } : r)));
     setShowFeedbackModal(false);
     setCloudStatus({
       type: 'success',
-      message: `已套用 ${ops.length} 条中介反馈${addedNote}${notes.length ? ' · ' + notes.join('；') : ''}`,
+      message: [t(`${ops.length} 条已填到表上，去「NB 排单」派`, `${ops.length} filled in. Go to the NB page to assign them`), fresh.length ? t(`${fresh.length} 个新号记进名册`, `${fresh.length} new IDs added to the roster`) : '', ...notes].filter(Boolean).join(t('。', '. ')),
     });
   };
 
   const applySnapshot = (snap: DispatchSnapshot) => {
-    if (!snap || !Array.isArray(snap.routes)) throw new Error('数据格式不对，缺少 routes');
-    setRoutes(snap.routes);
+    if (!snap || !Array.isArray(snap.routes)) throw new Error(t('这份数据里没有排线', 'No board in this data'));
+    // 本机多出来的人留着（比如刚贴过总表），那边删掉的去掉
+    const reg = snap.registry ? withCodeDrivers({ ...registry, ...keepNames(snap.registry, registry) }, liveTombstones(snap.deletedDriverIds || [])) : registry;
+    if (snap.batchInfo?.date !== batchInfo.date) forgetProgress();
+    setRoutes(tidyRows(snap.routes, reg));
     if (snap.batchInfo) setBatchInfo(snap.batchInfo);
-    if (snap.registry) setRegistry(snap.registry);
+    setRegistry(reg);
     setEbinderData(snap.ebinderData ?? null);
     setEbinderManualOverrides(snap.ebinderManualOverrides || {});
+    setOffDate(snap.batchInfo?.date ?? '');
     if (Array.isArray(snap.deletedDriverIds)) setDeletedDriverIds(snap.deletedDriverIds);
     if (snap.routes.length > 0) { setHasStarted(true); setView('main'); }
   };
@@ -2020,14 +1818,14 @@ const App: React.FC = () => {
   };
 
   const handleCloudSave = async () => {
-    setCloudStatus({ type: 'loading', message: '正在保存到云端…' });
+    setCloudStatus({ type: 'loading', message: t('正在存到云端…', 'Saving to the cloud…') });
     try {
       // Don't blindly clobber a colleague's newer snapshot
       const cloudUpdatedAt = await fetchCloudUpdatedAt().catch(() => null);
       const seen = localStorage.getItem('nb_cloud_seen') || '';
       if (cloudUpdatedAt && cloudUpdatedAt > seen) {
         const ok = window.confirm(
-          `云端有 ${formatSavedTime(cloudUpdatedAt)} 保存的更新数据（可能是同事保存的）。\n确定要用你当前的表格覆盖它吗？\n建议先点 ☁↓ 加载查看。`
+          t(`云端有一份 ${formatSavedTime(cloudUpdatedAt)} 存的，比你这份新，可能是同事存的。\n用你的盖掉它吗？先点「取消」，再点「打开云端的」看一眼更稳妥。`, `The cloud has a newer copy saved at ${formatSavedTime(cloudUpdatedAt)}, maybe by a colleague.\nReplace it with yours? It is safer to press Cancel and open the cloud copy first.`)
         );
         if (!ok) { setCloudStatus(null); return; }
       }
@@ -2039,31 +1837,31 @@ const App: React.FC = () => {
       try {
         await saveArchive(snap, batchInfo.date);
       } catch {
-        archiveNote = '（当日历史存档失败，下次保存会重试）';
+        archiveNote = t('。当天的历史没存上，下次再存', '. The day copy was not kept, it will retry next time');
       }
-      setCloudStatus({ type: 'success', message: `已保存到云端 · ${formatSavedTime(savedAt)}${archiveNote}` });
+      setCloudStatus({ type: 'success', message: t(`已存到云端 ${formatSavedTime(savedAt)}${getTeamPasscode() ? '' : '。没填团队口令，没有加密'}`, `Saved to the cloud ${formatSavedTime(savedAt)}${getTeamPasscode() ? '' : '. No team passcode, so it is not encrypted'}`) + archiveNote });
     } catch (err: any) {
-      setCloudStatus({ type: 'error', message: err.message || '保存失败，请重试' });
+      setCloudStatus({ type: 'error', message: err.message || t('没存上，再试一次', 'Not saved. Try again') });
     }
   };
 
   const handleCloudLoad = async () => {
-    setCloudStatus({ type: 'loading', message: '正在从云端加载…' });
+    setCloudStatus({ type: 'loading', message: t('正在打开云端的…', 'Opening the cloud copy…') });
     try {
       const result = await loadSnapshot();
       if (!result) {
-        setCloudStatus({ type: 'error', message: '云端还没有保存过数据。先点云上传按钮保存一次。' });
+        setCloudStatus({ type: 'error', message: t('云端还没有。先在排好的那台电脑上点「存到云端」。', 'Nothing in the cloud yet. Save it first on the computer that has the board.') });
         return;
       }
-      if (!window.confirm(`用云端数据（${formatSavedTime(result.updatedAt)} 保存）覆盖当前表格？`)) {
+      if (routes.length && !window.confirm(t(`用云端 ${formatSavedTime(result.updatedAt)} 存的那份（${result.data.batchInfo?.date ?? '?'} 的班）盖掉现在这张表？`, `Replace this board with the cloud copy saved at ${formatSavedTime(result.updatedAt)} (shift ${result.data.batchInfo?.date ?? '?'})?`))) {
         setCloudStatus(null);
         return;
       }
       applySnapshot(result.data);
       markCloudSeen(result.updatedAt);
-      setCloudStatus({ type: 'success', message: `已加载云端数据（${formatSavedTime(result.updatedAt)} 保存）` });
+      setCloudStatus({ type: 'success', message: t(`这是云端 ${formatSavedTime(result.updatedAt)} 存的`, `Showing the cloud copy saved at ${formatSavedTime(result.updatedAt)}`) });
     } catch (err: any) {
-      setCloudStatus({ type: 'error', message: err.message || '加载失败，请重试' });
+      setCloudStatus({ type: 'error', message: err.message || t('没打开，再试一次', 'Could not open it. Try again') });
     }
   };
 
@@ -2083,50 +1881,21 @@ const App: React.FC = () => {
     try {
       const text = await file.text();
       const snap = JSON.parse(text);
-      if (!Array.isArray(snap?.routes)) throw new Error('这不是本应用导出的数据文件（缺少 routes）');
-      if (!window.confirm(`用文件数据（${snap.routes.length} 条路线）覆盖当前表格？`)) return;
+      if (!Array.isArray(snap?.routes)) throw new Error(t('这不是从这里导出的文件', 'This file was not exported from here'));
+      if (!window.confirm(t(`用文件里的 ${snap.routes.length} 段盖掉现在这张表？`, `Replace this board with the ${snap.routes.length} routes in the file?`))) return;
       applySnapshot(snap);
-      setCloudStatus({ type: 'success', message: '已从文件导入数据' });
+      setCloudStatus({ type: 'success', message: t('已换成文件里的', 'Loaded from the file') });
     } catch (err: any) {
-      setCloudStatus({ type: 'error', message: err.message || '文件读取失败' });
+      setCloudStatus({ type: 'error', message: err.message || t('文件读不了', 'Could not read the file') });
     } finally {
-      e.target.value = '';
-    }
-  };
-
-  const handleEbinderUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]; if (!file) return;
-    setEbinderLoading(true);
-    setEbinderStatus({ type: 'loading', message: '正在解析文件（模型繁忙时会自动重试，最多约 30 秒）…' });
-    try {
-      const { parseEbinderImage } = await import('./services/ebinderParser');
-      const data = await parseEbinderImage(file);
-      setRegistry(prev => {
-        const updated = { ...prev };
-        for (const d of data.drivers) {
-          if (updated[d.driverId] && d.maxCapacity !== null) {
-            updated[d.driverId] = { ...updated[d.driverId], maxCapacity: d.maxCapacity };
-          }
-        }
-        return updated;
-      });
-      setEbinderData(data);
-      setShowAvailabilityPanel(true);
-      const offCount = getOffDriverIds(data, dispatchDate).size;
-      setEbinderStatus({
-        type: 'success',
-        message: `成功导入 ${data.drivers.length} 条记录 · ${data.weekDates.length} 个日期列 · 明日（${dispatchDate.split('/').slice(0, 2).map(Number).join('-')}）请假 ${offCount} 人`,
-      });
-    } catch (err: any) {
-      setEbinderStatus({ type: 'error', message: err.message || '未知错误，请重试' });
-    } finally {
-      setEbinderLoading(false);
       e.target.value = '';
     }
   };
 
   const handleManualToggle = (driverId: string, setOff: boolean) => {
-    setEbinderManualOverrides(prev => ({ ...prev, [driverId]: setOff }));
+    // 名单是别的日子的，从头点
+    setEbinderManualOverrides(prev => ({ ...(offDate === dispatchDate || offDate === batchInfo.date ? prev : {}), [driverId]: setOff }));
+    if (offDate !== dispatchDate && offDate !== batchInfo.date) setOffDate(dispatchDate);
   };
 
   const evalCapacity = useCallback((driverId: string, volume: number): Pick<RouteData, 'capacityStatus' | 'capacityExcess'> => {
@@ -2143,60 +1912,77 @@ const App: React.FC = () => {
     return { capacityStatus, capacityExcess };
   }, [registry]);
 
-  const autoAssign = (list: RouteData[], activeOffIds: Set<string>): RouteData[] => list.map(route => {
-        const placeholderKey = route.driverId || '';
-        const realId = PLACEHOLDER_MAPPING[placeholderKey];
-        const parts = placeholderKey.split('-');
+  const withCapacity = (r: RouteData): RouteData => (r.driverId ? { ...r, ...evalCapacity(r.driverId, r.orderVolume) } : { ...r, capacityStatus: undefined, capacityExcess: 0 });
 
-        const newLocation = ZONE_NAMES[route.routeNum] ||
-                            ZONE_NAMES[placeholderKey] ||
-                            (parts.length >= 3 ? ZONE_NAMES[`${parts[0]}-${parts[parts.length - 1]}`] : '') ||
-                            route.routeLocation;
-
-        const baseRoute = route.routeNum?.split('-')[0] || '';
-        const newTime = getDefaultTimeSlot(baseRoute, dispatchDate);
-
-        if (realId) {
-            const driverData = registry[realId];
-            const isOff = activeOffIds.has(realId);
-            const capResult = isOff ? { capacityStatus: undefined as RouteData['capacityStatus'], capacityExcess: 0 } : evalCapacity(realId, route.orderVolume);
-            return {
-                ...route,
-                driverId: realId,
-                driverName: driverData?.name || `Driver ${realId}`,
-                driverGroup: driverData?.group || 'Unassigned',
-                driver: driverData?.name || `Driver ${realId}`,
-                routeLocation: newLocation,
-                timeSlot: newTime,
-                isDriverOff: isOff,
-                ...capResult,
-            };
-        }
-        return { ...route, routeLocation: newLocation, timeSlot: newTime };
-    });
+  /** 占位号换成默认司机 */
+  const autoAssign = (list: RouteData[]): RouteData[] => list.map(route => {
+    const key = route.driverId || '', realId = PLACEHOLDER_MAPPING[key], parts = key.split('-'), base = baseOf(route.routeNum);
+    const place = ZONE_NAMES[route.routeNum] || ZONE_NAMES[key] || (parts.length >= 3 ? ZONE_NAMES[`${parts[0]}-${parts[parts.length - 1]}`] : '') || route.routeLocation;
+    const row = { ...route, routeLocation: place, timeSlot: route.timeSlot || getDefaultTimeSlot(base, dispatchDate) };
+    return realId ? withCapacity({ ...row, ...driverFields(realId, registry) }) : row;
+  });
+  /** 只补空着的，不动已经定好的 */
   const handleAutoAssign = () => {
-    setBatchInfo(prev => ({ ...prev, date: dispatchDate }));
-    setRoutes(prev => autoAssign(prev, offDriverIdsFinal));
+    const empty = new Set(routes.filter(r => !r.driverId && PLACEHOLDER_MAPPING[r.routeNum]).map(r => r.id));
+    setRoutes(prev => prev.map(r => (empty.has(r.id) ? autoAssign([{ ...r, driverId: r.routeNum }])[0] : r)));
+    setCloudStatus({ type: 'success', message: empty.size ? t(`补上了 ${empty.size} 段的默认司机`, `Filled in ${empty.size} default drivers`) : t('没有要补的，每段都有人了', 'Nothing to fill. Every route has a driver') });
   };
 
-  /** 新的一天：换表、派好默认司机、清掉昨天手动点的休息 */
-  const startDay = (list: RouteData[], info: BatchInfo, message: string) => {
-    const fixedOff = ebinderData ? getOffDriverIds(ebinderData, dispatchDate) : new Set<string>();
-    setRoutes(autoAssign(list, fixedOff));
+  /** 新的一天：换表、派好默认司机。先点过的明天休息的人留着 */
+  const startDay = (list: RouteData[], info: BatchInfo, message: string, to: 'main' | 'allocations' = 'main') => {
+    if (routes.length && batchInfo.date === info.date && !window.confirm(t(`已经有一张 ${info.date} 的表了，改过的司机会丢。还是要换掉吗？`, `There is already a board for ${info.date}. Your driver changes will be lost. Replace it?`))) return;
+    if (offDate !== info.date) { setEbinderManualOverrides({}); setOffDate(info.date); }
+    forgetProgress();
+    setRoutes(autoAssign(tidyRows(list, registry)));
     setBatchInfo(info);
-    setEbinderManualOverrides({});
     setHasStarted(true);
-    setView('main');
+    setView(to);
     setShowPasteTableModal(false);
     setCloudStatus({ type: 'success', message });
   };
 
   const handleCreateFromTotals = (totals: Totals, exact: Record<string, number[]>, sourceText: string) => {
-    const list = buildFromTotals(totals, dispatchDate, learned, exact);
-    const total = list.reduce((n, r) => n + r.orderVolume, 0);
-    // 从粘贴内容里找批次号，找不到就用日期
-    const batchId = sourceText.match(/\b(?:OSUB|YOW)[A-Z]*[-_]?\d{6,}\b/i)?.[0] || `NB-${dispatchDate.split('/').join('')}`;
-    startDay(list, { date: dispatchDate, batchId, totalVolume: total }, `已排好 ${Object.keys(totals).length} 条线、${total} 单，默认司机已派上`);
+    const batch = findBatch(sourceText), date = batch?.date ?? dispatchDate, list = buildFromTotals(totals, date, learned, exact);
+    const total = list.reduce((n, r) => n + r.orderVolume, 0), count = Object.keys(totals).length;
+    const info: BatchInfo = { date, batchId: batch?.batchId ?? '', totalVolume: total };
+    if (!routes.length || batchInfo.date !== date) return startDay(list, info, t(`${date}：${count} 条线、${total} 单，默认司机已派上。看看谁休息`, `${date}: ${count} lines, ${total} orders, default drivers filled in. Check who is off`));
+    // 同一天再贴一次：只换单数
+    const up = refreshTotals(routes, autoAssign(list));
+    setRoutes(up.routes.map(withCapacity));
+    setBatchInfo(prev => ({ ...prev, ...info, batchId: info.batchId || prev.batchId }));
+    setView('main');
+    setShowPasteTableModal(false);
+    setCloudStatus({ type: 'success', message: [up.changed.length ? t(`单数更新了 ${up.changed.join('、')}，司机没动`, `Volumes updated for ${up.changed.join(', ')}. Drivers kept`) : t('单数和原来一样，没有改', 'Same volumes as before. Nothing changed'), up.lostCuts.length ? t(`${up.lostCuts.join('、')} 剪过的单要重剪`, `Split ${up.lostCuts.join(', ')} again`) : ''].filter(Boolean).join(t('。', '. ')) });
+  };
+
+  /** 书签的号段表：号段、单数、NB 里派给了谁，一次更新所有线 */
+  const handleNbTable = (text: string): LineResult[] | null => {
+    const table = parseNbTable(text);
+    if (!table?.lines.length) return null;
+    const other = routes.length > 0 && !!table.date && batchInfo.date !== table.date;
+    if (other && !window.confirm(t(`号段表是 ${table.date} 的班，网站上这张是 ${batchInfo.date} 的。\n换成 ${table.date} 的，从默认司机重新开始？`, `These ranges are for ${table.date}, but the board is for ${batchInfo.date}.\nStart a new board for ${table.date} with the default drivers?`))) return [];
+    const out = applyNbTable(other ? [] : routes, table, registry, (base, counts) => autoAssign(buildFromTotals({ [base]: { total: counts.reduce((a, b) => a + b, 0), k: counts.length } }, table.date || dispatchDate, learned, { [`${base}-${counts.length}`]: counts })));
+    if (other || !routes.length) {
+      forgetProgress();
+      const date = table.date || dispatchDate;
+      if (offDate !== date) { setEbinderManualOverrides({}); setOffDate(date); }
+    }
+    setRoutes(out.routes.map(withCapacity));
+    // 真圈出来的单数记下来，下次估得更准
+    setLearned(prev => ({ ...prev, ...learnShares(buildLines(out.routes).filter(isConfirmed).flatMap(l => l.rows.map(r => r.row))) }));
+    setBatchInfo(prev => ({ date: table.date || (routes.length ? prev.date : dispatchDate), batchId: table.batchId || prev.batchId, totalVolume: out.routes.reduce((n, r) => n + r.orderVolume, 0) }));
+    setHasStarted(true);
+    setShowPasteTableModal(false);
+    setView('allocations');
+    return out.results;
+  };
+
+  /** 一条线改成几个人跑：这条线按默认司机重来，别的线不动 */
+  const handleSetK = (base: string, k: number) => {
+    const line = buildLines(routes).find(l => l.base === base);
+    if (!line || !window.confirm(t(`${base} 改成 ${k} 段？这条线的司机会回到默认，要重新看一遍。`, `Change ${base} to ${k} zones? Its drivers go back to the defaults, so check them again.`))) return;
+    const rows = autoAssign(buildFromTotals({ [base]: { total: line.total, k } }, batchInfo.date, learned));
+    setRoutes(prev => [...prev.filter(r => baseOf(r.routeNum) !== base), ...rows]);
   };
 
   const handleImportFileOrders = async (file: File): Promise<Prefill | null> => {
@@ -2212,10 +1998,10 @@ const App: React.FC = () => {
     } catch {
       // 不是逐单的表：先按旧系统的 Excel 读，再当普通表格认线号和单数
       const old = await parseExcelFile(file, registry).catch(() => null);
-      if (old && old.routes.some(r => /-\d+-\d+/.test(r.routeNum))) { startDay(old.routes, old.batchInfo, `已导入 ${old.routes.length} 条子路线`); return null; }
+      if (old && old.routes.some(r => /-\d+-\d+/.test(r.routeNum))) { startDay(old.routes, old.batchInfo, t(`读到 ${old.routes.length} 段`, `Read ${old.routes.length} routes`)); return null; }
       const { parseLineTotals } = await import('./core/nb');
       const totals = parseLineTotals(rows.map(r => r.join('\t')).join('\n'));
-      if (!Object.keys(totals).length) throw new Error('这个表里没找到线号，也没有坐标或邮编。');
+      if (!Object.keys(totals).length) throw new Error(t('这个表里没找到线号，也没有坐标或邮编。', 'No route numbers, coordinates or postal codes in this file.'));
       return { totals };
     }
     const { assignRoutes, countZones } = await import('./core/orders');
@@ -2233,9 +2019,9 @@ const App: React.FC = () => {
       const { parsePastedDispatchTable } = await import('./services/textTableParser');
       const data = parsePastedDispatchTable(text, registry);
       setLearned(prev => ({ ...prev, ...learnShares(data.routes) }));
-      startDay(data.routes, data.batchInfo, `已导入 ${new Set(data.routes.map(r => r.routeNum.split('-')[0])).size} 条线、${data.routes.length} 段、${data.batchInfo.totalVolume} 单，默认司机已派上`);
+      startDay(data.routes, data.batchInfo, t(`${data.batchInfo.totalVolume} 单，${data.routes.length} 段，默认司机已派上`, `${data.batchInfo.totalVolume} orders in ${data.routes.length} routes, default drivers filled in`));
     } catch (err: any) {
-      setPasteTableError(err.message || '解析失败，请检查粘贴内容');
+      setPasteTableError(err.message || t('没读出来，检查一下粘的内容', 'Could not read it. Check what you pasted'));
     }
   };
 
@@ -2246,99 +2032,53 @@ const App: React.FC = () => {
       const { parseImageFile } = await import('./services/geminiParser');
       const data = await parseImageFile(file, registry);
       const only = totalsOnly(data.routes);
-      if (only) openImport({ totals: only, notes: ['从截图读到了每条线的单数，对一眼再生成。'] });
-      else startDay(data.routes, data.batchInfo, `已导入截图（${data.routes.length} 段）`);
-    } catch (err: any) { setCloudStatus({ type: 'error', message: `截图导入失败：${err.message || '未知错误'}` }); }
+      if (only) openImport({ totals: only, notes: [t('从截图读到了每条线的单数，对一眼再生成。', 'Read the volumes from the screenshot. Check them before you create the board.')] });
+      else startDay(data.routes, data.batchInfo, t(`从截图读到 ${data.routes.length} 段`, `Read ${data.routes.length} routes from the screenshot`));
+    } catch (err: any) { setCloudStatus({ type: 'error', message: t(`截图没读出来：${err.message || ''}`, `Could not read the screenshot: ${err.message || ''}`) }); }
     finally { setLoading(false); e.target.value = ''; }
+  };
+
+  /** 手填的号名册里没有：能看出是哪家的就先记成新司机，之后在「司机」页转正 */
+  const remember = (id: string) => {
+    const team = teamOfNbId(id);
+    if (!id || registry[id] || !team || isTeamMain(id)) return;
+    setRegistry(prev => ({ ...prev, [id]: { name: `${team} Team`, group: team, temp: true } }));
+    setDeletedDriverIds(prev => prev.filter(x => x !== id));
+    setTempTombstones(prev => prev.filter(x => x !== id));
   };
 
   const handleSplit = (firstVolume: number, secondDriverId: string | null) => {
     if (!splittingRoute) return;
-    const secondVolume = splittingRoute.orderVolume - firstVolume;
-    const isBrokerRoute = AGENCIES.includes(splittingRoute.driverGroup || '');
-    // A hand-typed ID the roster doesn't know: offer to register it under the
-    // same broker team so it shows up in pickers from now on.
-    if (secondDriverId && !registry[secondDriverId] && isBrokerRoute) {
-      const team = splittingRoute.driverGroup;
-      if (window.confirm(`司机号 ${secondDriverId} 不在名册里。要登记为 ${team} 的临时司机吗？\n（拆分/改派列表里都能选到；在 Drivers 页可批准转正为永久司机）`)) {
-        setRegistry(prev => ({ ...prev, [secondDriverId]: { name: `${team} Team`, group: team || 'Unassigned', temp: true } }));
-        setDeletedDriverIds(prev => prev.filter(x => x !== secondDriverId));
-        setTempTombstones(prev => prev.filter(x => x !== secondDriverId));
-      }
-    }
-    const d = secondDriverId ? registry[secondDriverId] : null;
-    // A hand-typed ID unknown to the registry on a broker route stays in
-    // that broker's team (brokers only assign their own drivers).
-    const fallbackGroup = secondDriverId && isBrokerRoute ? splittingRoute.driverGroup : 'Unassigned';
-    const secondName = d?.name || (secondDriverId ? `Driver ${secondDriverId}` : 'Unassigned');
-    const secondPart: RouteData = {
-      ...splittingRoute,
-      id: `split-${splittingRoute.id}-${Date.now()}`,
-      routeNum: splittingRoute.routeNum + '.1',
-      orderVolume: secondVolume,
-      driverId: secondDriverId || '',
-      driverName: secondName,
-      driverGroup: d?.group || fallbackGroup,
-      driver: secondName,
-      parentId: splittingRoute.id,
-      capacityStatus: undefined,
-      capacityExcess: 0,
-      isDriverOff: false,
-    };
+    const team = NB_TEAMS[splittingRoute.driverGroup || ''];
+    if (secondDriverId) remember(secondDriverId);
+    // 中介的线剪开、人还没报，另一半还是这家的
+    const second = driverFields(secondDriverId || team || '', registry);
     setRoutes(prev => {
       const idx = prev.findIndex(r => r.id === splittingRoute.id);
       if (idx === -1) return prev;
+      const part: RouteData = { ...splittingRoute, ...second, id: `split-${splittingRoute.id}-${Date.now()}`, routeNum: nextCut(prev, splittingRoute.routeNum), orderVolume: splittingRoute.orderVolume - firstVolume, parentId: splittingRoute.id, isHold: false, isSplit: true };
       const updated = [...prev];
-      updated[idx] = { ...splittingRoute, orderVolume: firstVolume, isSplit: true, capacityStatus: 'ok', capacityExcess: 0 };
-      updated.splice(idx + 1, 0, secondPart);
+      updated[idx] = withCapacity({ ...splittingRoute, orderVolume: firstVolume, isSplit: true });
+      updated.splice(idx + 1, 0, withCapacity(part));
       return updated;
     });
     setSplittingRoute(null);
   };
 
-  const handleQuickReassign = (routeId: string, driverId: string) => {
-    const driverData = registry[driverId];
-    setRoutes(prev => prev.map(r =>
-      r.id !== routeId ? r : {
-        ...r,
-        driverId,
-        driverName: driverData?.name || `Driver ${driverId}`,
-        driverGroup: driverData?.group || 'Unassigned',
-        driver: driverData?.name || `Driver ${driverId}`,
-        isDriverOff: false,
-        ...evalCapacity(driverId, r.orderVolume),
-      }
-    ));
+  const handleAssign = (routeId: string, driverId: string) => {
+    remember(driverId);
+    setRoutes(prev => prev.map(r => (r.id !== routeId ? r : withCapacity({ ...r, ...driverFields(driverId, registry) }))));
     setReassigningRoute(null);
   };
 
   const handleBatchSplit = (picks: Record<string, string | null>) => {
-    const splitRoutes = routes.filter(r => r.capacityStatus === 'split-recommended');
     setRoutes(prev => {
-      let result = [...prev];
-      for (const route of splitRoutes) {
-        const idx = result.findIndex(r => r.id === route.id);
-        if (idx === -1) continue;
-        const firstVolume = route.orderVolume - (route.capacityExcess ?? 0);
-        const secondVolume = route.capacityExcess ?? 0;
-        const brokerId = picks[route.id] || null;
-        const brokerData = brokerId ? registry[brokerId] : null;
-        result[idx] = { ...route, orderVolume: firstVolume, isSplit: true, capacityStatus: 'ok', capacityExcess: 0 };
-        const part2: RouteData = {
-          id: `split-${route.id}-${Date.now()}-${idx}`,
-          routeNum: `${route.routeNum}.1`,
-          parentId: route.id,
-          isSplit: true,
-          driver: brokerData?.name || 'Unassigned',
-          driverId: brokerId || '',
-          driverName: brokerData?.name || 'Unassigned',
-          driverGroup: brokerData?.group || 'Unassigned',
-          routeLocation: route.routeLocation,
-          timeSlot: route.timeSlot,
-          orderVolume: secondVolume,
-          scanId: route.scanId,
-        };
-        result.splice(idx + 1, 0, part2);
+      const result = [...prev];
+      for (const route of prev.filter(r => r.capacityStatus === 'split-recommended' && picks[r.id])) {
+        const idx = result.findIndex(r => r.id === route.id), extra = route.capacityExcess ?? 0;
+        const part: RouteData = { ...route, ...driverFields(picks[route.id]!, registry), id: `split-${route.id}-${Date.now()}-${idx}`, routeNum: nextCut(result, route.routeNum), orderVolume: extra, parentId: route.id, isHold: false, isSplit: true };
+        result[idx] = withCapacity({ ...route, orderVolume: route.orderVolume - extra, isSplit: true });
+        result.splice(idx + 1, 0, withCapacity(part));
       }
       return result;
     });
@@ -2403,7 +2143,7 @@ const App: React.FC = () => {
       return prev.map(r => {
         if (r.id !== id) return r;
         const updated = { ...r, ...finalUpdates };
-        if ('orderVolume' in finalUpdates && updated.driverId && !updated.isDriverOff) {
+        if ('orderVolume' in finalUpdates && updated.driverId) {
           return { ...updated, ...evalCapacity(updated.driverId, updated.orderVolume) };
         }
         return updated;
@@ -2411,6 +2151,8 @@ const App: React.FC = () => {
     });
   };
   const onDeleteRoute = (id: string) => {
+    const row = routes.find(r => r.id === id);
+    if (row && !row.parentId && row.orderVolume > 0 && !window.confirm(t(`删除 ${zoneName(row.routeNum)}？这 ${row.orderVolume} 单就没人跑了。`, `Delete ${zoneName(row.routeNum)}? Nobody will run its ${row.orderVolume} orders.`))) return;
     setRoutes(prev => {
       const target = prev.find(r => r.id === id);
       if (target?.parentId) {
@@ -2420,28 +2162,9 @@ const App: React.FC = () => {
     });
   };
 
-  const availableCompanyDrivers = useMemo(() => {
-    return Object.entries(registry)
-      .filter(([id, d]) => d.group === 'Company' && !offDriverIdsFinal.has(id))
-      .map(([id, d]) => ({ id, name: d.name }));
-  }, [registry, offDriverIdsFinal]);
-
-  const agencyFirstDriverIds = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const agency of AGENCIES) {
-      const entry = Object.entries(registry).find(([, d]) => d.group === agency);
-      if (entry) map[agency] = entry[0];
-    }
-    return map;
-  }, [registry]);
-
-  const groupedData = useMemo(() => {
-    const groups: AgencyGroup[] = [];
-    const comp = routes.filter(r => r.driverGroup === 'Company');
-    if (comp.length > 0) groups.push({ name: 'Company Drivers', routes: comp });
-    AGENCIES.forEach(a => { const ar = routes.filter(r => r.driverGroup === a); if (ar.length > 0) groups.push({ name: `Team ${a}`, routes: ar }); });
-    return groups;
-  }, [routes]);
+  const availableCompanyDrivers = useMemo(() => companyDrivers(registry).filter(id => !offDriverIdsFinal.has(id)), [registry, offDriverIdsFinal]);
+  /** 表是别的日子的：昨天的没换掉，或者今天的已经发完了 */
+  const otherDay = routes.length > 0 && batchInfo.date !== dispatchDate;
 
   const showLanding = !hasStarted && routes.length === 0 && !loading;
 
@@ -2453,8 +2176,8 @@ const App: React.FC = () => {
                     <i className="fa-solid fa-truck-fast"></i>
                 </div>
                 <div>
-                  <h1 className="text-xl font-black text-slate-900 tracking-tight">Driver Dispatch · <span className="text-teal-700">NB</span></h1>
-                  <p className="text-[9px] text-slate-400 font-mono">Build {(() => {
+                  <h1 className="text-xl font-black text-slate-900 tracking-tight">YOW <span className="text-teal-700">NB</span> {t('排线', 'Dispatch')}</h1>
+                  <p className="text-[11px] text-slate-500">{t('版本', 'Version')} {(() => {
                     try {
                       return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(process.env.BUILD_TIME || 0));
                     } catch { return process.env.BUILD_TIME || 'dev'; }
@@ -2462,49 +2185,45 @@ const App: React.FC = () => {
                 </div>
             </div>
             <div className="flex flex-wrap items-center gap-3 min-w-0">
-              <nav className="flex bg-slate-100 p-1 rounded-2xl max-w-full overflow-x-auto [&>button]:shrink-0">
-                  {[
-                    { id: 'main', label: 'Editor' },
-                    { id: 'reports', label: 'Reports' },
-                    { id: 'allocations', label: 'NB 排单' },
-                    { id: 'print', label: 'Print & Copy' },
-                    { id: 'drivers', label: 'Drivers' },
-                    { id: 'bookmarks', label: 'Links' }
-                  ].map(v => (
-                      <button key={v.id} onClick={() => setView(v.id as any)} className={`px-5 py-2 rounded-xl text-xs font-black transition-all ${view === v.id ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
-                          {v.label}
+              <nav aria-label={t('每晚照 1、2、3、4 走', 'Work through 1, 2, 3, 4 each night')} className="flex bg-slate-100 p-1 rounded-2xl max-w-full overflow-x-auto [&>button]:shrink-0">
+                  {([
+                    ['main', t('1 排司机', '1 Drivers')], ['allocations', t('2 NB 排单', '2 NB steps')], ['reports', t('3 发群', '3 Messages')], ['print', t('4 打印', '4 Print')],
+                    ['drivers', t('名册', 'Roster')], ['bookmarks', t('书签和链接', 'Bookmark, links')],
+                  ] as const).map(([id, label]) => (
+                      <button key={id} onClick={() => setView(id)} aria-current={view === id ? 'page' : undefined} className={`px-4 py-2 rounded-xl text-[13px] font-bold transition-all ${view === id ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>
+                          {label}
                       </button>
                   ))}
               </nav>
               <button
                 onClick={handleCloudSave}
-                title="保存到云端（同事可在其他电脑加载）"
+                title={t('存到云端，同事在别的电脑能打开', 'Save to the cloud for colleagues')} aria-label={t('存到云端', 'Save to the cloud')}
                 className="w-10 h-10 rounded-xl flex items-center justify-center bg-blue-50 text-blue-500 hover:bg-blue-100 transition-all"
               >
                 <i className="fa-solid fa-cloud-arrow-up text-sm"></i>
               </button>
               <button
                 onClick={handleCloudLoad}
-                title="从云端加载最新保存的数据"
+                title={t('打开云端的', 'Open the cloud copy')} aria-label={t('打开云端的', 'Open the cloud copy')}
                 className="w-10 h-10 rounded-xl flex items-center justify-center bg-blue-50 text-blue-500 hover:bg-blue-100 transition-all"
               >
                 <i className="fa-solid fa-cloud-arrow-down text-sm"></i>
               </button>
               <button
                 onClick={() => setShowHistoryModal(true)}
-                title="历史存档：翻看/恢复往日排班"
+                title={t('以前的排线', 'Past days')} aria-label={t('以前的排线', 'Past days')}
                 className="w-10 h-10 rounded-xl flex items-center justify-center bg-slate-100 text-slate-500 hover:bg-slate-200 transition-all"
               >
                 <i className="fa-solid fa-clock-rotate-left text-sm"></i>
               </button>
               <button
                 onClick={() => setShowApiKeyModal(true)}
-                title={hasApiKey ? 'API Key 已设置' : '设置 Gemini API Key'}
-                className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all ${hasApiKey ? 'bg-slate-100 text-slate-400 hover:text-slate-600' : 'bg-amber-100 text-amber-600 hover:bg-amber-200'}`}
+                title={t('设置：团队口令', 'Settings: team passcode')} aria-label={t('设置', 'Settings')}
+                className="w-10 h-10 rounded-xl flex items-center justify-center bg-slate-100 text-slate-500 hover:bg-slate-200 transition-all"
               >
-                <i className="fa-solid fa-key text-sm"></i>
-                <span className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${hasApiKey ? 'bg-emerald-500' : 'bg-red-500'}`}></span>
+                <i className="fa-solid fa-gear text-sm"></i>
               </button>
+              <button onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} className="h-10 px-3 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 transition-all">{lang === 'zh' ? 'English' : '中文'}</button>
             </div>
         </header>
         {cloudStatus && (
@@ -2518,82 +2237,37 @@ const App: React.FC = () => {
             {cloudStatus.type === 'error' && <i className="fa-solid fa-circle-xmark text-xs"></i>}
             <span className="font-medium">{cloudStatus.message}</span>
             {cloudStatus.type !== 'loading' && (
-              <button onClick={() => setCloudStatus(null)} className="ml-2 opacity-50 hover:opacity-100 text-base leading-none">✕</button>
+              <button onClick={() => setCloudStatus(null)} aria-label={t('关掉', 'Close')} className="ml-2 opacity-70 hover:opacity-100 text-base leading-none">✕</button>
             )}
           </div>
         )}
 
         <main className="max-w-7xl mx-auto px-4 md:px-8 mt-8">
-            {/* Action Bar (Uploads & Stats) */}
-            {!loading && view !== 'allocations' && (view !== 'main' || !showLanding) && (
+            {otherDay && view !== 'drivers' && view !== 'bookmarks' && !loading && (
+              <div role="alert" className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-amber-950">
+                <b>{t(`这张表是 ${batchInfo.date} 的班，现在该排 ${dispatchDate} 的了。`, `This board is for ${batchInfo.date}. The next shift to plan is ${dispatchDate}.`)}</b>
+                <button onClick={() => openImport()} className="ml-auto rounded-lg bg-amber-900 px-4 py-2 text-xs font-bold text-white hover:bg-amber-950">{t(`开始排 ${dispatchDate}`, `Start ${dispatchDate}`)}</button>
+              </div>
+            )}
+            {!loading && view === 'main' && !showLanding && (
               <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-6 mb-6">
-                  <div onClick={() => openImport()} className="bg-white p-6 rounded-3xl shadow-sm border border-purple-200 flex items-center gap-4 cursor-pointer hover:border-purple-500 hover:shadow-lg transition-all">
-                      <div className="w-12 h-12 bg-purple-50 rounded-2xl flex items-center justify-center text-purple-500"><i className="fa-solid fa-paste"></i></div>
-                      <div><p className="text-[10px] font-black uppercase text-slate-400">New day</p><h4 className="font-bold">粘贴今天的单量</h4></div>
-                  </div>
-                  <div onClick={() => imageInputRef.current?.click()} className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 flex items-center gap-4 cursor-pointer hover:border-purple-500 hover:shadow-lg transition-all">
-                      <input type="file" ref={imageInputRef} onChange={handleImageUpload} className="hidden" accept="image/*" />
-                      <div className="w-12 h-12 bg-purple-50 rounded-2xl flex items-center justify-center text-purple-500"><i className="fa-solid fa-camera"></i></div>
-                      <div><p className="text-[10px] font-black uppercase text-slate-400">Screenshot</p><h4 className="font-bold">Import Image</h4></div>
-                  </div>
-                  <div onClick={handleAutoAssign} className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 flex items-center gap-4 cursor-pointer hover:border-blue-500 hover:shadow-lg transition-all">
-                      <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-500"><i className="fa-solid fa-wand-magic-sparkles"></i></div>
-                      <div><p className="text-[10px] font-black uppercase text-slate-400">Smart Fix</p><h4 className="font-bold">Auto-Assign</h4></div>
-                  </div>
+              <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4">
+                  <button onClick={() => openImport()} className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-teal-800">{t('粘贴单量', 'Paste volumes')}</button>
+                  <button onClick={handleAutoAssign} className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50">{t('补默认司机', 'Fill default drivers')}</button>
                   {routes.some(r => r.capacityStatus === 'split-recommended') && (
-                    <div onClick={() => setShowBatchSplitModal(true)} className="bg-white p-6 rounded-3xl shadow-sm border border-orange-200 flex items-center gap-4 cursor-pointer hover:border-orange-500 hover:shadow-lg transition-all">
-                      <div className="w-12 h-12 bg-orange-50 rounded-2xl flex items-center justify-center text-orange-500"><i className="fa-solid fa-scissors animate-pulse"></i></div>
-                      <div>
-                        <p className="text-[10px] font-black uppercase text-slate-400">Capacity</p>
-                        <h4 className="font-bold">Split {routes.filter(r => r.capacityStatus === 'split-recommended').length} Routes</h4>
-                      </div>
-                    </div>
+                    <button onClick={() => setShowBatchSplitModal(true)} className="rounded-xl border border-orange-400 bg-orange-50 px-4 py-2.5 text-sm font-bold text-orange-900 hover:bg-orange-100">{t(`${routes.filter(r => r.capacityStatus === 'split-recommended').length} 段超上限，剪单`, `${routes.filter(r => r.capacityStatus === 'split-recommended').length} over the limit, split`)}</button>
                   )}
-                  <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 flex flex-col justify-center">
-                    <p className="text-[10px] font-black uppercase text-slate-400">Total Volume</p>
-                    <h4 className="text-2xl font-black text-slate-800">{routes.reduce((s, r) => s + (Number(r.orderVolume) || 0), 0)}</h4>
-                  </div>
-                  <div className="lg:col-span-2 bg-white text-slate-800 p-6 rounded-3xl shadow-sm flex flex-col justify-center border border-slate-100">
-                    <div className="flex items-center justify-between">
-                      <div>
-                          <p className="text-[10px] font-black uppercase text-slate-400">Dispatch Settings</p>
-                          <h4 className="text-[10px] font-mono text-orange-600 tracking-tight mt-0.5 truncate">{batchInfo.batchId}</h4>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {view === 'main' && (
-                          <button
-                            onClick={() => setShowAvailabilityPanel(p => !p)}
-                            className={`text-[9px] font-black px-3 py-1.5 rounded-lg transition-all ${showAvailabilityPanel ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500 hover:bg-slate-200'}`}
-                          >
-                            {showAvailabilityPanel ? 'Hide Availability' : 'View Availability'}
-                          </button>
-                        )}
-                        <button
-                          onClick={handleExportFile}
-                          title="导出数据为 JSON 文件"
-                          className="text-[9px] font-black px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-500 hover:bg-slate-200 transition-all"
-                        >
-                          <i className="fa-solid fa-file-export"></i>
-                        </button>
-                        <button
-                          onClick={() => importFileRef.current?.click()}
-                          title="从 JSON 文件导入数据"
-                          className="text-[9px] font-black px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-500 hover:bg-slate-200 transition-all"
-                        >
-                          <i className="fa-solid fa-file-import"></i>
-                        </button>
-                        <input type="file" ref={importFileRef} onChange={handleImportFile} className="hidden" accept=".json,application/json" />
-                      </div>
-                    </div>
-                  </div>
+                  {!showAvailabilityPanel && <button onClick={() => setShowAvailabilityPanel(true)} className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50">{t('谁休息', 'Who is off')}</button>}
+                  <p className="ml-auto text-sm text-slate-700"><b className="text-slate-900">{batchInfo.date}</b> {t('的班，', 'shift, ')}<b className="text-slate-900">{routes.reduce((n, r) => n + (Number(r.orderVolume) || 0), 0)}</b> {t('单', 'orders')} <span className="font-mono text-xs text-slate-500">{batchInfo.batchId}</span></p>
+                  <button onClick={handleExportFile} title={t('存成文件', 'Save as a file')} aria-label={t('存成文件', 'Save as a file')} className="px-2 py-1 text-slate-500 hover:text-slate-900"><i className="fa-solid fa-file-export"></i></button>
+                  <button onClick={() => importFileRef.current?.click()} title={t('打开文件', 'Open a file')} aria-label={t('打开文件', 'Open a file')} className="px-2 py-1 text-slate-500 hover:text-slate-900"><i className="fa-solid fa-file-import"></i></button>
+                  <input type="file" ref={importFileRef} onChange={handleImportFile} className="hidden" accept=".json,application/json" />
               </div>
               {showAvailabilityPanel && view === 'main' && (
                 <AvailabilityPanel
-                  ebinderData={ebinderData}
                   offDriverIds={offDriverIdsFinal}
                   registry={registry}
-                  batchDate={dispatchDate}
+                  batchDate={batchInfo.date}
                   onManualToggle={handleManualToggle}
                   onClose={() => setShowAvailabilityPanel(false)}
                 />
@@ -2604,7 +2278,7 @@ const App: React.FC = () => {
             {loading ? (
                 <div className="py-40 text-center animate-pulse">
                   <div className="w-20 h-20 border-8 border-orange-100 border-t-orange-500 rounded-full animate-spin mx-auto mb-8"></div>
-                  <h3 className="text-2xl font-black">Processing Dispatch...</h3>
+                  <h3 className="text-2xl font-black">{t('正在读截图…', 'Reading the screenshot…')}</h3>
                 </div>
             ) : (
                 <div className="animate-in fade-in duration-500">
@@ -2612,36 +2286,38 @@ const App: React.FC = () => {
                     {view === 'bookmarks' ? (
                       <BookmarksView />
                     ) : view === 'drivers' ? (
-                      <DriversView registry={registry} dirty={rosterDirty} onUpsert={handleUpsertDriver} onDelete={handleDeleteDriver} onPush={handleRosterPush} onApproveTemp={handleApproveTemp} onApproveAllTemp={handleApproveAllTemp} onDeleteTemp={handleDeleteTemp} teamContacts={teamContacts} onSetContact={handleSetTeamContact} />
+                      <DriversView registry={registry} dirty={rosterDirty} onUpsert={handleUpsertDriver} onDelete={handleDeleteDriver} onPush={handleRosterPush} onImport={handleRosterImport} onApproveTemp={handleApproveTemp} onApproveAllTemp={handleApproveAllTemp} onDeleteTemp={handleDeleteTemp} teamContacts={teamContacts} onSetContact={handleSetTeamContact} />
                     ) : showLanding ? (
                       /* Show the full landing page if on a data-driven view with no data */
-                      <div className="py-20 text-center max-w-2xl mx-auto">
-                          <div className="w-24 h-24 bg-teal-700 rounded-[32px] flex items-center justify-center text-white text-4xl mx-auto mb-10 shadow-2xl shadow-teal-200"><i className="fa-solid fa-route"></i></div>
-                          <h2 className="text-4xl font-black text-slate-900 mb-6 tracking-tight">今天的排线</h2>
-                          <p className="text-slate-600 mb-10 text-lg">粘贴单量 → 看一眼司机 → 照着「NB 排单」一个个复制过去 → 发群消息</p>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                              <button onClick={() => openImport()} className="md:col-span-2 bg-teal-700 text-white py-6 px-8 rounded-3xl font-black text-lg hover:bg-teal-800 transition-all shadow-2xl flex items-center justify-center gap-3">
-                                  <i className="fa-solid fa-paste"></i> 粘贴今天的单量
-                              </button>
-                              <button onClick={handleCloudLoad} className="bg-white border-2 border-slate-200 text-slate-900 py-4 px-8 rounded-3xl font-black text-sm hover:border-teal-600 transition-all flex items-center justify-center gap-2">
-                                  <i className="fa-solid fa-cloud-arrow-down"></i> 打开同事排好的
-                              </button>
-                              <label className="bg-white border-2 border-slate-200 text-slate-900 py-4 px-8 rounded-3xl font-black text-sm cursor-pointer hover:border-teal-600 transition-all flex items-center justify-center gap-2">
-                                  <i className="fa-solid fa-camera"></i> 用截图
+                      <div className="py-10 max-w-2xl mx-auto space-y-6">
+                          <div>
+                            <h2 className="text-3xl font-black text-slate-900 tracking-tight">{t(`排 ${dispatchDate} 的班`, `Plan the ${dispatchDate} shift`)}</h2>
+                            <ol className="mt-4 list-decimal pl-5 space-y-1.5 text-slate-700">
+                              <li>{t('在 NB 打开「路径规划」，点书签「NB 排线助手」，再点「复制单量」。', 'In NB open 「路径规划」, click the "NB helper" bookmark, then "Copy volumes".')}</li>
+                              <li>{t('回这里粘贴，看看谁休息、谁跑哪条线。', 'Come back here and paste. Check who is off and who runs what.')}</li>
+                              <li>{t('照「2 NB 排单」在 NB 里排线、圈区，再把号段表贴回来。', 'Follow "2 NB steps" to schedule and draw zones in NB, then paste the ranges back.')}</li>
+                              <li>{t('照「3 发群」发消息。中介回了司机号，贴回来，再去 NB 派单。', 'Send the messages from "3 Messages". When brokers reply with driver IDs, paste the reply, then assign in NB.')}</li>
+                            </ol>
+                          </div>
+                          <button onClick={() => openImport()} className="w-full bg-teal-700 text-white py-5 px-8 rounded-2xl font-black text-lg hover:bg-teal-800 flex items-center justify-center gap-3">
+                              <i className="fa-solid fa-paste"></i> {t('粘贴单量', 'Paste volumes')}
+                          </button>
+                          <div className="flex flex-wrap gap-3">
+                              <button onClick={handleCloudLoad} className="flex-1 bg-white border border-slate-300 text-slate-900 py-3 px-6 rounded-2xl font-bold text-sm hover:border-teal-600">{t('打开同事存的', "Open a colleague's board")}</button>
+                              <label className="flex-1 bg-white border border-slate-300 text-slate-900 py-3 px-6 rounded-2xl font-bold text-sm text-center cursor-pointer hover:border-teal-600">
+                                  {t('用截图（要 key）', 'Use a screenshot (needs a key)')}
                                   <input type="file" onChange={handleImageUpload} className="hidden" accept="image/*" />
                               </label>
-                              <button onClick={addEmptyRow} className="md:col-span-2 bg-white border-2 border-slate-100 text-slate-900 py-5 px-8 rounded-3xl font-black text-sm hover:border-orange-500 transition-all flex items-center justify-center gap-2">
-                                  <i className="fa-solid fa-pen-to-square"></i> 从空表开始
-                              </button>
                           </div>
+                          <InstallCard />
                       </div>
                     ) : (
                       /* Regular Views with Data */
                       <>
-                        {view === 'main' && <MainEditor routes={routes} registry={registry} offDriverIds={offDriverIdsFinal} onUpdate={onUpdateRoute} onDeleteRow={onDeleteRoute} onAddRow={addEmptyRow} onOpenSplit={setSplittingRoute} onOpenReassign={setReassigningRoute} onOpenFeedback={() => setShowFeedbackModal(true)} />}
-                        {view === 'reports' && <WhatsAppReports unchecked={buildLines(routes).filter(l => l.total > 0 && !isChecked(l)).map(l => l.base)} groups={groupedData} ranges={rangeMap(routes)} batchInfo={batchInfo} teamContacts={teamContacts} />}
-                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} onOpenEditor={() => setView('main')} onPatch={v => Object.entries(v).forEach(([id, p]) => onUpdateRoute(id, p))} />}
-                        {view === 'print' && <PrintView routes={routes} batchInfo={batchInfo} />}
+                        {view === 'main' && <MainEditor routes={routes} registry={registry} offDriverIds={offDriverIdsFinal} onUpdate={onUpdateRoute} onAssign={handleAssign} onDeleteRow={onDeleteRoute} onAddRow={addEmptyRow} onOpenSplit={setSplittingRoute} onOpenReassign={setReassigningRoute} onOpenFeedback={() => setShowFeedbackModal(true)} />}
+                        {view === 'reports' && <MessagesView routes={routes} registry={registry} batchInfo={batchInfo} off={offDriverIdsFinal} contacts={teamContacts} color={getAgencyColor} onBatch={b => setBatchInfo(prev => ({ ...prev, ...b }))} />}
+                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setShowFeedbackModal(true)} onTable={handleNbTable} onSetK={handleSetK} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
+                        {view === 'print' && <PrintView routes={routes} registry={registry} batchInfo={batchInfo} />}
                       </>
                     )}
                 </div>
@@ -2650,10 +2326,7 @@ const App: React.FC = () => {
         {splittingRoute && (
           <SplitModal
             route={splittingRoute}
-            teamDrivers={Object.entries(registry)
-              .filter(([, d]) => d.group === splittingRoute.driverGroup)
-              .map(([id, d]) => ({ id, name: d.name }))}
-            agencyFirstDriverIds={agencyFirstDriverIds}
+            teamDrivers={teamDrivers(splittingRoute.driverGroup || '', registry).map(id => ({ id, name: registry[id].name }))}
             driverCap={splittingRoute.driverId ? registry[splittingRoute.driverId]?.maxCapacity : undefined}
             onClose={() => setSplittingRoute(null)}
             onConfirm={handleSplit}
@@ -2662,25 +2335,30 @@ const App: React.FC = () => {
         {reassigningRoute && (
           <ReassignModal
             route={reassigningRoute}
+            registry={registry}
             availableDrivers={availableCompanyDrivers}
-            agencyFirstDriverIds={agencyFirstDriverIds}
             onClose={() => setReassigningRoute(null)}
-            onReassign={(driverId) => handleQuickReassign(reassigningRoute.id, driverId)}
+            onReassign={(driverId) => handleAssign(reassigningRoute.id, driverId)}
           />
         )}
         {showBatchSplitModal && (
           <BatchSplitModal
             overRoutes={routes.filter(r => r.capacityStatus === 'split-recommended')}
-            agencyFirstDriverIds={agencyFirstDriverIds}
             onClose={() => setShowBatchSplitModal(false)}
             onConfirm={handleBatchSplit}
           />
         )}
-        {showApiKeyModal && <ApiKeyModal onClose={() => setShowApiKeyModal(false)} onSaved={setHasApiKey} />}
+        {showApiKeyModal && <ApiKeyModal onClose={() => setShowApiKeyModal(false)} />}
         {showHistoryModal && <HistoryModal onClose={() => setShowHistoryModal(false)} onRestore={handleRestoreArchive} />}
         {showPasteTableModal && (
           <ImportModal prefill={prefill} error={pasteTableError} onClose={() => setShowPasteTableModal(false)}
-            onImportUni={handlePasteTableImport} onCreate={handleCreateFromTotals} onFile={handleImportFileOrders} />
+            shift={dispatchDate} updating={routes.length > 0 && batchInfo.date === dispatchDate}
+            onImportUni={handlePasteTableImport} zonesNow={Object.fromEntries(buildLines(batchInfo.date === dispatchDate ? routes : []).map(l => [l.base, zonesOf(l).length]))}
+            onCreate={handleCreateFromTotals} onFile={handleImportFileOrders}
+            onTable={text => {
+              const got = handleNbTable(text), bad = got?.filter(x => x.kind === 'bad').map(x => x.base) ?? [];
+              if (got?.length) setCloudStatus({ type: bad.length ? 'error' : 'success', message: t(`${got.length - bad.length} 条线的号段填好了${bad.length ? `，${bad.join('、')} 有问题，回 NB 看` : ''}`, `Ranges filled in for ${got.length - bad.length} lines${bad.length ? `. Check ${bad.join(', ')} in NB` : ''}`) });
+            }} />
         )}
         {showFeedbackModal && (
           <FeedbackModal

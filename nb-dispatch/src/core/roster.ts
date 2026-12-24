@@ -1,0 +1,29 @@
+import { AGENCIES, type DriverRegistry } from '../types';
+import { isTeamMain, NB_IDS } from './nb';
+
+export interface RosterImport { registry: DriverRegistry; /** 对上了号的个人司机 */ matched: number; /** 新加的中介司机 */ added: number; skipped: string[] }
+
+/** 从「YOW NB 司机号总表」整张复制粘进来：表头认列，次序和多出来的列都没关系 */
+export function parseNbRoster(text: string, reg: DriverRegistry): RosterImport | null {
+  const rows = text.replace(/\r/g, '').split('\n').map(l => l.split('\t').map(c => c.trim()));
+  const h = rows.findIndex(r => r.some(c => /NB.*号|NB.*ID/i.test(c)) && r.some(c => /姓名|名字|^name/i.test(c)));
+  if (h < 0) return null;
+  const col = (re: RegExp) => rows[h].findIndex(c => re.test(c));
+  const c = { nb: col(/NB.*号|NB.*ID/i), name: col(/姓名|名字|^name/i), team: col(/归属|team|中介/i), type: col(/类型|type/i), uni: col(/uni/i) };
+  const out: RosterImport = { registry: { ...reg }, matched: 0, added: 0, skipped: [] };
+  for (const r of rows.slice(h + 1)) {
+    const nb = (r[c.nb] ?? '').replace(/\D/g, ''), name = r[c.name] ?? '', team = r[c.team] ?? '', uni = c.uni >= 0 ? (r[c.uni] ?? '').replace(/\D/g, '') : '';
+    if (!nb || !name) continue;
+    if (isTeamMain(nb)) continue; // 主号代码里有
+    const own = uni || Object.keys(NB_IDS).find(k => NB_IDS[k] === nb && reg[k]?.group === 'Company');
+    if (own && (reg[own] || /公司|company/i.test(team))) {
+      const old = out.registry[own];
+      out.registry[own] = { ...(old ?? { name: name.split(/\s+/)[0], group: 'Company' }), nbName: name, ...(NB_IDS[own] === nb ? {} : { nbId: nb }) };
+      out.matched++;
+    } else if (AGENCIES.includes(team) && /^\d{8}$/.test(nb)) {
+      if (!out.registry[nb]) out.added++;
+      out.registry[nb] = { ...out.registry[nb], name, group: team, nbName: name, edited: true, temp: undefined };
+    } else out.skipped.push(`${nb} ${name}`);
+  }
+  return out;
+}

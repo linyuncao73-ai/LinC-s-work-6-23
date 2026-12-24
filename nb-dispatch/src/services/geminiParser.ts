@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type, GenerateContentResponse } from "@google/genai";
-import { DriverRegistry, SCAN_ID_MAP, ZONE_NAMES, RouteData, BatchInfo, getDefaultTimeSlot, getOttawaTodayDateString } from "../types";
+import { DriverRegistry, SCAN_ID_MAP, ZONE_NAMES, RouteData, BatchInfo, getDefaultTimeSlot, getDispatchDateString } from "../types";
 import { getApiKey } from "./apiKey";
 import { generateWithRetry } from "./geminiClient";
 
@@ -119,7 +119,7 @@ export const parseImageFile = async (file: File, registry: DriverRegistry): Prom
   // Use extracted date or today as fallback
   let displayDate = rawResult.date || '';
   if (!displayDate) {
-    displayDate = getOttawaTodayDateString();
+    displayDate = getDispatchDateString();
   }
 
   const rows: DispatchRow[] = (extractedRows as any[]).map((item: any) => {

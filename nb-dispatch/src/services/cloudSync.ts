@@ -1,4 +1,4 @@
-import { RouteData, BatchInfo, DriverRegistry, EbinderData } from "../types";
+import { RouteData, BatchInfo, DriverRegistry, EbinderData, withoutNames } from "../types";
 import { encryptJson, decryptJson, isEncryptedPayload } from "./snapshotCrypto";
 
 // Filled in once the team's Supabase project details are provided.
@@ -49,7 +49,7 @@ function getConfig(): { url: string; key: string } {
 export async function saveSnapshot(data: DispatchSnapshot): Promise<void> {
   const { url, key } = getConfig();
   const passcode = getTeamPasscode();
-  const body = passcode ? await encryptJson(data, passcode) : data;
+  const body = passcode ? await encryptJson(data, passcode) : { ...data, registry: withoutNames(data.registry) };
   const res = await fetch(`${url}/rest/v1/dispatch_snapshots`, {
     method: 'POST',
     headers: {
@@ -119,7 +119,7 @@ export async function saveArchive(data: DispatchSnapshot, batchDate: string): Pr
   if (!id) return;
   const { url, key } = getConfig();
   const passcode = getTeamPasscode();
-  const body = passcode ? await encryptJson(data, passcode) : data;
+  const body = passcode ? await encryptJson(data, passcode) : { ...data, registry: withoutNames(data.registry) };
   const res = await fetch(`${url}/rest/v1/dispatch_snapshots`, {
     method: 'POST',
     headers: {
@@ -204,7 +204,7 @@ export async function savePending(pending: DriverRegistry, deletedIds: string[] 
   const passcode = getTeamPasscode();
   // "deleted" are tombstones: temp drivers removed on one machine must be
   // removed everywhere, or another machine's copy re-uploads them forever.
-  const payload = { pending, deleted: deletedIds, savedAt: new Date().toISOString() };
+  const payload = { pending: passcode ? pending : withoutNames(pending), deleted: deletedIds, savedAt: new Date().toISOString() };
   const body = passcode ? await encryptJson(payload, passcode) : payload;
   const res = await fetch(`${url}/rest/v1/dispatch_snapshots`, {
     method: 'POST',

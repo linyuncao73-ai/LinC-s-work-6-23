@@ -17,11 +17,8 @@ export interface RouteData {
   capacityExcess?: number;
   /** 所在的区在 NB 里的真实号段，如 "1-116"。和算出来的不一样就说明还没核对或后来改过 */
   nbRange?: string;
-}
-
-export interface AgencyGroup {
-  name: string;
-  routes: RouteData[];
+  /** 书签从 NB 读到这段已经派给谁（NB 号）。'' = 还没派，'?' 开头 = 派了但认不出或只派了一部分，没有这一项 = 没读过 */
+  nbAssigned?: string;
 }
 
 export const AGENCIES = ['Alain', 'Alawi', 'Kaneza', 'Parfait', 'Chris'];
@@ -103,6 +100,8 @@ export const ZONE_NAMES: Record<string, string> = {
 
   // 33012
   '33012': 'Kanata South',
+  '33012-2-1': 'Stittsville',
+  '33012-2-2': 'Kanata S',
   '33012-3-1': 'Stittsville',
   '33012-3-2': 'Blackstone',
   '33012-3-3': 'Kanata S',
@@ -111,28 +110,28 @@ export const ZONE_NAMES: Record<string, string> = {
   '33012-3': 'Kanata S',
 
   // 33014
-  '33014': 'Barrheaven',
-  '33014-3-1': 'Barrheaven E',
-  '33014-3-2': 'Barrheaven M',
-  '33014-3-3': 'Barrheaven W',
-  '33014-4-1': 'Barrheaven E',
+  '33014': 'Barrhaven',
+  '33014-3-1': 'Barrhaven E',
+  '33014-3-2': 'Barrhaven M',
+  '33014-3-3': 'Barrhaven W',
+  '33014-4-1': 'Barrhaven E',
   '33014-4-2': 'Stonebridge',
-  '33014-4-3': 'Barrheaven W',
-  '33014-4-4': 'Barrheaven M',
-  '33014-1': 'Barrheaven E',
+  '33014-4-3': 'Barrhaven W',
+  '33014-4-4': 'Barrhaven M',
+  '33014-1': 'Barrhaven E',
   '33014-2': 'Stonebridge',
-  '33014-3': 'Barrheaven W',
-  '33014-4': 'Barrheaven M',
-  '33014-5': 'Barrheaven M',
+  '33014-3': 'Barrhaven W',
+  '33014-4': 'Barrhaven M',
+  '33014-5': 'Barrhaven M',
 
   // 33015
   '33015': 'Riverside South & Manotick',
-  '33015-2-1': 'Old Barrheaven',
+  '33015-2-1': 'Old Barrhaven',
   '33015-2-2': 'Riverside South',
-  '33015-3-1': 'Old Barrheaven',
+  '33015-3-1': 'Old Barrhaven',
   '33015-3-2': 'Riverside South',
   '33015-3-3': 'Hearts Desire',
-  '33015-1': 'Old Barrheaven',
+  '33015-1': 'Old Barrhaven',
   '33015-2': 'Riverside South',
   '33015-3': 'Hearts Desire',
 
@@ -227,9 +226,9 @@ export const ZONE_NAMES: Record<string, string> = {
   '33045-3': 'Rockland',
 
   // 33050
-  '33050-1': 'Brookville',
-  '33050-2': 'Amprior',
-  '33050-3': 'Calton Place',
+  '33050-1': 'Brockville',
+  '33050-2': 'Arnprior',
+  '33050-3': 'Carleton Place',
 
   // 33055
   '33055-1': 'Renfrew',
@@ -268,16 +267,19 @@ export const DRIVER_PANEL_ORDER: string[] = [
   '3978',  // Saleh
   '4030',  // Hadi
   '13955', // Barkhad
+  '5750',  // Tyus
   '12412', // Grim — part-time
-  '14214', // MO — part-time
+  '14214', // Belkacemi (MO) — part-time
 ];
 
 export interface DriverRegistryEntry {
   name: string;
   group: string;
   maxCapacity?: number;
-  /** NB 后台里的司机号，和 UniUni 不同时才填 */
+  /** NB 后台里的司机号。代码里已经对好的（NB_IDS）不用填，填了的优先 */
   nbId?: string;
+  /** NB 后台里登记的全名，用来核对中介报的名字。只从粘贴的总表来，不写进代码 */
+  nbName?: string;
   /** Set when the entry was changed in the Drivers screen — UI edits then win over code defaults. */
   edited?: boolean;
   /** Provisional driver from broker feedback / manual splits — pending approval into the roster. */
@@ -288,6 +290,17 @@ export interface DriverRegistry {
   [id: string]: DriverRegistryEntry;
 }
 
+/** 中介在 NB 里的主号，名下司机是主号后面加三位。还不知道哪个司机时先记主号，消息里写 TBD */
+export const NB_TEAMS: Record<string, string> = { Kaneza: '90001', Alawi: '90002', Chris: '90003', Alain: '90004', Parfait: '90017' };
+
+/** UniUni 司机号 → NB 司机号，按「YOW NB 司机号总表」（2026-12-24）对的，名册里手填的优先 */
+export const NB_IDS: Record<string, string> = {
+  '6752': '90007', '5528': '90008', '14214': '90010', '2566': '90011', '19492': '90012', '13955': '90015', '12699': '90016',
+  '18843': '90018', '5267': '90019', '13952': '90020', '3978': '90021', '5847': '90022', '18844': '90023', '12412': '90024',
+  '4030': '90025', '3261': '90026', '13454': '90027', '5750': '90028', '2218': '30880',
+  '13456': '90006', '12572': '90009', '32108': '90004006',
+};
+
 /** Splits a registry into approved roster entries and provisional (temp) ones. */
 export function partitionRegistry(registry: DriverRegistry): { permanent: DriverRegistry; temp: DriverRegistry } {
   const permanent: DriverRegistry = {};
@@ -297,6 +310,15 @@ export function partitionRegistry(registry: DriverRegistry): { permanent: Driver
   }
   return { permanent, temp };
 }
+
+/** 没有口令时传上云的名册：中介司机的真名换成「Alawi Team」，NB 全名去掉。云端没加密就谁都能读 */
+export const withoutNames = (registry: DriverRegistry): DriverRegistry => Object.fromEntries(Object.entries(registry).map(([id, { nbName: _, ...d }]) =>
+  [id, AGENCIES.includes(d.group) && NB_TEAMS[d.group] !== id ? { ...d, name: `${d.group} Team` } : d]));
+/** 云端来的名册盖到本机的上面：本机知道真名的，不被「Alawi Team」冲掉 */
+export const keepNames = (incoming: DriverRegistry, local: DriverRegistry): DriverRegistry => Object.fromEntries(Object.entries(incoming).map(([id, d]) => {
+  const mine = local[id];
+  return [id, mine ? { ...d, name: / Team$/.test(d.name) ? mine.name : d.name, ...(d.nbName ?? mine.nbName ? { nbName: d.nbName ?? mine.nbName } : {}) } : d];
+}));
 
 export const ALLOWED_TIME_SLOTS = ['06:00 AM', '07:00 AM', '08:00 AM'];
 
@@ -353,6 +375,12 @@ function buildInitialRegistry(): DriverRegistry {
     '3978': { name: 'Saleh', group: 'Company' },
     '4030': { name: 'Hadi', group: 'Company' },
     '13955': { name: 'Barkhad', group: 'Company' },
+    '5750': { name: 'Tyus', group: 'Company' },
+    '12412': { name: 'Grim', group: 'Company' },
+    '14214': { name: 'Belkacemi', group: 'Company' },
+    // 中介主号
+    ...Object.fromEntries(Object.entries(NB_TEAMS).map(([group, id]) => [id, { name: group, group }])),
+  // 下面是中介司机的 UniUni 号。NB 里用不到，留着是为了认出中介报错了号
   // Alain
   '18944': { name: 'Alain Team', group: 'Alain' },
   '19015': { name: 'Alain Team', group: 'Alain' },
@@ -433,154 +461,73 @@ function buildInitialRegistry(): DriverRegistry {
 
 export const INITIAL_DRIVER_REGISTRY: DriverRegistry = buildInitialRegistry();
 
-export const PLACEHOLDER_MAPPING: Record<string, string> = {
-  // 33011 placeholders
-  '33011-2-1': '19492',
-  '33011-2-2': '4574',
-  '33011-3-1': '19492', 
-  '33011-3-2': '4574', 
-  '33011-3-3': '13454',
-  '33011-4-1': '19492', 
-  '33011-4-2': '4574', 
-  '33011-4-3': '13454', 
-  '33011-4-4': '15169',
-  
-  // 33012 placeholders
-  '33012-3-1': '3261',
-  '33012-3-2': '6074',
-  '33012-3-3': '13454',
-
-  // 33014 placeholders
-  '33014-3-1': '5528',
-  '33014-3-2': '6725',
-  '33014-3-3': '13952',
-  '33014-4-1': '5528',
-  '33014-4-2': '6725',
-  '33014-4-3': '13952',
-  '33014-4-4': '27862',
-  '33014-5-1': '12699', '33014-5-2': '5528', '33014-5-3': '13456', '33014-5-4': '6725', '33014-5-5': '13952',
-  
-  // 33015 placeholders
-  '33015-2-1': '12699',
-  '33015-2-2': '13456',
-  '33015-3-1': '12699',
-  '33015-3-2': '13456',
-  '33015-3-3': '18944',
-
-  // 33017 placeholders
-  '33017-2-1': '12572',
-  '33017-2-2': '19994',
-  '33017-3-1': '12572',
-  '33017-3-2': '19749',
-  '33017-3-3': '19994',
-  '33017-4-1': '12572', 
-  '33017-4-2': '3261', 
-  '33017-4-3': '19994',
-  '33017-4-4': '19994',
-  
-  // 33018 placeholders
-  '33018-2-1': '15165',
-  '33018-2-2': '29155',
-
-  // 33019 placeholders
-  '33019-2-1': '5267',
-  '33019-2-2': '18844',
-  '33019-3-1': '5267',
-  '33019-3-2': '18844',
-  '33019-3-3': '15165',
-  '33019-4-1': '5267', 
-  '33019-4-2': '18844', 
-  '33019-4-3': '15167', 
-  '33019-4-4': '30907',
-  
-  // 33020 placeholders
-  '33020-2-1': '15165',
-  '33020-2-2': '30907',
-
-  // 33022 placeholders
-  '33022-4-1': '20059', '33022-4-2': '4111', '33022-4-3': '7409', '33022-4-4': '12569',
-  
-  // 33024 placeholders
-  '33024-2-1': '2900',
-  '33024-2-2': '2778',
-
-  // 33025 placeholders
-  '33025-2-1': '2566',
-  '33025-2-2': '29155',
-
-  // Other placeholders
-  '33024-3-1': '2566', '33024-3-2': '2900', '33024-3-3': '2528',
-  '33026-3-1': '2778', '33026-3-2': '18843', '33026-3-3': '16864',
-  '33029-3-1': '18944', '33029-3-2': '19015', '33029-3-3': '19995',
-  '33030-3-1': '6752', '33030-3-2': '5847', '33030-3-3': '2218',
-  '33030-4-1': '6752', '33030-4-2': '5847', '33030-4-3': '2218', '33030-4-4': '27852',
-  '33034-3-1': '3978', '33034-3-2': '4030', '33034-3-3': '13955',
-  '33045-3-1': '4186', '33045-3-2': '2633', '33045-3-3': '3974',
-  '33050-3-1': '19015', '33050-3-2': '30913', '33050-3-3': '15171',
-  '33055-4-1': '20255', '33055-4-2': '15167', '33055-4-3': '18942', '33055-4-4': '18942',
+/**
+ * 「线-分几段」→ 从 1 区起每段默认给谁。个人司机写 UniUni 号，中介写名字，'' = 每次现定。
+ * 当天谁请假、怎么换，Lin 说了算，这里只是起点。
+ */
+export const DEFAULT_DRIVERS: Record<string, string[]> = {
+  '33011-2': ['19492', '4574'],
+  '33011-3': ['19492', '4574', '13454'],
+  '33011-4': ['19492', '4574', '13454', 'Alawi'],
+  '33012-3': ['3261', '6074', '13454'],
+  '33014-3': ['5528', '6725', '13952'],
+  '33014-4': ['5528', '6725', '13952', ''],
+  '33014-5': ['12699', '5528', '13456', '6725', '13952'],
+  '33015-2': ['12699', '13456'],
+  '33015-3': ['12699', '13456', 'Alain'],
+  '33017-2': ['Alain', 'Alain'],
+  '33017-3': ['Alain', 'Alain', 'Alain'],
+  '33018-2': ['Alawi', 'Parfait'],
+  '33019-2': ['5267', '18844'],
+  '33019-3': ['5267', '18844', 'Alawi'],
+  '33019-4': ['5267', '18844', 'Alawi', 'Chris'],
+  '33020-2': ['Alawi', 'Chris'],
+  '33022-4': ['Kaneza', 'Kaneza', 'Kaneza', 'Kaneza'],
+  '33024-2': ['Kaneza', 'Kaneza'],
+  '33024-3': ['Kaneza', 'Kaneza', 'Kaneza'],
+  '33025-2': ['2566', 'Parfait'],
+  '33026-3': ['Kaneza', '18843', '12412'],
+  '33029-3': ['Alain', 'Alain', 'Alain'],
+  '33030-3': ['6752', '5847', '2218'],
+  '33030-4': ['6752', '5847', '2218', 'Parfait'],
+  '33034-3': ['3978', '4030', '13955'],
+  '33045-3': ['Kaneza', 'Kaneza', 'Kaneza'],
+  '33050-3': ['Alain', 'Chris', 'Alawi'],
+  '33055-4': ['Chris', 'Alawi', 'Alain', 'Alain'],
 };
 
-export function getMechanismForDate(dateStr: string): 1 | 2 {
-  let d: Date;
-  if (!dateStr) {
-    d = new Date();
-  } else {
-    const normalized = dateStr.replace(/[-.]/g, '/');
-    d = new Date(normalized);
-    if (isNaN(d.getTime())) {
-      d = new Date();
-    }
-  }
-
-  const day = d.getDay();
-  const diffToMonday = day === 0 ? -6 : 1 - day;
-  const mondayDate = new Date(d);
-  mondayDate.setDate(d.getDate() + diffToMonday);
-  mondayDate.setHours(0, 0, 0, 0);
-
-  const baseMonday = new Date(2026, 4, 18); // May is index 4
-  
-  const msDiff = mondayDate.getTime() - baseMonday.getTime();
-  const daysDiff = Math.round(msDiff / (1000 * 60 * 60 * 24));
-  const weeksDiff = Math.round(daysDiff / 7);
-
-  const absWeeks = Math.abs(weeksDiff);
-  
-  return (absWeeks % 2 === 0) ? 2 : 1;
-}
+/** "33014-3-1" → 默认司机的名册号；中介就是主号 */
+export const PLACEHOLDER_MAPPING: Record<string, string> = Object.fromEntries(
+  Object.entries(DEFAULT_DRIVERS).flatMap(([line, who]) => who.map((w, i) => [`${line}-${i + 1}`, NB_TEAMS[w] ?? w]).filter(([, id]) => id)),
+);
 
 export function getDefaultTimeSlot(baseRoute: string, dateStr: string): string {
   return DEFAULT_TIME_SLOTS[baseRoute] || '08:00 AM';
 }
 
-function getOttawaDateString(offsetDays: number): string {
-  const d = new Date(Date.now() + offsetDays * 86400000);
-  try {
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Toronto',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    });
-    const parts = formatter.formatToParts(d);
-    const month = parts.find(p => p.type === 'month')?.value || '';
-    const day = parts.find(p => p.type === 'day')?.value || '';
-    const year = parts.find(p => p.type === 'year')?.value || '';
-    return `${month}/${day}/${year}`;
-  } catch (e) {
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    const year = d.getFullYear();
-    return `${month}/${day}/${year}`;
-  }
+/** 渥太华现在几点、几号 */
+function ottawaNow(now: Date): { y: number; m: number; d: number; hour: number } {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  const v = (type: string) => Number(parts.find(p => p.type === type)?.value);
+  return { y: v('year'), m: v('month'), d: v('day'), hour: v('hour') };
+}
+const mdy = (y: number, m: number, d: number) => {
+  const x = new Date(Date.UTC(y, m - 1, d));
+  return `${String(x.getUTCMonth() + 1).padStart(2, '0')}/${String(x.getUTCDate()).padStart(2, '0')}/${x.getUTCFullYear()}`;
+};
+
+/** 早上 6 点司机取货，6 点前还在排的就是当天的班 */
+const NEW_DAY_HOUR = 6;
+/** 现在正在排哪天的班：晚上排明天的；过了半夜还没排完，排的是当天早上的 */
+export function getDispatchDateString(now: Date = new Date()): string {
+  const { y, m, d, hour } = ottawaNow(now);
+  return mdy(y, m, hour < NEW_DAY_HOUR ? d : d + 1);
 }
 
-export function getOttawaTodayDateString(): string {
-  return getOttawaDateString(0);
-}
-
-export function getOttawaTomorrowDateString(): string {
-  return getOttawaDateString(1);
+/** NB 批次号里写的是前一天：THIRD202612231200 是 12/24 的班 */
+export function findBatch(text: string): { batchId: string; date: string } | null {
+  const m = text.match(/\b(?:FIRST|SECOND|THIRD|FOURTH|FIFTH)(20\d\d)(\d\d)(\d\d)\d{4}\b/) ?? text.match(/\bYOWSBT(20\d\d)(\d\d)(\d\d)\d{3}\b/);
+  return m ? { batchId: m[0], date: mdy(+m[1], +m[2], +m[3] + 1) } : null;
 }
 
 // E-Binder types and helpers

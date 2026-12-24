@@ -9,8 +9,8 @@ interface SingleRule { kind: 'single'; zone: string; threshold: number }
 interface ComboRule { kind: 'combo'; zones: string[]; label: string; threshold: number }
 
 const HOLD_RULES: (SingleRule | ComboRule)[] = [
-  { kind: 'single', zone: 'Brookville', threshold: 120 },
-  { kind: 'single', zone: 'Calton Place', threshold: 100 },
+  { kind: 'single', zone: 'Brockville', threshold: 120 },
+  { kind: 'single', zone: 'Carleton Place', threshold: 100 },
   { kind: 'single', zone: 'Renfrew', threshold: 100 },
   { kind: 'single', zone: 'Perth', threshold: 100 },
   // 33055 的 3、4 号线（R-G 与 M-M-R-E）合计货量低于 150 才建议一起 hold
@@ -18,7 +18,7 @@ const HOLD_RULES: (SingleRule | ComboRule)[] = [
 ];
 
 export interface HoldSuggestion {
-  /** 展示名，如 "Brookville" 或 "55-3 + 55-4" */
+  /** 展示名，如 "Brockville" 或 "55-3 + 55-4" */
   label: string;
   routeIds: string[];
   routeNums: string[];
@@ -31,7 +31,7 @@ function zoneNamesOf(route: RouteData): Set<string> {
   const names = new Set<string>();
   const loc = (route.routeLocation || '').trim().toLowerCase();
   if (loc && loc !== 'unknown') names.add(loc);
-  // "33050-3-1" → base 33050, 末位 1 → ZONE_NAMES['33050-1'] = Brookville
+  // "33050-3-1" → base 33050, 末位 1 → ZONE_NAMES['33050-1'] = Brockville
   const parts = String(route.routeNum || '').trim().split('-');
   if (parts.length >= 2) {
     const mapped = ZONE_NAMES[`${parts[0]}-${parts[parts.length - 1]}`];

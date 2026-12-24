@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { encryptJson, decryptJson, isEncryptedPayload } from '../src/services/snapshotCrypto';
+import { keepNames, withoutNames } from '../src/types';
 
 // Minimal localStorage for node
 const store: Record<string, string> = {};
@@ -198,4 +199,12 @@ describe('cloudSync', () => {
     setTeamPasscode('');
     await expect(loadSnapshot()).rejects.toThrow(/已加密/);
   });
+});
+
+describe('没有口令时，中介司机的真名不上云', () => {
+  const reg = { '90002': { name: 'Alawi', group: 'Alawi' }, '90002001': { name: 'Adam Test', group: 'Alawi', nbName: 'Adam Test Full' }, '5528': { name: 'Ben', group: 'Company', nbName: 'Ben Full' } };
+  it('换成「Alawi Team」，全名去掉，别的不变', () => {
+    expect(withoutNames(reg)).toEqual({ '90002': { name: 'Alawi', group: 'Alawi' }, '90002001': { name: 'Alawi Team', group: 'Alawi' }, '5528': { name: 'Ben', group: 'Company' } });
+  });
+  it('拉回来时，本机知道的真名还在', () => { expect(keepNames(withoutNames(reg), reg)).toEqual(reg); expect(keepNames(withoutNames(reg), {})).toEqual(withoutNames(reg)); });
 });

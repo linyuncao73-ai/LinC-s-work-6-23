@@ -1,4 +1,4 @@
-import { RouteData, BatchInfo, DriverRegistry, getOttawaTomorrowDateString } from "../types";
+import { RouteData, BatchInfo, DriverRegistry, getDispatchDateString } from "../types";
 import { parseAllocationSegments, buildRoutesFromRows, DispatchRow } from "./geminiParser";
 
 /**
@@ -54,7 +54,7 @@ export function parsePastedDispatchTable(
     throw new Error('识别到路线行，但没有读到预派发规则（如 "1-253(33011-2-1)"）。请确认复制范围包含"预派发规则"这一列。');
   }
 
-  const displayDate = getOttawaTomorrowDateString();
+  const displayDate = getDispatchDateString();
   const batchMatch = cleaned.match(/OSUB-\d+/);
 
   return {

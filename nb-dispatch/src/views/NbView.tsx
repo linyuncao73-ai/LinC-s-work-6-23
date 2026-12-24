@@ -2,197 +2,243 @@ import { useEffect, useMemo, useState } from 'react';
 import type { DriverRegistry, RouteData } from '../types';
 import { DRIVER_MAX_CAPACITIES } from '../types';
 import { FAR, LINES, ROUTE_NAMES, TEMPLATES } from '../core/config';
-import { applyNbRanges, buildLines, defaultK, isChecked, lineInfo, nbDriver, rangeText, segments, zonesOf, type Line, type Patches, type Segment } from '../core/nb';
+import { applyNbRanges, buildLines, defaultK, isChecked, isConfirmed, lineInfo, nbDriver, rangeText, segments, zonesOf, type Line, type Patches, type Segment } from '../core/nb';
+import { assignList, assignState, shownInNb, type LineResult } from '../core/nbTable';
+import { t } from '../i18n';
 import MapView, { COLORS } from '../MapView';
 
 interface Props {
-  routes: RouteData[]; registry: DriverRegistry; off: Set<string>;
-  onPatch: (p: Patches) => void; onOpenEditor: () => void;
+  routes: RouteData[]; registry: DriverRegistry; off: Set<string>; batchId: string;
+  onPatch: (p: Patches) => void; onOpenEditor: () => void; onReply: () => void;
+  /** null = 不是号段表；[] = 没改（比如日期不对，没换） */
+  onTable: (text: string) => LineResult[] | null;
+  onSetK: (base: string, k: number) => void;
 }
-interface Item { label: string; text: string; hint: string; /** 同一个司机换了号段也要重做，所以号段算在内 */ key: string }
-/** 每条线已经复制过的步骤。单数、号段或司机一变，从变的那一步重来 */
-type Progress = string[];
+interface Item { label: string; text: string; hint: string; setup: boolean; /** 单数、号段或人变了，key 就变，要重做 */ key: string; done: boolean }
+/** 每条线点过复制的步骤 */
+type Progress = Record<string, string[]>;
 
 const point = (p: readonly number[]) => `${p[0]}, ${p[1]}`;
 const idOf = (s: Segment, reg: DriverRegistry) => nbDriver(s.driverId, s.row.driverGroup, reg);
-const nameOf = (s: Segment) => s.row.routeLocation || s.row.routeNum;
-
-function itemsOf(line: Line, reg: DriverRegistry): Item[] {
-  const info = endsOf(line), zones = zonesOf(line), out: Item[] = [];
-  const add = (label: string, text: string, hint: string, key = '') => out.push({ label, text, hint, key: `${label}|${text}|${key}` });
-  if (info) {
-    add('起点', point(info.start), `在 NB 勾上 ${line.base}，粘到「起点」`, String(line.total));
-    add('终点', point(info.end), `粘到「终点」，算法选「${algo(line.base)}」${algo(line.base) === '走廊扫描' ? '（NB 默认是深度优先，要改）' : ''}，点「排单」，再应用结果`);
-  }
-  if (zones.length > 1) zones.forEach((z, i) => add(`第 ${z.zone} 区名字`, z.name,
-    `点「区域框选」→「新建」，照下面地图圈出第 ${z.zone} 区，再点它的「改名」粘贴` + (i === 0 ? '。一定要按 1、2、3 的顺序圈，号码是照这个顺序编的' : i === zones.length - 1 ? '。确认「未分组」是 0，点「应用区域排单」，然后把 NB 的号段填到下面' : '')));
-  // 号段没核对过就不给司机步骤，免得照估的数去派
-  if (isChecked(line)) segments(line).forEach(s => {
-    const nb = s.hold || !s.driverId ? { id: '' } : idOf(s, reg);
-    if (!nb.id) return;
-    const who = nb.team ? `${s.row.driverGroup} 总号，中介报了具体司机再换` : reg[s.driverId]?.name ?? s.driverId;
-    add(`${rangeText(s)} 的司机`, nb.id, `在 NB 勾好 ${rangeText(s)}（${s.count} 单），看清单数对了再点「分配司机」，搜这个号（${who}）`);
-  });
-  return out;
-}
-/** 人数不是常用的几种时，借默认人数那份的起终点 */
 const endsOf = (line: Line) => lineInfo(line.base, line.rows.map(r => r.row)).info ?? LINES[`${line.base}-${defaultK(line.base)}`];
-const algo = (base: string) => (FAR.includes(base) ? '深度优先' : '走廊扫描');
-
-/** 起点、终点、各区名字这几步，后面的都是派司机 */
-const setupCount = (line: Line) => (endsOf(line) ? 2 : 0) + (zonesOf(line).length > 1 ? zonesOf(line).length : 0);
 const colorOf = (zone: number) => COLORS[(zone - 1) % COLORS.length];
 
-export default function NbView({ routes, registry, off, onPatch, onOpenEditor }: Props) {
+function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] {
+  const ends = endsOf(line), zones = zonesOf(line), confirmed = isConfirmed(line), out: Item[] = [], far = FAR.includes(line.base);
+  const setup = (label: string, text: string, hint: string) => { const key = `${label}|${text}|${line.total}`; out.push({ label, text, hint, setup: true, key, done: confirmed || clicked.has(key) }); };
+  const algo = far ? '深度优先' : '走廊扫描';
+  if (ends) {
+    setup(t('起点', 'Start'), point(ends.start), t(`在 NB 勾上 ${line.base}，粘到「起点」。`, `In NB tick ${line.base} and paste into 「起点」 (start).`));
+    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，算法选「${algo}」${far ? '' : '（NB 默认是深度优先，要改）'}，点「排单」。弹出几种结果时，点「${algo}」那个的「应用此结果」。`, `Paste into 「终点」 (end). Pick the method 「${algo}」${far ? '' : ' (NB starts on 「深度优先」, so change it)'}, press 「排单」 (schedule). When the results pop up, press 「应用此结果」 (apply) on the 「${algo}」 one.`));
+  }
+  if (zones.length > 1) zones.forEach((z, i) => setup(t(`第 ${z.zone} 区的名字`, `Zone ${z.zone} name`), z.name,
+    t(`点「区域框选」→「新建」，照下面的地图圈第 ${z.zone} 区，再点它的「改名」粘贴。`, `Press 「区域框选」 (zones) → 「新建」 (new). Draw zone ${z.zone} from the map below, press its 「改名」 (rename) and paste.`)
+    + (i === 0 ? t('一定要按 1、2、3 的次序圈，号码是照这个次序编的。', ' Draw them in the order 1, 2, 3. The numbers follow that order.') : '')
+    + (i === zones.length - 1 ? t('还有「未分组」的单，点「自动分配未分组」。再点「应用区域排单」，出现「已入库」后，点「结束排单并清空」→「确定清空」，做下一条线。', ' If any orders are still 「未分组」 (ungrouped), press 「自动分配未分组」. Then press 「应用区域排单」 (apply zones). After 「已入库」 (saved), press 「结束排单并清空」 → 「确定清空」 and go to the next line.') : '')));
+  // 号段没核对过就不给派司机的步骤，免得照估的数去派；中介还没报人的也不给
+  if (isChecked(line)) for (const s of segments(line)) {
+    const nb = s.hold || !s.driverId ? { id: '' } : idOf(s, reg), key = `${rangeText(s)}|${nb.id}`, name = shownInNb(s.row, reg);
+    if (!nb.id || nb.team) continue;
+    out.push({ label: t(`${rangeText(s)} 的司机`, `Driver for ${rangeText(s)}`), text: nb.id, setup: false, key, done: assignState(s.row, reg) === 'ok' || clicked.has(key),
+      hint: t(`在 NB 勾好 ${rangeText(s)}，看清是 ${s.count} 单，再点「分配司机」，搜这个号，${name ? `名字是 ${name} ` : '名字和中介报的一样'}才点「确认派单」。`, `In NB tick ${rangeText(s)}. Make sure it says ${s.count} orders. Press 「分配司机」 (assign), search this ID, and only confirm if the name ${name ? `is ${name}` : 'matches what the broker sent'}.`) });
+  }
+  return out;
+}
+
+export default function NbView({ routes, registry, off, batchId, onPatch, onOpenEditor, onReply, onTable, onSetK }: Props) {
   const lines = useMemo(() => buildLines(routes).filter(l => l.total > 0), [routes]);
   const [base, setBase] = useState('');
-  const [progress, setProgress] = useState<Record<string, Progress>>(() => { try { return JSON.parse(localStorage.getItem('nb_steps') || '{}'); } catch { return {}; } });
+  const [progress, setProgress] = useState<Progress>(() => { try { return JSON.parse(localStorage.getItem('nb_steps2') || '{}'); } catch { return {}; } });
   const [copied, setCopied] = useState('');
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [rangeError, setRangeError] = useState('');
-  useEffect(() => { try { localStorage.setItem('nb_steps', JSON.stringify(progress)); } catch { /* 存不了就只在本页有效 */ } }, [progress]);
+  const [report, setReport] = useState<LineResult[] | 'bad' | null>(null);
+  useEffect(() => { try { localStorage.setItem('nb_steps2', JSON.stringify(progress)); } catch { /* 存不了就只在本页有效 */ } }, [progress]);
 
   const info = useMemo(() => lines.map(line => {
-    const items = itemsOf(line, registry), segs = segments(line), checked = isChecked(line);
-    const done = Array.isArray(progress[line.base]) ? progress[line.base] : [];
-    let n = 0; while (n < items.length && done[n] === items[n].key) n++;
-    const perDriver: Record<string, number> = {};
-    segs.forEach(s => { if (!s.hold && s.driverId) perDriver[s.driverId] = (perDriver[s.driverId] ?? 0) + s.count; });
-    const issues = [...(checked ? [] : ['号段还没照 NB 填']), ...segs.flatMap(s => {
+    const clicked = new Set(Array.isArray(progress[line.base]) ? progress[line.base] : []);
+    const items = itemsOf(line, registry, clicked), segs = segments(line), checked = isChecked(line);
+    const states = segs.map(s => assignState(s.row, registry)), sum: Record<string, number> = {};
+    segs.forEach(s => { if (!s.hold && s.driverId) sum[s.driverId] = (sum[s.driverId] ?? 0) + s.count; });
+    const issues = segs.flatMap((s, i) => {
+      const nb = idOf(s, registry), name = s.row.driverName || s.driverId;
+      if (states[i] === 'extra') return [t(`${s.zone} 是 HOLD，NB 里却派给了 ${s.row.nbAssigned}`, `${s.zone} is on hold but NB has it assigned to ${s.row.nbAssigned}`)];
       if (s.hold) return [];
-      if (!s.driverId || !/^\d+$/.test(s.driverId)) return [`${s.zone} 还没派司机`];
-      if (!registry[s.driverId]) return [`${s.driverId} 不在名册里，核对一下司机号`];
-      const cap = registry[s.driverId]?.maxCapacity ?? DRIVER_MAX_CAPACITIES[s.driverId], name = registry[s.driverId]?.name ?? s.driverId, sum = perDriver[s.driverId];
-      return [...(idOf(s, registry).id ? [] : [`${name} 还没有 NB 司机号`]), ...(off.has(s.driverId) ? [`${name} 休息`] : []), ...(cap && sum > cap ? [`${name} ${sum} 单，超过上限 ${cap}`] : [])];
-    })].filter((x, i, a) => a.indexOf(x) === i);
-    return { line, items, segs, checked, issues, n, stale: done.length > n };
+      if (!s.driverId) return [t(`${s.zone} 还没定谁跑`, `${s.zone} has no driver`)];
+      const cap = registry[s.driverId]?.maxCapacity ?? DRIVER_MAX_CAPACITIES[s.driverId], wrong = states[i] === 'wrong' && (!nb.team || s.row.nbAssigned);
+      return [
+        ...(wrong ? [s.row.nbAssigned!.startsWith('?') ? t(`${rangeText(s)} 在 NB 里没派完整，或者派给了几个人`, `${rangeText(s)} is only partly assigned in NB, or split between drivers`) : t(`${rangeText(s)} 在 NB 里派的是 ${s.row.nbAssigned}，这里是 ${nb.team ? s.row.driverGroup : `${nb.id} ${name}`}`, `${rangeText(s)} is assigned to ${s.row.nbAssigned} in NB, but it should be ${nb.team ? s.row.driverGroup : `${nb.id} ${name}`}`)] : []),
+        ...(nb.id ? [] : [t(`${name} 没有 NB 号`, `${name} has no NB ID`)]),
+        ...(off.has(s.driverId) ? [t(`${name} 休息`, `${name} is off`)] : []),
+        ...(cap && sum[s.driverId] > cap ? [t(`${name} ${sum[s.driverId]} 单，上限 ${cap}`, `${name} has ${sum[s.driverId]} orders, limit ${cap}`)] : []),
+      ];
+    }).filter((x, i, a) => a.indexOf(x) === i);
+    const waiting = [...new Set(segs.filter(s => !s.hold && s.driverId && idOf(s, registry).team).map(s => s.row.driverGroup ?? ''))];
+    const go = segs.filter(s => !s.hold), allRight = go.length > 0 && segs.every((_, i) => states[i] === 'ok');
+    const done = allRight || (checked && items.length > 0 && items.every(i => i.done) && !issues.length && !waiting.length);
+    return { line, items, segs, states, checked, issues, waiting, done, stale: clicked.size > 0 && [...clicked].some(k => !items.some(i => i.key === k)) && items.some(i => !i.done) };
   }), [lines, registry, off, progress]);
 
-  if (!info.length) return <p className="bg-white rounded-3xl border border-slate-100 p-16 text-center text-slate-500">还没有排线。先回 Editor 导入今天的单量。</p>;
+  const paste = (text: string) => { const r = onTable(text); setReport(r === null ? 'bad' : r.length ? r : null); };
+  const tally = info.flatMap(x => x.states.filter((_, i) => !x.segs[i].hold));
+  const count = (s: string) => tally.filter(x => x === s).length;
+  const notes = Array.isArray(report) ? report.filter(r => r.note) : [], good = Array.isArray(report) ? report.filter(r => r.kind !== 'bad').length : 0;
+  const list = assignList(routes, registry, off, batchId);
+  const copy = async (text: string, key: string) => {
+    try { await navigator.clipboard.writeText(text); } catch { window.prompt(t('浏览器不让自动复制，按 Ctrl+C：', 'Press Ctrl+C to copy:'), text); }
+    setCopied(key); setTimeout(() => setCopied(c => (c === key ? '' : c)), 2500);
+  };
+  const pasteBox = (
+    <section className="grid gap-x-8 gap-y-5 rounded-2xl border border-slate-200 bg-white px-5 py-4 md:grid-cols-[3fr_2fr]">
+      <div>
+        <label htmlFor="nb-table" className="block font-bold text-slate-900">{t('圈完区、派完司机，都把号段表贴到这里', 'Paste the ranges here after drawing zones, and again after assigning')}</label>
+        <p className="mt-0.5 text-sm text-slate-600">{t('NB 里点书签 →「读号段」→「复制号段表」，回来点下面的框，按 Ctrl + V。', 'In NB click the bookmark → "Read ranges" → "Copy ranges". Come back, click the box and press Ctrl + V.')}</p>
+        <input id="nb-table" value="" onChange={() => { /* 只收粘贴 */ }} onPaste={e => { e.preventDefault(); paste(e.clipboardData.getData('text')); }} placeholder={t('点这里，Ctrl + V', 'Click here, Ctrl + V')}
+          className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm focus:border-teal-600 focus:outline-none" />
+      </div>
+      <div>
+        <p className="font-bold text-slate-900">{t('派司机：把派单表带去 NB', 'Assign drivers: take the list to NB')}</p>
+        <p className="mt-0.5 text-sm text-slate-600">{t('复制后去 NB，贴进书签的「派司机」，一段一段点「选中」。', 'Copy it, paste it into "Assign drivers" in the bookmark panel, then press "Tick" one by one.')}</p>
+        <button onClick={() => copy(list.text, 'list')} disabled={!list.count} className="mt-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-700 disabled:opacity-40">{copied === 'list' ? t('已复制 ✓', 'Copied ✓') : list.count ? t(`复制派单表（${list.count} 段能派）`, `Copy assign list (${list.count} ready)`) : t('现在没有能派的', 'Nothing ready to assign')}</button>
+      </div>
+      {report === 'bad' && <p role="alert" className="text-sm font-bold text-red-700 md:col-span-2">{t('这不是号段表。在 NB 点书签，先「读号段」，再「复制号段表」。', 'This is not the ranges table. In NB click the bookmark, "Read ranges", then "Copy ranges".')}</p>}
+      {Array.isArray(report) && (
+        <div role="status" className="text-sm text-slate-800 md:col-span-2">
+          <p className="font-bold text-teal-800">{t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} lines. `)}{count('ok') + count('wrong') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}，还没派 ${count('none')} 段。`, `In NB: ${count('ok')} assigned right${count('wrong') ? `, ${count('wrong')} wrong` : ''}, ${count('none')} not assigned yet.`)}</p>
+          {notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
+        </div>
+      )}
+    </section>
+  );
+  const shown = info.find(x => x.line.base === base) ?? info.find(x => !x.done) ?? info[0], k = shown ? lineInfo(shown.line.base, shown.line.rows.map(r => r.row)).k : 0, mapKey = shown ? `${shown.line.base}-${k}` : '';
+  const zones = useMemo(() => (TEMPLATES[mapKey] ?? []).map((tpl, i) => ({ rings: tpl.rings, color: colorOf(i + 1), tag: t(`${i + 1} 区`, `Zone ${i + 1}`) })), [mapKey]);
+  if (!info.length) return <div className="space-y-6">{pasteBox}<p className="rounded-2xl border border-dashed border-slate-300 bg-white p-14 text-center text-slate-600">{t('还没有排线。先去「1 排司机」粘贴单量。', 'No board yet. Paste the volumes on "1 Drivers" first.')}</p></div>;
 
-  const isDone = (x: (typeof info)[number]) => x.items.length > 0 && x.n >= x.items.length && !x.issues.length;
-  const cur = info.find(x => x.line.base === base) ?? info.find(x => !isDone(x)) ?? info[0];
-  const finished = info.filter(isDone).length;
-  const next = cur.items[cur.n];
-  const { line, segs } = cur;
-  const { k } = lineInfo(line.base, line.rows.map(r => r.row)), li = endsOf(line);
-  const zoneList = zonesOf(line), mark = cur.checked ? '' : '≈';
-  const setN = (n: number) => setProgress(p => ({ ...p, [line.base]: cur.items.slice(0, n).map(i => i.key) }));
+  const cur = shown!;
+  const finished = info.filter(x => x.done).length;
+  const { line, segs, items } = cur, at = items.findIndex(i => !i.done), next = at < 0 ? null : items[at];
+  const li = endsOf(line);
+  const zoneList = zonesOf(line), mark = cur.checked ? '' : '≈', done = Array.isArray(progress[line.base]) ? progress[line.base] : [], clickedAny = done.length > 0;
+  // 刚点过的那一步。圈区那几步在号段填好之后就翻篇了
+  const last = items.find(i => i.key === done[done.length - 1] && !(i.setup && isConfirmed(line)));
+  const keys = (f: (ks: string[]) => string[]) => setProgress(p => ({ ...p, [line.base]: f(Array.isArray(p[line.base]) ? p[line.base] : []) }));
   const saveRanges = () => {
     const res = applyNbRanges(line, draft[line.base] ?? '');
     if ('error' in res) return setRangeError(res.error);
-    if (res.total !== line.total && !window.confirm(`NB 里合计 ${res.total} 单，这里原来是 ${line.total} 单。按 NB 的改吗？`)) return;
+    if (res.total !== line.total && !window.confirm(t(`NB 里合计 ${res.total} 单，这里原来是 ${line.total} 单。按 NB 的改吗？`, `NB adds up to ${res.total} orders, this board has ${line.total}. Use the NB number?`))) return;
     setRangeError(''); setBase(line.base); setDraft(d => ({ ...d, [line.base]: '' }));
-    // 圈区和改名已经在 NB 做完了，不用再复制一遍；没变的司机步骤也留着
-    const after = buildLines(routes.map(r => ({ ...r, ...res.patches[r.id] }))).find(l => l.base === line.base)!;
-    const was = new Set(progress[line.base] ?? []), keep: string[] = [];
-    for (const [i, x] of itemsOf(after, registry).entries()) { if (i >= setupCount(after) && !was.has(x.key)) break; keep.push(x.key); }
-    setProgress(p => ({ ...p, [line.base]: keep }));
     onPatch(res.patches);
   };
-
-  const copy = async (text: string, key: string) => {
-    try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(c => (c === key ? '' : c)), 1500); return true; }
-    catch { window.prompt('浏览器不让自动复制，按 Ctrl+C：', text); return true; }
+  const copyNext = async () => { if (next) { setBase(line.base); await copy(next.text, 'next'); keys(ks => [...ks.filter(x => x !== next.key), next.key]); } };
+  const back = () => keys(ks => ks.filter(x => x !== last?.key));
+  const goNext = () => { const i = info.indexOf(cur); setBase([...info.slice(i + 1), ...info.slice(0, i)].find(x => !x.done)?.line.base ?? ''); };
+  const status = (i: number) => {
+    const s = segs[i], st = cur.states[i];
+    if (s.hold) return st === 'extra' ? <b className="text-red-700">{t('HOLD 却派了', 'assigned, but on hold')}</b> : <span className="text-slate-600">HOLD</span>;
+    return st === 'ok' ? <b className="text-teal-800">{t('✓ 派对了', '✓ right')}</b> : st === 'wrong' ? <b className="text-red-700">{s.row.nbAssigned!.startsWith('?') ? t('没派完整', 'partly') : s.row.nbAssigned}</b> : st === 'none' ? <span className="text-slate-600">{t('还没派', 'not yet')}</span> : null;
   };
-  const copyNext = async () => { if (next) { setBase(line.base); await copy(next.text, 'next'); setN(cur.n + 1); } };
-  const goNext = () => { const i = info.indexOf(cur); const rest = [...info.slice(i + 1), ...info.slice(0, i)].find(x => !isDone(x)); setBase(rest?.line.base ?? ''); };
-  const allText = segs.map(s => `${rangeText(s)}(${s.hold ? 'HOLD' : idOf(s, registry).id || '待定'})`).join(',');
-  const zones = zoneList.flatMap(z => {
-    const t = TEMPLATES[`${line.base}-${k}`]?.[z.zone - 1];
-    return t ? [{ rings: t.rings, color: colorOf(z.zone), tag: `${z.zone} 区` }] : [];
-  });
-  const last = cur.n > 0 ? cur.items[cur.n - 1] : null;
+  const big = 'w-full rounded-2xl px-6 py-5 text-left text-xl font-black';
 
   return (
-    <div className="grid lg:grid-cols-[220px_1fr] gap-6 pb-20 items-start">
-      <nav aria-label="18 条线" className="bg-white rounded-3xl border border-slate-100 shadow-sm p-3 lg:sticky lg:top-24 lg:max-h-[82vh] overflow-y-auto">
-        <p className="px-2 pb-2 text-xs font-bold text-slate-600">做完 {finished} / {info.length} 条</p>
-        <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-1 gap-1">
-          {info.map(x => (
-            <button key={x.line.base} onClick={() => { setBase(x.line.base); setRangeError(''); }} aria-current={x === cur}
-              className={`flex items-center gap-2 px-3 py-2 rounded-xl text-left text-sm font-bold ${x === cur ? 'bg-teal-700 text-white' : isDone(x) ? 'text-slate-400 hover:bg-slate-50' : 'text-slate-800 hover:bg-slate-50'}`}>
-              <span className="font-mono">{x.line.base}</span><span className="text-xs font-normal">{x.line.total}</span>
-              <span className="ml-auto text-xs">{isDone(x) ? '✓' : x.issues.length ? <i className={`fa-solid fa-triangle-exclamation ${x === cur ? '' : 'text-red-600'}`} title={x.issues.join('；')}></i> : x.stale ? '改过' : ''}</span>
-            </button>
-          ))}
-        </div>
-      </nav>
-
-      <div className="space-y-4 min-w-0">
-        <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6 space-y-5">
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <h2 className="text-2xl font-black text-slate-900">{line.base} {ROUTE_NAMES[line.base]}</h2>
-            <p className="text-sm text-slate-600">{line.total} 单，{zoneList.length} 个区</p>
-            {cur.checked && <button onClick={() => copy(allText, 'all')} className="ml-auto text-xs font-bold text-teal-800 underline underline-offset-4">{copied === 'all' ? '已复制' : '复制整条号段'}</button>}
-          </div>
-          {cur.issues.length > 0 && (
-            <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 text-sm text-red-800 flex flex-wrap items-center gap-3">
-              <b>{cur.issues.join('；')}</b><button onClick={onOpenEditor} className="ml-auto font-black underline underline-offset-4">去 Editor 改</button>
-            </div>
-          )}
-          {cur.stale && <p className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-sm text-amber-900">这条线在 NB 做过之后，单数、号段或司机又改了，从下面这一步起要在 NB 重做。</p>}
-
-          {next ? (
-            <div>
-              <button onClick={copyNext} className="w-full rounded-2xl bg-teal-700 hover:bg-teal-800 text-white px-6 py-5 text-left flex items-center gap-4">
-                <i className="fa-regular fa-copy text-xl"></i>
-                <span><span className="block text-sm opacity-90">复制下一个：{next.label}（{cur.n + 1}/{cur.items.length}）</span><span className="block text-2xl font-black font-mono">{next.text}</span></span>
+    <div className="space-y-6 pb-20">
+      {pasteBox}
+      <div className="grid items-start gap-6 lg:grid-cols-[210px_1fr]">
+        <nav aria-label={t('每条线', 'Lines')} className="rounded-2xl border border-slate-200 bg-white p-3 lg:sticky lg:top-24 lg:max-h-[80vh] overflow-y-auto">
+          <p className="px-2 pb-2 text-xs font-bold text-slate-600">{t(`做完 ${finished} / ${info.length} 条`, `${finished} of ${info.length} lines done`)}</p>
+          <div className="grid grid-cols-3 gap-1 sm:grid-cols-6 lg:grid-cols-1">
+            {info.map(x => (
+              <button key={x.line.base} onClick={() => { setBase(x.line.base); setRangeError(''); }} aria-current={x === cur} title={[...x.issues, ...x.waiting.map(w => t(`等 ${w} 报司机`, `waiting for ${w}`))].join('\n')}
+                className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold ${x === cur ? 'bg-teal-700 text-white' : x.done ? 'text-slate-500 hover:bg-slate-50' : 'text-slate-800 hover:bg-slate-50'}`}>
+                <span className="font-mono">{x.line.base}</span><span className="text-xs font-normal">{x.line.total}</span>
+                <span className="ml-auto text-xs">{x.done ? '✓' : x.issues.length ? <i aria-label={t('有问题', 'problem')} className={`fa-solid fa-triangle-exclamation ${x === cur ? '' : 'text-red-600'}`}></i> : x.checked && x.waiting.length ? <i aria-label={t('等报司机', 'waiting')} className="fa-regular fa-clock"></i> : ''}</span>
               </button>
-              <p className="mt-3 text-sm text-slate-700 min-h-[2.5rem]" aria-live="polite">
-                {last ? <><b className="text-teal-800">已复制{last.label} {last.text}。</b>{last.hint}</> : <>打开 NB「路径规划 → 派送规划」，右上角选「新版」。然后点上面的按钮复制，去 NB 粘贴，再回来点下一个。</>}
-              </p>
-            </div>
-          ) : (
-            <div>
-              {last && <p className="mb-3 text-sm text-slate-700"><b className="text-teal-800">已复制{last.label} {last.text}。</b>{last.hint}</p>}
-              {!cur.checked ? <p className="rounded-2xl bg-slate-900 text-white px-6 py-5 text-xl font-black">下一步：把 NB 的号段填到下面</p> :
-              <button onClick={goNext} className="w-full rounded-2xl bg-slate-900 hover:bg-slate-800 text-white px-6 py-5 text-xl font-black">{finished >= info.length ? '全部做完了' : cur.issues.length ? '这条还有红字没解决，先做下一条线' : `${line.base} 做完了，下一条线`}</button>}
-            </div>
-          )}
-          {cur.n > 0 && <div className="flex gap-5 text-xs font-bold text-slate-600"><button onClick={() => setN(cur.n - 1)} className="underline underline-offset-4">退回上一个</button><button onClick={() => setN(0)} className="underline underline-offset-4">这条线重来</button></div>}
-
-          {zoneList.length > 1 && (
-            <form onSubmit={e => { e.preventDefault(); saveRanges(); }} className={`rounded-2xl border px-4 py-3 ${cur.checked ? 'border-slate-200' : 'border-amber-300 bg-amber-50'}`}>
-              <label htmlFor="nb-ranges" className="block text-sm font-bold text-slate-900">{cur.checked ? '号段已照 NB 核对。NB 里又改过的话，在这里重填' : `在 NB 应用区域排单后，把 ${zoneList.length} 个区的号段填到这里`}</label>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <input id="nb-ranges" value={draft[line.base] ?? ''} onChange={e => { setDraft(d => ({ ...d, [line.base]: e.target.value })); setRangeError(''); }}
-                  placeholder={zoneList.map(rangeText).join(', ')} aria-invalid={!!rangeError}
-                  className="flex-1 min-w-[220px] font-mono text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 focus:border-teal-600 focus:outline-none" />
-                <button disabled={!(draft[line.base] ?? '').trim()} className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-bold disabled:opacity-40">填好了</button>
-              </div>
-              {rangeError ? <p role="alert" className="mt-2 text-sm font-bold text-red-700">{rangeError}</p>
-                : !cur.checked && <p className="mt-2 text-xs text-slate-700">下表带 ≈ 的是按往常比例估的，只用来看谁大概拿多少，不能照着派单。</p>}
-            </form>
-          )}
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-slate-500 border-b border-slate-200"><th className="py-2 pr-3 font-bold">号段</th><th className="py-2 pr-3 font-bold text-right">单数</th><th className="py-2 px-3 font-bold">NB 司机号</th><th className="py-2 pr-3 font-bold">司机</th><th className="py-2 font-bold">区</th></tr></thead>
-              <tbody>
-                {segs.map((s, i) => (
-                  <tr key={i} className="border-b border-slate-100">
-                    <td className="py-2.5 pr-3 font-mono font-black whitespace-nowrap"><span className="inline-block w-3 h-3 rounded-sm mr-2 align-middle" style={{ background: colorOf(zoneList.find(z => z.name === s.zone)!.zone) }}></span>{mark}{rangeText(s)}</td>
-                    <td className="py-2.5 pr-3 text-right font-black">{mark}{s.count}</td>
-                    <td className="py-2.5 px-3">
-                      {s.hold ? <b className="text-red-700">HOLD，不派</b> : s.driverId && idOf(s, registry).id ? (
-                        <button onClick={() => copy(idOf(s, registry).id, `d${i}`)} className="font-mono font-black text-teal-800 underline underline-offset-4">{copied === `d${i}` ? '已复制' : idOf(s, registry).id}</button>
-                      ) : <b className="text-red-700">{s.driverId ? 'NB 没有号' : '待定'}</b>}
-                    </td>
-                    <td className="py-2.5 pr-3">{s.hold ? '' : registry[s.driverId]?.name}{!s.hold && s.driverId && <span className="ml-1 text-xs text-slate-500">Uni {s.driverId}</span>}{off.has(s.driverId) && <b className="ml-2 text-red-700">休息</b>}</td>
-                    <td className="py-2.5 text-slate-600"><span className="font-mono">{s.zone}</span> {nameOf(s)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            ))}
           </div>
-        </section>
+        </nav>
 
-        <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-6">
-          <h3 className="font-black text-slate-900 mb-1">照这张图圈区</h3>
-          <p className="text-sm text-slate-600 mb-3">{zones.length ? '在 NB 里按 1、2、3 的顺序圈。边界上的单归哪边都行，要是有一个区太多，就把靠边的单圈给隔壁。' : '这个人数没有现成的分区图，在 NB 里自己按位置圈，单量尽量平均，按 1、2、3 的顺序圈。'}</p>
-          <MapView base={line.base} zones={zones} start={li?.start} end={li?.end} />
-        </section>
+        <div className="min-w-0 space-y-4">
+          <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <h2 className="text-2xl font-black text-slate-900">{line.base} {ROUTE_NAMES[line.base]}</h2>
+              <p className="text-sm text-slate-700">{t(`${line.total} 单，`, `${line.total} orders, `)}
+                <label>{t('分 ', '')}<select value={zoneList.length} aria-label={t(`${line.base} 分几段`, `Zones for ${line.base}`)} onChange={e => onSetK(line.base, +e.target.value)} className="rounded-md border border-slate-300 bg-white px-1 py-0.5 font-bold">{[1, 2, 3, 4, 5, 6].map(x => <option key={x}>{x}</option>)}</select>{t(' 段', ' zones')}</label></p>
+            </div>
+            {cur.issues.length > 0 && (
+              <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                <b className="flex-1">{cur.issues.join(t('；', '; '))}</b><button onClick={onOpenEditor} className="font-black underline underline-offset-4">{t('去「1 排司机」改', 'Fix on "1 Drivers"')}</button>
+              </div>
+            )}
+            {cur.checked && cur.waiting.length > 0 && (
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                <span className="flex-1">{t(`等 ${cur.waiting.join('、')} 报司机。回复来了贴进来，这里就会出现派单的步骤。`, `Waiting for ${cur.waiting.join(', ')} to send drivers. Paste the reply and the assign steps show up here.`)}</span><button onClick={onReply} className="font-black underline underline-offset-4">{t('粘贴中介回复', 'Paste broker reply')}</button>
+              </div>
+            )}
+            {cur.stale && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t('这条线在 NB 做过之后，单数、号段或司机又改了，从下面这一步起重做。', 'The orders, ranges or driver changed after you did this line in NB. Redo it from the step below.')}</p>}
+
+            {next ? (
+              <div>
+                <button onClick={copyNext} className={`${big} flex items-center gap-4 bg-teal-700 text-white hover:bg-teal-800`}>
+                  <i className="fa-regular fa-copy"></i>
+                  <span><span className="block text-sm font-normal">{t(`复制：${next.label}（${at + 1}/${items.length}）`, `Copy: ${next.label} (${at + 1}/${items.length})`)}</span><span className="block font-mono text-2xl">{next.text}</span></span>
+                </button>
+                <p className="mt-3 min-h-[2.5rem] text-sm leading-relaxed text-slate-800" aria-live="polite">
+                  {last ? <><b className="text-teal-800">{t(`刚复制了${last.label}：${last.text}。`, `You copied ${last.label}: ${last.text}. `)}</b>{last.hint}</> : next.setup ? t('打开 NB「路径规划 → 派送规划」，右上角选「新版」，点一下书签，让面板一直开着。然后点上面的按钮，去 NB 粘贴，再回来点下一个。', 'Open NB 「路径规划 → 派送规划」, pick 「新版」 at the top right, and click the bookmark. Keep its panel open. Then press the button above, paste in NB, and come back for the next one.')
+                    : t('号段好了，可以派司机。最快的是用上面的「复制派单表」。书签用不了时，点这个按钮一个一个复制。', 'Ranges are ready, so you can assign. The fastest way is "Copy assign list" above. If the bookmark does not work, copy the IDs one by one with this button.')}
+                </p>
+              </div>
+            ) : (
+              <div>
+                {last && !cur.done && <p className="mb-3 text-sm leading-relaxed text-slate-800"><b className="text-teal-800">{t(`刚复制了${last.label}：${last.text}。`, `You copied ${last.label}: ${last.text}. `)}</b>{last.hint}</p>}
+                {!cur.checked ? <p className={`${big} bg-slate-900 text-white`}>{t('圈好了。先做下一条线，全部圈完再贴号段表', 'Zones drawn. Do the next line. Paste the ranges when all lines are done')}<button onClick={goNext} className="mt-3 block rounded-xl bg-white px-4 py-2 text-sm font-bold text-slate-900 hover:bg-slate-100">{t('下一条线', 'Next line')}</button></p>
+                  : <button onClick={goNext} className={`${big} bg-slate-900 text-white hover:bg-slate-800`}>{finished >= info.length ? t('全部做完了', 'All lines are done') : cur.done ? t(`${line.base} 做完了，下一条线`, `${line.base} is done. Next line`) : t('先做下一条线', 'Go to the next line')}</button>}
+              </div>
+            )}
+            {clickedAny && !cur.done && <div className="flex gap-5 text-xs font-bold text-slate-600">{last && <button onClick={back} className="underline underline-offset-4">{t('退回上一个', 'Back one step')}</button>}<button onClick={() => keys(() => [])} className="underline underline-offset-4">{t('这条线从头来', 'Start this line over')}</button></div>}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead><tr className="border-b border-slate-200 text-left text-xs text-slate-600"><th className="py-2 pr-3">{t('区', 'Zone')}</th><th className="py-2 pr-3">{t('号段', 'Range')}</th><th className="py-2 pr-3 text-right">{t('单数', 'Orders')}</th><th className="py-2 px-3">{t('NB 司机号', 'NB ID')}</th><th className="py-2 pr-3">{t('司机', 'Driver')}</th><th className="py-2">{t('NB 里', 'In NB')}</th></tr></thead>
+                <tbody>
+                  {segs.map((s, i) => {
+                    const nb = s.driverId ? idOf(s, registry) : { id: '', team: false };
+                    return (
+                      <tr key={s.row.id} className="border-b border-slate-100">
+                        <td className="py-2.5 pr-3 whitespace-nowrap"><span className="mr-2 inline-block h-3 w-3 rounded-sm align-middle" style={{ background: colorOf(zoneList.find(z => z.name === s.zone)!.zone) }}></span><span className="font-mono text-slate-800">{s.zone}</span> <span className="text-slate-600">{s.row.routeLocation}</span></td>
+                        <td className="py-2.5 pr-3 font-mono font-black whitespace-nowrap">{mark}{rangeText(s)}</td>
+                        <td className="py-2.5 pr-3 text-right font-black">{mark}{s.count}</td>
+                        <td className="py-2.5 px-3">{s.hold ? <b className="text-red-700">HOLD</b> : nb.team ? <span className="text-amber-900">{t('等报司机', 'waiting')}</span> : nb.id ? <button onClick={() => copy(nb.id, s.row.id)} title={t('点一下复制', 'Click to copy')} className="font-mono font-black text-teal-800 underline underline-offset-4">{copied === s.row.id ? t('已复制', 'Copied') : nb.id}</button> : <b className="text-red-700">{s.driverId ? t('没有', 'none') : t('未定', 'not set')}</b>}</td>
+                        <td className="py-2.5 pr-3">{s.hold ? '' : s.driverId ? s.row.driverName : ''}{off.has(s.driverId) && <b className="ml-2 text-red-700">{t('休息', 'off')}</b>}</td>
+                        <td className="py-2.5 whitespace-nowrap">{status(i)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {zoneList.length > 1 && (
+              <details open={!cur.checked && !!rangeError} className={`rounded-2xl border px-4 py-3 ${cur.checked ? 'border-slate-200' : 'border-amber-300 bg-amber-50'}`}>
+                <summary className="cursor-pointer text-sm font-bold text-slate-900">{cur.checked ? t('号段已照 NB 填好。要改这一条就点开', 'Ranges match NB. Open to change this line') : t('带 ≈ 的是估的，不能照着派。书签用不了时，点开自己填这一条', 'Numbers with ≈ are estimates. Do not assign from them. If the bookmark does not work, open this and type them')}</summary>
+                <form onSubmit={e => { e.preventDefault(); saveRanges(); }} className="mt-3">
+                  <label htmlFor="nb-ranges" className="block text-xs text-slate-700">{t(`按次序填 ${zoneList.length} 个区在 NB 里的号段`, `Type the NB range of each of the ${zoneList.length} zones, in order`)}</label>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    <input id="nb-ranges" value={draft[line.base] ?? ''} onChange={e => { setDraft(d => ({ ...d, [line.base]: e.target.value })); setRangeError(''); }}
+                      placeholder={zoneList.map(rangeText).join(', ')} aria-invalid={!!rangeError}
+                      className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm focus:border-teal-600 focus:outline-none" />
+                    <button disabled={!(draft[line.base] ?? '').trim()} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-40">{t('填好了', 'Save')}</button>
+                  </div>
+                  {rangeError && <p role="alert" className="mt-2 text-sm font-bold text-red-700">{rangeError}</p>}
+                </form>
+              </details>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-6">
+            <h3 className="mb-1 font-black text-slate-900">{t('照这张图圈区', 'Draw the zones like this')}</h3>
+            <p className="mb-3 text-sm text-slate-700">{zones.length ? t('按 1、2、3 的次序圈。边上的单归哪边都行，要是有一个区太多，就把靠边的圈给隔壁。', 'Draw them in the order 1, 2, 3. Orders on a border can go either way. If one zone is too big, give its edge to the next one.') : zoneList.length > 1 ? t('分这么多段没有现成的图，自己按位置圈，单量尽量平均，按 1、2、3 的次序。', 'There is no ready map for this many zones. Draw them by area, about equal in size, in the order 1, 2, 3.') : t('这条线一个人跑，不用圈区。', 'One driver runs the whole line. No zones needed.')}</p>
+            <MapView base={line.base} zones={zones} start={li?.start} end={li?.end} />
+          </section>
+        </div>
       </div>
     </div>
   );

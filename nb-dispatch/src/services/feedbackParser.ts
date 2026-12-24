@@ -1,10 +1,9 @@
-import { GoogleGenAI, Type, GenerateContentResponse } from "@google/genai";
 import { RouteData, DriverRegistry } from "../types";
-import { getApiKey } from "./apiKey";
-import { generateWithRetry } from "./geminiClient";
+import { t as tr } from "../i18n";
+import { driverKey, isTeamMain, looksNb, teamOfNbId } from "../core/nb";
 
 /** partIdx 0 = the base row; n = the ".n" cut row of that base. */
-export interface FeedbackSegment { driverId: string; volume: number | null; partIdx: number }
+export interface FeedbackSegment { driverId: string; volume: number | null; partIdx: number; /** 回复里写的司机名字 */ name?: string }
 export interface FeedbackOp { routeNum: string; segments: FeedbackSegment[] }
 
 export interface CandidateRoute {
@@ -20,7 +19,7 @@ export interface CandidateRoute {
 // for anything it can't read.
 // ---------------------------------------------------------------------------
 
-interface RawEntry { driverId: string; routeToken: string; volume: number | null }
+interface RawEntry { driverId: string; routeToken: string; volume: number | null; name?: string; /** 照抄我们格式时带的 [143]，只有一段拆给几个人时才用得上 */ weak?: number }
 
 /** "29-2.1" → { base: "29-2", segIdx: 1 }; "33020-2" → { base: "33020-2", segIdx: 0 } */
 function splitSegSuffix(token: string): { base: string; segIdx: number } {
@@ -52,9 +51,13 @@ function resolveRoute(baseToken: string, candidates: CandidateRoute[]): string |
 
 const cleanRouteToken = (s: string) => s.replace(/\s+/g, '').replace(/\.+$/, '');
 
+/** WhatsApp copies carry invisible characters (word joiners, ZWSP) and a "[10:33 p.m., 2026-12-23] Alawi:" prefix */
+const cleanLine = (line: string) => line.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+  .replace(/^\s*\[[^\]]*\d{1,2}:\d{2}[^\]]*\]\s*[^:]{1,40}:\s*/, '')
+  .replace(/^\s*\d{1,2}\/\d{1,2}\/\d{2,4},?\s+\d{1,2}:\d{2}[^:]{0,12}?-\s*[^:]{1,40}:\s*/, '').trim();
+
 function parseLine(line: string): RawEntry[] {
-  // WhatsApp copies often carry invisible characters (word joiners, ZWSP)
-  const t = line.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/^[•\-\*\s]+/, '').trim();
+  const t = line.replace(/^[•\-\*\s]+/, '').trim();
   if (!t || /^(sum|total|tomorrow|thanks|some changes|driver id\s*$)/i.test(t)) return [];
 
   // Christ: "Driver ID 19749: 33020 - 2 (1 - 150)"
@@ -100,19 +103,85 @@ function parseLine(line: string): RawEntry[] {
   return [];
 }
 
-/** Deterministic parse of the whole reply. Returns [] when nothing matched. */
-export function parseFeedbackTextLocal(text: string, candidates: CandidateRoute[]): FeedbackOp[] {
-  const grouped = new Map<string, { segIdx: number; order: number; seg: Omit<FeedbackSegment, 'partIdx'> }[]>();
-  let order = 0;
-  for (const line of text.split(/\r?\n/)) {
-    for (const entry of parseLine(line)) {
-      const { base, segIdx } = splitSegSuffix(entry.routeToken);
-      const routeNum = resolveRoute(base, candidates);
-      if (!routeNum) continue;
-      if (!grouped.has(routeNum)) grouped.set(routeNum, []);
-      grouped.get(routeNum)!.push({ segIdx, order: order++, seg: { driverId: entry.driverId, volume: entry.volume } });
+// ---------------------------------------------------------------------------
+// NB 的回复是「线 + NB 司机号 + 名字」，次序不定，有时线和号分两行写。
+// 一行里只要有 NB 号就走这里，不走上面 UniUni 的几种写法。
+// ---------------------------------------------------------------------------
+const NB_ID = /(?<!\d)(900\d{2}(?:\d{3})?|30880)(?!\d)/g;
+/** 18-1、33018-1NB、33018-2-1、18-1.1 */
+const TAG = /(?<![\d-])(?:(33\d{3}-\d-\d)|(?:330)?(\d{2}\s?-\s?\d))(?:\s?\.\s?(\d{1,2}))?\s*(?:NB)?(?![\d-])/gi;
+const NOT_A_NAME = new Set('nb id ids am pm tbd no route routes line lines driver drivers name names number order orders item items parcel parcels pkg pkgs pcs sum total the for and is on to will do take takes with new please thanks thank ok okay yes hi hello good morning evening tomorrow today'.split(' '));
+
+interface NbLine { tags: string[]; people: { id: string; volume: number | null; name: string }[]; weak?: number }
+
+function volumeIn(text: string): number | null {
+  const range = text.match(/(?<![\d-])(\d{1,3})\s*[-–~]\s*(\d{1,3})(?![\d-])/);
+  if (range && +range[2] > +range[1]) return +range[2] - +range[1] + 1;
+  const n = text.match(/[(#＃]\s*(\d{1,3})(?!\d)/) ?? text.match(/(?<!\d)(\d{1,3})\s*(?:pk?ge?s?|pcs|件|单|orders?|items?|parcels?)(?![a-z])/i);
+  return n ? +n[1] : null;
+}
+const nameIn = (text: string) => (text.match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’.-]+/g) ?? []).filter(w => !NOT_A_NAME.has(w.toLowerCase().replace(/\.$/, ''))).join(' ');
+
+function readNbLine(raw: string): NbLine {
+  const boxes = [...raw.matchAll(/\[\s*(\d{1,3})\s*\]/g)];
+  const text = raw.replace(/\[[^\]]*\]/g, ' ').replace(/\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?/gi, ' ').replace(/\d{1,2}\/\d{1,2}\/\d{2,4}/g, ' ')
+    .replace(/(?<!\d)(900\d{2}(?:\d{3})?|30880)\s*-\s*(?=(?:33\d{3}|\d{2})\s?-)/g, '$1 '); // 90017003-33018-2
+  const tags = [...text.matchAll(TAG)].map(m => (m[1] ?? m[2]).replace(/\s/g, '') + (m[3] ? `.${m[3]}` : ''));
+  const rest = text.replace(TAG, ' '), ids = [...rest.matchAll(NB_ID)];
+  const people = ids.map((m, i) => {
+    const tail = rest.slice(m.index! + m[0].length, ids[i + 1]?.index), head = rest.slice(i ? ids[i - 1].index! + ids[i - 1][0].length : 0, m.index);
+    return { id: m[1], volume: volumeIn(tail), name: ids.length === 1 ? nameIn(`${head} ${tail}`) : nameIn(tail) || (i ? '' : nameIn(head)) };
+  });
+  return { tags: [...new Set(tags)], people, ...(boxes.length ? { weak: +boxes[boxes.length - 1][1] } : {}) };
+}
+
+export interface SkippedLine { line: string; why: string }
+export interface ParsedReply { ops: FeedbackOp[]; /** 像是在说派工但没用上的行，要人看一眼 */ skipped: SkippedLine[] }
+
+/** 整段回复逐行读。规则解析，不联网；读不懂的行不丢，放进 skipped */
+export function parseReply(text: string, candidates: CandidateRoute[]): ParsedReply {
+  const entries: (RawEntry & { line: string })[] = [], skipped: SkippedLine[] = [];
+  // 线和号分两行写时先存着：先写线的，等下一行的号；先写号的，后面几行线都归它
+  const held: { tags?: { list: string[]; line: string }; person?: { who: NbLine['people'][number]; line: string; used: boolean } } = {};
+  const dropTags = () => { if (held.tags) skipped.push({ line: held.tags.line, why: tr('没报司机号', 'No driver ID given') }); held.tags = undefined; };
+  const dropPerson = () => { if (held.person && !held.person.used) skipped.push({ line: held.person.line, why: NO_LINE }); held.person = undefined; };
+  const NO_LINE = tr('没写是哪条线', 'No route given');
+  const add = (tags: string[], people: NbLine['people'], line: string, weak?: number) => {
+    for (const routeToken of tags) for (const p of people) entries.push({ driverId: p.id, routeToken, volume: p.volume, line, ...(p.name ? { name: p.name } : {}), ...(weak ? { weak } : {}) });
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = cleanLine(raw);
+    if (!line) continue;
+    const x = readNbLine(line);
+    if (x.people.length) {
+      if (x.tags.length) { dropTags(); dropPerson(); add(x.tags, x.people, line, x.weak); }
+      else if (held.tags) { add(held.tags.list, x.people, line, x.weak); held.tags = undefined; }
+      else if (x.people.length === 1) { dropPerson(); held.person = { who: x.people[0], line, used: false }; }
+      else skipped.push({ line, why: NO_LINE });
+      continue;
     }
+    const old = parseLine(line);
+    if (old.length) { dropTags(); entries.push(...old.map(e => ({ ...e, line }))); continue; }
+    // 表头、扫描号、合计、客套话
+    if (/^\W*(sum|total|tomorrow|thanks|please|we are holding|hold)\b/i.test(line) || /^\D*\d{4}\D*$/.test(line) || (line.includes('|') && /\d\/\d/.test(line))) continue;
+    if (x.tags.length) {
+      if (held.person) { add(x.tags, [held.person.who], line); held.person.used = true; }
+      else { dropTags(); held.tags = { list: x.tags, line }; }
+    } else if (/(?<!\d)\d{4,8}(?!\d)/.test(line)) skipped.push({ line, why: tr('没看懂', 'Could not read this') });
   }
+  dropTags(); dropPerson();
+
+  const grouped = new Map<string, { segIdx: number; order: number; e: RawEntry }[]>();
+  entries.forEach((e, order) => {
+    const { base, segIdx } = splitSegSuffix(e.routeToken);
+    const routeNum = resolveRoute(base, candidates);
+    if (!routeNum) { skipped.push({ line: e.line, why: tr(`表里没有 ${base} 这一段`, `${base} is not on the board`) }); return; }
+    if (!grouped.has(routeNum)) grouped.set(routeNum, []);
+    const list = grouped.get(routeNum)!;
+    // 同一句话贴了两遍
+    if (looksNb(e.driverId) && list.some(i => i.segIdx === segIdx && i.e.driverId === e.driverId && i.e.volume === e.volume && i.e.weak === e.weak)) return;
+    list.push({ segIdx, order, e });
+  });
   const ops: FeedbackOp[] = [];
   for (const [routeNum, items] of grouped) {
     items.sort((a, b) => a.segIdx - b.segIdx || a.order - b.order);
@@ -123,119 +192,37 @@ export function parseFeedbackTextLocal(text: string, candidates: CandidateRoute[
     const hasDuplicates = new Set(idxs).size !== idxs.length;
     ops.push({
       routeNum,
-      segments: items.map((i, pos) => ({ ...i.seg, partIdx: hasDuplicates ? pos : i.segIdx })),
+      segments: items.map((i, pos) => ({
+        driverId: i.e.driverId, volume: i.e.volume ?? (hasDuplicates ? i.e.weak ?? null : null), partIdx: hasDuplicates ? pos : i.segIdx, ...(i.e.name ? { name: i.e.name } : {}),
+      })),
     });
   }
-  return ops;
+  return { ops, skipped };
 }
 
-/**
- * Parses a broker's free-form WhatsApp reply into structured assignments.
- * Every broker writes differently; the prompt teaches the model the real
- * styles seen in the field and forces every output onto a candidate route.
- */
-export async function parseBrokerFeedback(
-  text: string,
-  candidateRoutes: CandidateRoute[]
-): Promise<FeedbackOp[]> {
-  const ai = new GoogleGenAI({ apiKey: getApiKey() });
+/** Deterministic parse of the whole reply. Returns [] when nothing matched. */
+export const parseFeedbackTextLocal = (text: string, candidates: CandidateRoute[]): FeedbackOp[] => parseReply(text, candidates).ops;
 
-  const routeList = candidateRoutes
-    .map(r => `${r.routeNum} (current driver ${r.driverId || 'none'}, ${r.orderVolume} parcels, team ${r.driverGroup})`)
-    .join('\n');
+const words = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z]{3,}/g) ?? [];
+/** 名字有一个词对得上就算同一个人，拼写差一两个字母（前四个字母一样）也算 */
+export const sameName = (a: string, b: string) => { const x = words(a), y = words(b); return !x.length || !y.length || x.some(p => y.some(q => p === q || (p.length > 3 && q.length > 3 && p.slice(0, 4) === q.slice(0, 4)))); };
 
-  const prompt = `
-    You are parsing a delivery broker's WhatsApp reply that assigns drivers to routes.
-
-    CURRENT ROUTE TABLE (the only valid targets — every assignment you output
-    MUST use one of these exact routeNum values as its base):
-    ${routeList}
-
-    THE BROKER'S REPLY:
-    ---
-    ${text}
-    ---
-
-    Produce assignments: for each BASE route mentioned, the ordered list of
-    {driverId, volume} segments the broker wants.
-
-    HOW TO READ THE REPLY (brokers all write differently):
-    - Route shorthand: "22-1" means the route in the table matching 33022-…-1
-      (e.g. "33022-4-1"). "29-2" matches 33029-…-2. "33020 - 2" (with spaces)
-      means 33020-…-2. Always resolve to an exact routeNum from the table.
-    - SUFFIX FOLDING: entries like "29-2 #50", "29-2.1 #120", "29-2.2 #36"
-      are ONE base route (33029-…-2) split into 3 ordered segments:
-      [{50}, {120}, {36}]. The ".1"/".2" suffixes are cut parts, not separate
-      table routes. Same for "33018-2" + "33018-2.1" etc.
-    - Volume notations (all mean parcel count): "(190)", "#120", "[147]",
-      "135pkges", "135 pkges", "(1 - 150)" = a range meaning 150 parcels.
-    - "A(190) to B(100)": two segments — driver A keeps 190, driver B takes 100.
-    - "Driver ID 19749: 33020 - 2 (1 - 150)": driver 19749, base 33020-…-2,
-      volume 150.
-    - "28715-33018-2. 135pkges": driver 28715 first, then route, then volume.
-    - Driver + route with NO volume: volume = null (whole line, or the
-      remainder of that base route).
-    - A line like "• 15165 @ 06:00 AM (#33018-1) [Orleans E] [147]": driver
-      15165, base route 33018-…-1, volume 147.
-    - Ignore greetings, team names, dates, "Sum:" lines, and anything that
-      isn't a driver-route assignment.
-
-    Output every base route mentioned exactly once, with its segments in the
-    order they appear in the reply.
-  `;
-
-  const response: GenerateContentResponse = await generateWithRetry(ai, {
-    contents: prompt,
-    config: {
-      responseMimeType: "application/json",
-      temperature: 0,
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          assignments: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                routeNum: { type: Type.STRING, description: "Exact base routeNum from the table, e.g. '33029-3-2'" },
-                segments: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      driverId: { type: Type.STRING, description: "Numeric driver ID" },
-                      volume:   { type: Type.NUMBER, description: "Parcel count for this segment; omit if not stated" }
-                    },
-                    required: ["driverId"]
-                  }
-                }
-              },
-              required: ["routeNum", "segments"]
-            }
-          }
-        },
-        required: ["assignments"]
-      }
-    }
-  });
-
-  const raw = JSON.parse(response.text || "{}");
-  const validRouteNums = new Set(candidateRoutes.map(r => r.routeNum));
-
-  const ops: FeedbackOp[] = (raw.assignments || [])
-    .map((a: any) => ({
-      routeNum: String(a.routeNum || '').trim(),
-      segments: (Array.isArray(a.segments) ? a.segments : [])
-        .map((s: any, i: number) => ({
-          driverId: String(s.driverId || '').replace(/\D/g, ''),
-          volume: typeof s.volume === 'number' && s.volume > 0 ? Math.round(s.volume) : null,
-          partIdx: i,
-        }))
-        .filter((s: FeedbackSegment) => s.driverId !== ''),
-    }))
-    .filter((op: FeedbackOp) => validRouteNums.has(op.routeNum) && op.segments.length > 0);
-
-  return ops;
+/** 这条回复能不能直接用。返回要问清楚的地方，空的就是没问题 */
+export function replyProblems(op: FeedbackOp, routes: RouteData[], registry: DriverRegistry): string[] {
+  const out: string[] = [], base = routes.find(r => r.routeNum === op.routeNum);
+  for (const seg of op.segments) {
+    const key = driverKey(seg.driverId, registry), d = registry[key], team = teamOfNbId(seg.driverId);
+    const row = (seg.partIdx > 0 && routes.find(r => r.routeNum === `${op.routeNum}.${seg.partIdx}`)) || base, owner = row?.driverGroup || '';
+    if (isTeamMain(seg.driverId)) out.push(tr(`${seg.driverId} 是 ${team} 的主号，要具体司机的号`, `${seg.driverId} is ${team}'s main account. Ask for the driver's own ID`));
+    else if (team && owner && owner !== 'Unassigned' && owner !== team) out.push(tr(`${seg.driverId} 是 ${team} 的司机，这段是分给 ${owner === 'Company' ? row?.driverName : owner} 的`, `${seg.driverId} is a ${team} driver, but this route belongs to ${owner === 'Company' ? row?.driverName : owner}`));
+    else if (!looksNb(seg.driverId) && d && d.group !== 'Company') out.push(tr(`${seg.driverId} 是 UniUni 的号，问中介要 NB 号`, `${seg.driverId} is a UniUni ID. Ask for the NB ID`));
+    else if (!looksNb(seg.driverId) && !d) out.push(tr(`${seg.driverId} 不像 NB 司机号`, `${seg.driverId} does not look like an NB driver ID`));
+    const known = d?.nbName || (d && !/ Team$|^Driver \d/.test(d.name) && !isTeamMain(key) ? d.name : '');
+    if (seg.name && known && !sameName(seg.name, known) && !(d && sameName(seg.name, d.name))) out.push(tr(`${seg.driverId} 名册里是 ${known}，回复写的是 ${seg.name}`, `${seg.driverId} is ${known} on the roster, the reply says ${seg.name}`));
+  }
+  if (op.segments.length > 1 && op.segments.every(s => s.volume === null) && op.segments.some(s => looksNb(s.driverId)) && !routes.some(r => r.routeNum.startsWith(`${op.routeNum}.`)))
+    out.push(tr(`同一段报了 ${op.segments.length} 个人，没写怎么分。问清楚是换人还是拆开送`, `${op.segments.length} drivers for one route with no split given. Ask if it is a change or a split`));
+  return out;
 }
 
 /**
@@ -246,19 +233,21 @@ export function collectUnknownDrivers(
   ops: FeedbackOp[],
   routes: RouteData[],
   registry: DriverRegistry
-): { id: string; group: string }[] {
-  const seen = new Map<string, string>();
+): { id: string; group: string; name: string }[] {
+  const seen = new Map<string, { group: string; name: string }>();
   for (const op of ops) {
     const baseRoute = routes.find(r => r.routeNum === op.routeNum);
     for (const seg of op.segments) {
-      if (!seg.driverId || registry[seg.driverId] || seen.has(seg.driverId)) continue;
+      const known = registry[driverKey(seg.driverId, registry)];
+      if (!seg.driverId || known || isTeamMain(seg.driverId) || seen.has(seg.driverId)) continue;
       // Prefer the team of the specific cut row (a company base can have a
       // broker-owned ".1" part), falling back to the base row's team.
       const partRoute = seg.partIdx > 0 ? routes.find(r => r.routeNum === `${op.routeNum}.${seg.partIdx}`) : undefined;
-      seen.set(seg.driverId, partRoute?.driverGroup || baseRoute?.driverGroup || 'Unassigned');
+      const group = teamOfNbId(seg.driverId) || partRoute?.driverGroup || baseRoute?.driverGroup || 'Unassigned';
+      seen.set(seg.driverId, { group, name: seg.name || `${group} Team` });
     }
   }
-  return [...seen.entries()].map(([id, group]) => ({ id, group }));
+  return [...seen.entries()].map(([id, x]) => ({ id, ...x }));
 }
 
 /**
@@ -298,19 +287,19 @@ export function applyFeedbackOps(
 
     const totalBefore = [...parts.values()].reduce((s, r) => s + (Number(r.orderVolume) || 0), 0);
 
-    const describe = (driverId: string, partIdx: number) => {
+    const describe = (driverId: string, partIdx: number, said?: string) => {
       const d = registry[driverId];
-      const fallbackGroup = parts.get(partIdx)?.driverGroup || baseRow.driverGroup || 'Unassigned';
-      return { name: d?.name || `Driver ${driverId}`, group: d?.group || fallbackGroup };
+      const fallbackGroup = teamOfNbId(driverId) || parts.get(partIdx)?.driverGroup || baseRow.driverGroup || 'Unassigned';
+      return { name: d?.name || said || `Driver ${driverId}`, group: d?.group || fallbackGroup };
     };
 
-    const segs = [...op.segments].sort((a, b) => a.partIdx - b.partIdx);
+    const segs = op.segments.map(s => ({ ...s, driverId: driverKey(s.driverId, registry) })).sort((a, b) => a.partIdx - b.partIdx);
     const baseVolumeExplicit = segs.some(s => s.partIdx === 0 && s.volume !== null);
     const nullCreations: number[] = [];
     let lastExplicitPart: number | null = null;
 
     for (const seg of segs) {
-      const info = describe(seg.driverId, seg.partIdx);
+      const info = describe(seg.driverId, seg.partIdx, seg.name);
       const existing = parts.get(seg.partIdx);
       if (existing) {
         parts.set(seg.partIdx, {
@@ -410,7 +399,7 @@ export function inferFeedbackTeam(ops: FeedbackOp[], registry: DriverRegistry): 
   const tally = new Map<string, number>();
   for (const op of ops) {
     for (const seg of op.segments) {
-      const group = registry[seg.driverId]?.group;
+      const group = registry[seg.driverId]?.group || teamOfNbId(seg.driverId);
       if (!group || group === 'Company' || group === 'Unassigned') continue;
       tally.set(group, (tally.get(group) || 0) + 1);
     }

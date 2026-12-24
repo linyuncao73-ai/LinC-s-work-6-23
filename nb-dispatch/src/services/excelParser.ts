@@ -1,4 +1,4 @@
-import { RouteData, BatchInfo, SCAN_ID_MAP, ZONE_NAMES, DriverRegistry, getDefaultTimeSlot, getOttawaTomorrowDateString } from '../types';
+import { RouteData, BatchInfo, SCAN_ID_MAP, ZONE_NAMES, DriverRegistry, getDefaultTimeSlot, getDispatchDateString } from '../types';
 
 /**
  * According to screenshot:
@@ -63,7 +63,7 @@ export const parseExcelFile = async (file: File, registry: DriverRegistry): Prom
         if (!jsonData || jsonData.length === 0) throw new Error("Empty content");
 
         // Dispatch is prepared the day before: the batch date is tomorrow
-        const date = getOttawaTomorrowDateString();
+        const date = getDispatchDateString();
         
         let batchId = 'OSUB-' + new Date().toISOString().slice(0, 10).replace(/-/g, '');
         let expectedTotalVolume = 0;

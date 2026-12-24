@@ -14,29 +14,29 @@ function route(partial: Partial<RouteData>): RouteData {
 describe('getHoldSuggestions', () => {
   it('suggests holding a remote zone at or below its threshold', () => {
     const routes = [
-      route({ id: 'a', routeNum: '33050-3-1', routeLocation: 'Brookville', orderVolume: 98 }),
+      route({ id: 'a', routeNum: '33050-3-1', routeLocation: 'Brockville', orderVolume: 98 }),
       route({ id: 'b', routeNum: '33011-2-1', routeLocation: 'Kanata N', orderVolume: 50 }),
     ];
     const s = getHoldSuggestions(routes);
     expect(s).toHaveLength(1);
-    expect(s[0]).toMatchObject({ label: 'Brookville', routeIds: ['a'], volume: 98, threshold: 120 });
+    expect(s[0]).toMatchObject({ label: 'Brockville', routeIds: ['a'], volume: 98, threshold: 120 });
   });
 
   it('threshold is inclusive (以下含本数) and above-threshold is quiet', () => {
-    const at = getHoldSuggestions([route({ routeNum: '33050-3-1', routeLocation: 'Brookville', orderVolume: 120 })]);
+    const at = getHoldSuggestions([route({ routeNum: '33050-3-1', routeLocation: 'Brockville', orderVolume: 120 })]);
     expect(at).toHaveLength(1);
-    const above = getHoldSuggestions([route({ routeNum: '33050-3-1', routeLocation: 'Brookville', orderVolume: 121 })]);
+    const above = getHoldSuggestions([route({ routeNum: '33050-3-1', routeLocation: 'Brockville', orderVolume: 121 })]);
     expect(above).toHaveLength(0);
   });
 
   it('covers all four single zones with their own thresholds', () => {
     const routes = [
-      route({ routeNum: '33050-3-3', routeLocation: 'Calton Place', orderVolume: 100 }),
+      route({ routeNum: '33050-3-3', routeLocation: 'Carleton Place', orderVolume: 100 }),
       route({ routeNum: '33055-4-1', routeLocation: 'Renfrew', orderVolume: 99 }),
       route({ routeNum: '33055-4-2', routeLocation: 'Perth', orderVolume: 101 }), // above → no
     ];
     const labels = getHoldSuggestions(routes).map(s => s.label).sort();
-    expect(labels).toEqual(['Calton Place', 'Renfrew']);
+    expect(labels).toEqual(['Carleton Place', 'Renfrew']);
   });
 
   it('combines 55-3 and 55-4 against the 150 threshold', () => {
@@ -62,7 +62,7 @@ describe('getHoldSuggestions', () => {
 
   it('skips already-held routes and zero-volume rows', () => {
     const s = getHoldSuggestions([
-      route({ routeNum: '33050-3-1', routeLocation: 'Brookville', orderVolume: 98, isHold: true }),
+      route({ routeNum: '33050-3-1', routeLocation: 'Brockville', orderVolume: 98, isHold: true }),
       route({ routeNum: '33055-4-2', routeLocation: 'Perth', orderVolume: 0 }),
     ]);
     expect(s).toHaveLength(0);
