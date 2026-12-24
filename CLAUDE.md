@@ -48,7 +48,7 @@
 | https://linyuncao73-ai.github.io/LinC-s-work-6-23/nb/ | `nb-dispatch`（代码在 `nb-dispatch/`） | NB 排线网站和书签「NB 排线助手」 |
 
 - 推到这两个分支会**直接更新线上**，推之前跑测试。
-- 两个网站都在 `gh-pages` 分支上，**不要从 main 发布 GitHub Pages**：main 上的是更早的版本，会盖掉前一个、删掉后一个。
+- 两个网站各由自己分支里的工作流发布到 `gh-pages`。**main 只走 Vercel，不要加回 GitHub Pages 发布**：main 的资源路径是给根域名用的，发上去旧派单工具会白屏，原来的工作流还会把 `nb/` 删掉。
 - 改 NB 的东西先看 `nb-dispatch` 分支的 `nb-dispatch/README.md`。
 
 ---

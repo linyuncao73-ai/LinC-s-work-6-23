@@ -90,5 +90,5 @@ VITE_SUPABASE_ANON_KEY=YOUR-ANON-KEY
 
 - `smart-dispatch/` 是**另一个独立 app**（运力感知重写版，纯前端 + localStorage），
   不依赖 Supabase / Gemini，暂不需要按上面部署。要跑只 `cd smart-dispatch && npm run build`。
-- 若以后改回 GitHub Pages 子路径部署，把 `vite.config.ts` 的 `base` 改回
-  `'/linc-s-work-6-23/'`。
+- 不要把 main 发布到 GitHub Pages。那里有两个员工每天在用的网站，由另外两个分支发布，
+  见 [CLAUDE.md](CLAUDE.md) 的「员工每天在用的两个网站」。
