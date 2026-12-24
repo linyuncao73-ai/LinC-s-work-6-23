@@ -46,7 +46,10 @@ const LINES = [
   A.match(t, /12\/24\/2026 的班/); A.match(t, /THIRD202612231200/); A.match(t, /33014-1NB/); A.doesNotMatch(t, /33014-3-1/);
   // 有人休息：线变红，换人
   await site.getByRole('button', { name: /^Hamal/ }).click(); await shot(site, '04-board'); await site.getByRole('button', { name: '换人' }).click(); await site.getByRole('dialog').getByRole('button', { name: 'Chris', exact: true }).click();
-  await site.getByLabel('33014-2NB 谁跑').selectOption('14214'); t = await text(site); A.match(t, /90010/); // Nabil 没有 NB 号 → Belkacemi
+  A.equal(await who('33014-2NB'), '90004'); // 原来 Nabil 的那段默认给 Alain
+  const pick = async (zone, id) => { const s = site.getByLabel(`${zone} 谁跑`, { exact: true }); await s.selectOption(id); return s.evaluate(e => e.selectedOptions[0].text); };
+  A.match(await pick('33014-2NB', '6725'), /Nabil 没有 NB 号/); // 手动选没有号的人，要看得出来
+  A.match(await pick('33014-2NB', '14214'), /Belkacemi 90010/);
   log('排好司机');
 
   // ---- NB 排单页：照着复制

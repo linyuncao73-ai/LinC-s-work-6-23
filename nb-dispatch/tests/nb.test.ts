@@ -206,6 +206,16 @@ describe('默认谁跑哪条线', () => {
   it('18 条线按默认段数都有默认司机', () => {
     for (const r of ROUTES) expect(DEFAULT_DRIVERS[`${r}-${DEFAULT_SPLIT_COUNTS[r]}`], r).toBeTruthy();
   });
+  it('NB 平时排的线，默认司机都有 NB 号，不然派不了', () => {
+    for (const line of ['14', '17', '18', '19', '20', '22', '24', '25', '26', '29', '30', '34'].map(n => `330${n}`)) {
+      const k = DEFAULT_SPLIT_COUNTS[line];
+      for (let i = 1; i <= k; i++) { const id = PLACEHOLDER_MAPPING[`${line}-${k}-${i}`]; expect(nbDriver(id, INITIAL_DRIVER_REGISTRY[id].group, INITIAL_DRIVER_REGISTRY).id, `${line}-${k}-${i}`).toBeTruthy(); }
+    }
+  });
+  it('14 线原来 Nabil 的那段，分几段都给 Alain', () => {
+    expect(['33014-3-2', '33014-4-2', '33014-5-4'].map(k => PLACEHOLDER_MAPPING[k])).toEqual(['90004', '90004', '90004']);
+    expect(Object.values(PLACEHOLDER_MAPPING)).not.toContain('6725');
+  });
   it('17 全给 Alain，26-3 是 Grim', () => {
     expect(PLACEHOLDER_MAPPING['33017-2-2']).toBe('90004'); expect(PLACEHOLDER_MAPPING['33026-3-3']).toBe('12412');
   });

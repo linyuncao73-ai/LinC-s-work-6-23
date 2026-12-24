@@ -29,7 +29,8 @@ Tomorrow's NB routes. Please send me the driver name and NB driver ID for each r
   });
   it('个人司机合成一条，写 NB 号和名字，只写号段', () => {
     const { routes } = apply(start({ '33019': { total: 173, k: 2 }, '33014': { total: 349, k: 3 } }), '33019\t33019-1NB\t1-86\t86\t\t\n33019\t33019-2NB\t87-173\t87\t\t\n33014\t33014-1NB\t1-116\t116\t\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t');
-    const [m] = groupMessages(routes, reg, info);
+    // 14-2 平时给 Alain；这里换成没有 NB 号的个人司机，看是不是写 TBD
+    const [m] = groupMessages(routes.map(r => (r.routeNum === '33014-3-2' ? { ...r, ...driverFields('6725', reg) } : r)), reg, info);
     expect(m.text).toBe(`*DISPATCH* | 12/24/2026
 
 📍 *8259*
