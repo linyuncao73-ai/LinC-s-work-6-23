@@ -52,12 +52,12 @@ const mock = () => {
   await g.screenshot({ path: path.join(dir, 'dist/shot1.png') });
 
   // 号段是估的：不给复制
-  await inUi('text=2 发消息').click(); A.equal(await inUi('button:disabled').count(), 2); await inUi('text=1 号段').click();
+  await inUi('.tab >> text=2 发消息').click(); A.equal(await inUi('button:disabled').count(), 2); await inUi('.tab >> text=1 号段').click();
 
   // 改切点：断开的不收，对的收下
   const cut = inUi('input[aria-label="33018 切点"]'); await cut.fill('1-10, 12-29'); await cut.press('Tab'); A.match(await text(), /中间不能断/);
   await cut.fill('1-14, 15-29'); await cut.press('Tab');
-  await inUi('text=2 发消息').click(); const msg = await text();
+  await inUi('.tab >> text=2 发消息').click(); const msg = await text();
   A.equal(await inUi('button:disabled').count(), 0); A.doesNotMatch(msg, /中间不能断/);
   A.match(msg, /\*ALAWI\* \| 12\/24\/2026 \| THIRD202612231200/); A.match(msg, /\(#33018-1NB\).*\[1-14\] \[14\]/); A.match(msg, /还没分给谁：33014-2NB/); A.match(msg, /33019、33022 没排完或没读全/);
   await g.screenshot({ path: path.join(dir, 'dist/shot2.png') });
