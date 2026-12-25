@@ -1,13 +1,13 @@
 import type { DriverRegistry, RouteData } from '../types';
 import { findBatch } from '../types';
 import { t } from '../i18n';
-import { applyNbRanges, baseOf, buildLines, driverFields, isChecked, nbDriver, rangeText, segments, teamOfNbId, zonesOf, type Line } from './nb';
+import { applyNbRanges, baseOf, buildLines, driverFields, isChecked, isTeamMain, nbDriver, rangeText, segments, teamOfNbId, zonesOf, type Line } from './nb';
 
 /**
  * 书签「NB 排线助手」复制出来的号段表。每行：线 区 起-止 单量 已派司机 邮编。
- * 区写 - 的，书签不知道从哪切，只知道哪些号派掉了。第二格是 @ 的，是「司机」面板上一个人拿了几单；是 ! 的，是说明。
+ * 区写 - 的，书签不知道从哪切，只知道哪些号派掉了。第二格是 @ 的，是「司机」面板上一个人拿了几单；是 = 的，是侧边栏的 Claude 打算把这段给谁；是 ! 的，是说明。
  */
-export interface TableLine { base: string; zones: { from: number; to: number }[]; parts: { from: number; to: number; driver: string }[]; drivers: { id: string; n: number }[]; note: string }
+export interface TableLine { base: string; zones: { from: number; to: number }[]; parts: { from: number; to: number; driver: string }[]; drivers: { id: string; n: number }[]; plan: { from: number; to: number; id: string }[]; note: string }
 export interface NbTable { batchId: string; date: string; lines: TableLine[] }
 
 export const isNbTable = (text: string) => /(^|\n)NB号段/.test(text);
@@ -18,11 +18,12 @@ export function parseNbTable(text: string): NbTable | null {
   for (const raw of text.replace(/\r/g, '').split('\n')) {
     const c = raw.split('\t').map(x => x.trim());
     if (!/^33\d{3}$/.test(c[0])) continue;
-    const line = lines.get(c[0]) ?? { base: c[0], zones: [], parts: [], drivers: [], note: '' };
+    const line = lines.get(c[0]) ?? { base: c[0], zones: [], parts: [], drivers: [], plan: [], note: '' };
     lines.set(c[0], line);
     if (c[1] === '!') { line.note = c[2] ?? ''; continue; }
     if (c[1] === '@') { if (c[2] && +c[3] > 0) line.drivers.push({ id: c[2], n: +c[3] }); continue; }
     const r = c[2]?.match(/^(\d+)-(\d+)$/), z = c[1]?.match(/-(\d)NB$/);
+    if (c[1] === '=') { if (r && /^\d{5}(\d{3})?$/.test(c[3] ?? '')) line.plan.push({ from: +r[1], to: +r[2], id: c[3] }); continue; }
     if (!r || (!z && c[1] !== '-')) continue;
     const from = +r[1], to = +r[2], zone = z ? +z[1] : 0;
     // 一个区里换过司机会分成几行，区的号段是它们合起来
@@ -85,7 +86,29 @@ function zonesFor(line: TableLine, old: Line | undefined): { zones: TableLine['z
     : { zones: [], why: t(`NB 里排了 ${n} 单，网站上的号段一共 ${old.total} 单，对不上。照 NB 重新填这条线的号段，再贴一次`, `NB has ${n} scheduled orders, but the ranges here add up to ${old.total}. Type the ranges from NB again, then paste once more`) };
 }
 
-export interface LineResult { base: string; /** new 表里原来没有；rebuilt 段数和 NB 不同，按 NB 重排；ranges 号段更新；bad 用不了 */ kind: 'new' | 'rebuilt' | 'ranges' | 'bad'; note: string }
+export interface LineResult { base: string; /** new 表里原来没有；rebuilt 段数和 NB 不同，按 NB 重排；ranges 号段更新；bad 用不了 */ kind: 'new' | 'rebuilt' | 'ranges' | 'bad'; note: string; /** Claude 分的人和网站不一样，要问 */ ask?: PlanAsk[]; /** 这条线刚起，直接照 Claude 分的填了几段 */ filled?: number }
+
+/* ---- 侧边栏的 Claude 分好的人（书签从它存的表里带过来） ---- */
+/** 这一段，Claude 分给了 to（NB 号） */
+export interface PlanAsk { row: string; to: string }
+/** id 是不是 of 这个人。of 是中介主号的，那家的人都算 */
+const isOf = (id: string, of: string) => id === of || (isTeamMain(of) && teamOfNbId(id) === teamOfNbId(of));
+const hasWho = (row: RouteData, to: string, reg: DriverRegistry): boolean =>
+  !row.isHold && !!row.driverId && (isOf(nbDriver(row.driverId, row.driverGroup, reg).id, to) || (isTeamMain(to) && row.driverGroup === teamOfNbId(to)));
+/** 哪几段和网站不一样。NB 里已经派了他家的人，就照派的那个；派了别人的，「派错」那里会说。剪过的区不算，那是人自己改的 */
+const planAsks = (line: Line, plan: TableLine['plan'], reg: DriverRegistry): PlanAsk[] => zonesOf(line).flatMap(z => {
+  const p = plan.find(x => x.from === z.start && x.to === z.end), { row } = z.rows[0], got = row.nbAssigned && !row.nbAssigned.startsWith('?') ? row.nbAssigned : '';
+  return p && z.rows.length === 1 && (!got || isOf(got, p.id)) && !hasWho(row, got || p.id, reg) ? [{ row: row.id, to: got || p.id }] : [];
+});
+/** 给人看的：哪段、这里是谁、Claude 分给谁。人已经自己改成一样的就不再列 */
+export const planDiffs = (routes: RouteData[], asks: PlanAsk[], reg: DriverRegistry) => buildLines(routes).flatMap(l => zonesOf(l).flatMap(z => z.rows.flatMap(r => {
+  const to = asks.find(a => a.row === r.row.id)?.to; if (!to || hasWho(r.row, to, reg)) return [];
+  return [{ row: r.row.id, to, zone: z.name, range: rangeText(r), now: r.row.isHold ? 'HOLD' : r.row.driverId ? r.row.driverName || r.row.driverId : t('没定', 'nobody'), name: `${driverFields(to, reg).driverName}${to.length > 5 ? ` ${to}` : ''}` }];
+})));
+export const takePlan = (routes: RouteData[], asks: PlanAsk[], reg: DriverRegistry): RouteData[] => {
+  const to = new Map(asks.map(a => [a.row, a.to]));
+  return routes.map(r => (to.has(r.id) ? { ...r, ...driverFields(to.get(r.id)!, reg), isHold: false, isDriverOff: false } : r));
+};
 
 /**
  * 把号段表套到排班表上。号段和单数以 NB 为准；司机以网站为准，
@@ -123,7 +146,10 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
       const fill = nbAssigned && !nbAssigned.startsWith('?') && !r.isHold && (!r.driverId || (mine.team && same));
       return { ...r, nbAssigned, ...(fill ? { ...driverFields(nbAssigned, reg), isDriverOff: false } : {}) };
     });
-    results.push({ base: line.base, kind, note: notes.filter(Boolean).join(t('；', '; ')) });
+    // Claude 分好的人：这条线刚照 NB 起的，司机只是默认的，直接换成它分的；本来就在表里的，留着，先问
+    const asks = planAsks(buildLines(next).find(l => l.base === line.base)!, line.plan, reg), fresh = kind !== 'ranges';
+    if (fresh) next = takePlan(next, asks, reg);
+    results.push({ base: line.base, kind, note: notes.filter(Boolean).join(t('；', '; ')), ...(asks.length ? (fresh ? { filled: asks.length } : { ask: asks }) : {}) });
   }
   return { routes: next, results };
 }

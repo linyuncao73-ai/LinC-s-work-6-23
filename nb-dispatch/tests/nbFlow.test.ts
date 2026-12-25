@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asCorrection, groupMessages } from '../src/core/message';
-import { applyNbTable, assignedIn, assignList, assignState, isNbTable, parseNbTable, placeDrivers } from '../src/core/nbTable';
+import { applyNbTable, assignedIn, assignList, assignState, isNbTable, parseNbTable, placeDrivers, planDiffs, takePlan } from '../src/core/nbTable';
 import { buildFromTotals, buildLines, isChecked, driverFields } from '../src/core/nb';
 import { INITIAL_DRIVER_REGISTRY as reg, PLACEHOLDER_MAPPING, type RouteData } from '../src/types';
 
@@ -178,5 +178,35 @@ describe('给书签的派单表', () => {
     const list = assignList(routes, { ...reg, '6752': { ...reg['6752'], nbName: 'Test Full Name' } }, new Set(['2218']), info.batchId);
     // 14-1 派过了，14-2 没有 NB 号，18-2 中介没报人，19 号段没核对，30-2 是 HOLD，30-3 休息；没名字的留空，有全名的用全名
     expect(list).toEqual({ count: 3, text: 'NB派单\tTHIRD202612231200\n33014\t234-349\t90020\tHamal\n33018\t1-143\t90002001\t\n33030\t1-50\t90007\tTest Full Name' });
+  });
+});
+
+describe('侧边栏的 Claude 分好的人', () => {
+  const T14 = '33014\t33014-1NB\t1-116\t116\t\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t';
+  const board = () => apply(start({ '33014': { total: 349, k: 3 }, '33018': { total: 302, k: 2 } }), `${T14}\n${T18}`).routes, names = (rs: RouteData[]) => rs.map(r => r.driverName);
+  it('这条线是刚起的：直接照它分的填，和默认一样的不算', () => {
+    const { routes, results } = apply([], `${T18}\n33018\t=\t1-143\t90003\n33018\t=\t144-302\t90017`);
+    expect(names(routes)).toEqual(['Chris', 'Parfait']); expect(results).toEqual([{ base: '33018', kind: 'new', note: '', filled: 1 }]);
+  });
+  it('本来就在表里的：先不动，列出来问；点了才改，改完不再列', () => {
+    const { routes, results } = apply(board(), `${T14}\n33014\t=\t1-116\t90004\n33014\t=\t117-233\t90004\n33014\t=\t234-349\t90020`), asks = results[0].ask!;
+    expect(names(routes)).toEqual(['Ben', 'Alain', 'Hamal', 'Alawi', 'Parfait']); expect(asks.length).toBe(1);
+    expect(planDiffs(routes, asks, reg)).toEqual([{ row: routes[0].id, to: '90004', zone: '33014-1NB', range: '1-116', now: 'Ben', name: 'Alain' }]);
+    const after = takePlan(routes, asks, reg); expect(names(after)).toEqual(['Alain', 'Alain', 'Hamal', 'Alawi', 'Parfait']); expect(planDiffs(after, asks, reg)).toEqual([]);
+    expect(buildLines(after).every(isChecked)).toBe(true); // 只换人，号段不动
+  });
+  it('它写的是中介主号，这里已经是他家的司机：一样。HOLD 的要问', () => {
+    const own = board().map(r => (r.routeNum === '33018-2-1' ? { ...r, ...driverFields('90002001', reg) } : r.routeNum === '33018-2-2' ? { ...r, isHold: true } : r));
+    const { routes, results } = apply(own, `${T18}\n33018\t=\t1-143\t90002\n33018\t=\t144-302\t90017`);
+    expect(planDiffs(routes, results[0].ask!, reg)).toMatchObject([{ zone: '33018-2NB', now: 'HOLD', name: 'Parfait' }]); expect(takePlan(routes, results[0].ask!, reg).some(r => r.isHold)).toBe(false);
+  });
+  it('NB 里已经派了他家的人，照派的那个填；派了别人的不在这里问，「派错」会说', () => {
+    const gave = (id: string) => apply(board(), `${T18.replace('143\t\tK4A', `143\t${id}\tK4A`)}\n33018\t=\t1-143\t90003`);
+    expect(gave('90003002').results[0].ask).toMatchObject([{ to: '90003002' }]); const other = gave('90001002'); expect(other.results[0].ask).toBeUndefined(); expect(assignState(other.routes[3], reg)).toBe('wrong');
+  });
+  it('号段对不上的、剪过的区，都不管', () => {
+    expect(apply(board(), `${T18}\n33018\t=\t1-150\t90003`).results[0].ask).toBeUndefined();
+    const cut = board().flatMap(r => (r.routeNum === '33018-2-1' ? [{ ...r, orderVolume: 100 }, { ...r, id: 'cut', routeNum: '33018-2-1.1', orderVolume: 43 }] : [r])); expect(buildLines(cut)[1].rows.length).toBe(3);
+    expect(apply(cut, `${T18}\n33018\t=\t1-143\t90003`).results[0].ask).toBeUndefined();
   });
 });

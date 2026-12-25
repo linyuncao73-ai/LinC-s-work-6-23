@@ -3,7 +3,7 @@ import type { DriverRegistry, RouteData } from '../types';
 import { DRIVER_MAX_CAPACITIES } from '../types';
 import { FAR, LINES, ROUTE_NAMES, TEMPLATES } from '../core/config';
 import { applyNbRanges, buildLines, defaultK, isChecked, isConfirmed, lineInfo, nbDriver, rangeText, segments, zonesOf, type Line, type Patches, type Segment } from '../core/nb';
-import { assignList, assignState, shownInNb, type LineResult } from '../core/nbTable';
+import { assignList, assignState, shownInNb, type LineResult, type planDiffs } from '../core/nbTable';
 import { otherBookmark } from '../bookmarklet';
 import { t } from '../i18n';
 import MapView, { COLORS } from '../MapView';
@@ -14,6 +14,8 @@ interface Props {
   onPatch: (p: Patches) => void; onOpenEditor: () => void; onReply: () => void;
   /** null = 不是号段表；[] = 没改（比如日期不对，没换） */
   onTable: (text: string) => LineResult[] | null;
+  /** 侧边栏的 Claude 分的人和这里不一样的段。true = 照它的改 */
+  planDiff: ReturnType<typeof planDiffs>; onPlan: (yes: boolean) => void;
   onSetK: (base: string, k: number) => void;
 }
 interface Item { label: string; text: string; hint: string; setup: boolean; /** 单数、号段或人变了，key 就变，要重做 */ key: string; done: boolean }
@@ -47,7 +49,7 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
   return out;
 }
 
-export default function NbView({ routes, registry, off, batchId, onPatch, onOpenEditor, onReply, onTable, onSetK }: Props) {
+export default function NbView({ routes, registry, off, batchId, onPatch, onOpenEditor, onReply, onTable, planDiff, onPlan, onSetK }: Props) {
   const lines = useMemo(() => buildLines(routes).filter(l => l.total > 0), [routes]);
   const [base, setBase] = useState('');
   const [progress, setProgress] = useState<Progress>(() => { try { return JSON.parse(localStorage.getItem('nb_steps2') || '{}'); } catch { return {}; } });
@@ -86,7 +88,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
   const paste = (text: string) => { const r = onTable(text); setOldBookmark(otherBookmark(text)); setReport(r === null ? 'bad' : r.length ? r : null); };
   const tally = info.flatMap(x => x.states.filter((_, i) => !x.segs[i].hold));
   const count = (s: string) => tally.filter(x => x === s).length;
-  const notes = Array.isArray(report) ? report.filter(r => r.note) : [], good = Array.isArray(report) ? report.filter(r => r.kind !== 'bad').length : 0;
+  const notes = Array.isArray(report) ? report.filter(r => r.note) : [], good = Array.isArray(report) ? report.filter(r => r.kind !== 'bad').length : 0, filled = Array.isArray(report) ? report.reduce((n, r) => n + (r.filled ?? 0), 0) : 0;
   const list = assignList(routes, registry, off, batchId);
   const copy = async (text: string, key: string) => {
     try { await navigator.clipboard.writeText(text); } catch { window.prompt(t('浏览器不让自动复制，按 Ctrl+C：', 'Press Ctrl+C to copy:'), text); }
@@ -110,6 +112,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
       {Array.isArray(report) && (
         <div role="status" className="text-sm text-slate-800 md:col-span-2">
           <p className="font-bold text-teal-800">{t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} lines. `)}{count('ok') + count('wrong') + count('unsure') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, `In NB: ${count('ok')} assigned right${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
+          {filled > 0 && <p className="mt-1">{t(`${filled} 段的司机照侧边栏 Claude 分的填了。`, `${filled} ranges use the drivers Claude in the side panel planned.`)}</p>}
           {notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
         </div>
       )}
@@ -147,6 +150,16 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
   return (
     <div className="space-y-6 pb-20">
       {pasteBox}
+      {planDiff.length > 0 && (
+        <section role="status" className="rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm text-amber-950">
+          <p className="font-bold">{t(`侧边栏的 Claude 分的人，有 ${planDiff.length} 段和这里不一样`, `Claude in the side panel planned other drivers for ${planDiff.length} ranges`)}</p>
+          <ul className="mt-2 space-y-1">{planDiff.map(d => <li key={d.row}><b>{d.zone}</b> [{d.range}] {t(`这里是 ${d.now}，Claude 分给 ${d.name}`, `here: ${d.now}, Claude: ${d.name}`)}</li>)}</ul>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button onClick={() => onPlan(true)} className="rounded-lg bg-amber-900 px-4 py-2 font-bold text-white hover:bg-amber-950">{t('照 Claude 的改', "Use Claude's")}</button>
+            <button onClick={() => onPlan(false)} className="rounded-lg border border-current px-4 py-2 font-bold">{t('留着这里的', 'Keep these')}</button>
+          </div>
+        </section>
+      )}
       <div className="grid items-start gap-6 lg:grid-cols-[210px_1fr]">
         <nav aria-label={t('每条线', 'Lines')} className="rounded-2xl border border-slate-200 bg-white p-3 lg:sticky lg:top-24 lg:max-h-[80vh] overflow-y-auto">
           <p className="px-2 pb-2 text-xs font-bold text-slate-600">{t(`做完 ${finished} / ${info.length} 条`, `${finished} of ${info.length} lines done`)}</p>

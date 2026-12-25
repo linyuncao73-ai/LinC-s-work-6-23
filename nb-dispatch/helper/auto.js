@@ -55,9 +55,56 @@
   const regions = () => [...zoneText().matchAll(/(区域 \d+|33\d{3}-\d ?NB|未分组)\s*(?:改名)?\s*(\d+) 单(?:\s*(?:号段|序号)?\s*(\d+)\s*[–\-—]\s*(\d+))?/g)].map(m => ({ name: m[1], n: +m[2], from: +m[3], to: +m[4] }));
   /** 自己打开的都收掉：算法结果、框选、排单状态、勾着的单 */
   const tidy = async () => {
-    if (btns('应用此结果').length) { btns('关闭')[0]?.click(); await S(500); }
+    await S(0); if (btns('应用此结果').length) { btns('关闭')[0]?.click(); await S(500); }
     await settle(); btns('退出框选')[0]?.click(); await S(300); await settle();
   };
+
+  /* ---- 接上侧边栏的 Claude（计算在 side.js）。它排过的线，切点、派了谁照它存的；它正在跑就不碰 NB。
+   * 它是一段一段跑的，中间会停下来想。书签做到一半它又开始了，下一步（S）就停手，连收尾也不做，让它接着弄 ---- */
+  const claude = () => NBSide.linesOf(localStorage.getItem('yowT'), st.batch, C.cutsFit), running = () => window.NB?.job?.done === false, WAITS = ['侧边栏的 Claude 正在用 NB，等它停了再点', 'Claude in the side panel is using NB. Wait until it stops'], WAIT = () => WAITS[+en], cutText = c => c.map(r => r.join('-')).join(' | ');
+  /** 看过它的哪一版切点。书签后来自己记的、人手改的更新；它又重排过，切点变了，才再用它的 */
+  const seen = () => store().side?.[st.sub] || {};
+  const noted = no => { const l = claude()[no]; if (l) try { localStorage.setItem(KEY, JSON.stringify({ ...store(), side: { [st.sub]: { ...seen(), [no]: cutText(l.map(r => r.cut)) } } })); } catch { /* 存不了，下次再用一遍它的 */ } };
+  /** 动 NB 之前。它排完，最后一条线会留在排单状态：确定都存好了就替它收掉，不确定就问，有没存的不碰 */
+  const afterClaude = async () => {
+    if (running()) throw new Error(WAIT());
+    if (!window.NB || st.job || popup() || !orderPanel() || !(picked() || btn('结束排单并清空') || btn('退出框选'))) return;
+    const on = [...props().checkedOrderIds], z = zonesOnScreen(), open = zoneText(); if (!on.every(i => has(props().storedOrders, i))) return;
+    const same = open ? !!z && cutText(z.cuts) === cutText((claude()[z.no] || []).map(r => r.cut)) : !on.length;
+    if (!same && (open || !confirm(T(`NB 还停在排单状态。勾着的 ${on.length} 单都存好了，看着是 Claude 排完留下的。\n点「确定」，书签替你收掉，接着往下做。自己正在改这条线，就点「取消」。`, `NB is still in scheduling mode. All ${on.length} ticked orders are saved, so this looks left over from Claude.\nPress OK to let the bookmark close it and go on. If you are changing this line yourself, press Cancel.`)))) return;
+    await tidy();
+  };
+  /** 它自动圈完以后，有没有人在 NB 里改过圈：照同一套算法再分一次，看现在的号是不是还按那几区排。圈边上差几单不算 */
+  const redrawn = (L, l) => {
+    const k = l.length; if (k < 2 || L.gone || !zoneMap || !l.every(r => r.auto) || !L.xy.every(o => o.coord)) return false;
+    const g = C.inferCuts(A.split(L.xy.map(o => o.coord), k, zoneMap[`${L.no}-${k}`], C.inRing).zone, k), slack = Math.max(5, Math.round(L.items.length * 0.05));
+    return g.match < 0.9 || l.some((r, i) => Math.abs(r.cut[1] - g.cuts[i][1]) > slack);
+  };
+  /** 读完一条线，看它存过没有 */
+  const fromClaude = L => {
+    const l = claude()[L.no], n = L.items.length; if (!l || !n || L.bad) return;
+    const cuts = l.map(r => r.cut), key = cutText(cuts), end = cuts[cuts.length - 1][1], mine = st.cuts[st.sub] ??= {}, own = mine[L.no];
+    if (end !== n) { L.warn.push(T(`Claude 存的号段到 ${end}，NB 里排到 ${n}，没用它的`, `Claude saved ranges up to ${end}, but NB goes up to ${n}, so they were not used`)); return; }
+    if (seen()[L.no] !== key) {
+      if (C.cutsFit(own, n) && cutText(own) !== key) L.warn.push(T(`书签以前记的是 ${cutText(own)}，Claude 存的是 ${key}，用了 Claude 的。看一眼 NB 地图，不对就改切点`, `The bookmark had ${cutText(own)}, Claude saved ${key}. Claude's ranges are used. Check the NB map and fix the cuts if they are wrong`));
+      mine[L.no] = cuts; st.even[L.no] = false; save(); noted(L.no);
+    }
+    if (!mine[L.no] || cutText(mine[L.no]) !== key) return; // 人改过切点，照人的
+    L.side = l; L.items = L.items.map(i => (i.gone && i.driver === '?' ? { ...i, driver: l.find(r => i.n <= r.cut[1]).got || '?' } : i));
+    if (redrawn(L, l)) L.warn.push(T('Claude 排完以后，这条线好像又改过圈。看一眼 NB 地图，不对就改切点', 'The zones of this line seem to have changed after Claude drew them. Check the NB map and fix the cuts if they are wrong'));
+  };
+  const sideNote = () => {
+    const all = Object.keys(claude()), used = all.filter(no => st.lines[no]?.side); if (!running() && !all.length) return null;
+    return el('p', { className: 'side' }, running() ? WAIT()
+      : used.length ? T(`${used.join('、')} 的切点用的是侧边栏 Claude 存的。后来在 NB 里自己改过圈的，点「改切点」改过来`, `The cuts for ${used.join(', ')} come from Claude in the side panel. If you changed the zones in NB later, press "Change cuts"`)
+        : T(`侧边栏的 Claude 排过 ${all.join('、')}。等它都做完，点上面的「读号段」，切点、派了谁都照它存的来`, `Claude in the side panel scheduled ${all.join(', ')}. When it is finished, press "Read ranges" above to get its cuts and drivers`));
+  };
+  /** 它开始、停下，面板跟着换。它一开始，之前的提示就不算了：照着去点 NB 的「清空」会弄坏它正在做的。人正在填切点就先不重画 */
+  let ran = running(); setInterval(() => {
+    const on = running(), old = st.note, wait = WAITS.includes(old); if (st.busy || root.activeElement?.tagName === 'INPUT') return;
+    if (on ? wait || (!ran && old) : wait) st.note = on ? WAIT() : '';
+    if (on !== ran || st.note !== old) { ran = on; draw(); }
+  }, 1000);
 
   /* ---- 算分区。先看和真排用同一套 ---- */
   const kOf = no => st.k[no] ?? K_DEFAULT[no] ?? 1;
@@ -183,7 +230,7 @@
       step(T('没看到「已入库」，刷新看存上没有', 'NB did not confirm, checking after a refresh')); await tidy(); await freshen(); await openLine(no); await until(() => sorted(no) === os.length, 4000);
       if (sorted(no) !== os.length) stopLine(T(`点了「应用区域排单」，刷新后 NB 里只存了 ${sorted(no)} 单，应该是 ${os.length} 单`, `After 「应用区域排单」 and a refresh, NB has ${sorted(no)} orders saved instead of ${os.length}`), { last: sorted(no) > 0 });
     }
-    await S(1000); (st.cuts[st.sub] ??= {})[no] = cuts; st.even[no] = false; st.k[no] = cuts.length; save();
+    await S(1000); (st.cuts[st.sub] ??= {})[no] = cuts; st.even[no] = false; st.k[no] = cuts.length; save(); noted(no);
     return { cuts, far, left: p.out.length, even: p.mode === 'even' };
   };
 
@@ -200,7 +247,7 @@
       await release(); guard(); await showArea(); guard(); if (!look()) throw new Error(st.note);
       if (au.sub !== st.sub) Object.assign(au, { sub: st.sub, view: {}, rows: {}, keep: new Set(), show: '', ok: false }); // 换批次了
       await loadMap(); lock = await navigator.wakeLock?.request('screen').catch(() => null); await f();
-    } catch (e) { st.note = e.message; if (!st.stop) au.report = report(e.message); }
+    } catch (e) { st.note = e.message; if (!st.stop && !running()) au.report = report(e.message); }
     lock?.release?.(); document.title = title; st.busy = ''; veil.hidden = true; draw();
   };
   const tell = (no, i, n, zh, e) => { document.title = `${i + 1}/${n} ${no} · NB`; st.busy = T(`${zh}。别动 NB`, `${e}. Do not touch NB`); draw(); };
@@ -208,7 +255,7 @@
   const preview = nos => work(async () => {
     for (const [i, no] of nos.entries()) {
       tell(no, i, nos.length, `正在看 ${no}（${i + 1}/${nos.length}）`, `Looking at ${no} (${i + 1}/${nos.length})`); note(no);
-      try { if (allGone(need(head(no), T(no + ' 不在列表里', no + ' is not in the list')))) au.view[no] = { done: true }; else { await openAll(no); snap(no); } } catch (e) { if (st.stop) break; au.view[no] = { err: e.message }; au.report = report(e.message, no); }
+      try { if (allGone(need(head(no), T(no + ' 不在列表里', no + ' is not in the list')))) au.view[no] = { done: true }; else { await openAll(no); snap(no); } } catch (e) { if (st.stop) break; if (running()) throw e; au.view[no] = { err: e.message }; au.report = report(e.message, no); }
     }
     const h = heads().find(x => /^\s*33\d{3}/.test(x.innerText) && opened(x)); if (h) h.click();
     if (st.stop) st.note = T('停了', 'Stopped');
@@ -226,7 +273,7 @@
         catch (e) {
           const lost = au.wiped ? T('。旧的排单已经清掉了，这条要重新排', '. The old schedule is already cleared, so this line must be scheduled again') : '';
           au.rows[no] = { ok: false, redo: !!e.redo, text: (e.skip ? e.message : st.stop ? T('停了，没存', 'Stopped. Nothing was saved') : T(`${at}时停下：${e.message}`, `Stopped while ${at}: ${e.message}`)) + lost };
-          if (!e.skip || e.no) { if (!st.stop) { note(`出错 ${e.message}`); au.report = report(e.message, no); } } await tidy(); if (e.skip || e.last || st.stop) { if (!e.skip) bad++; break; } if (t) bad++;
+          if (!e.skip || e.no) { if (!st.stop && !running()) { note(`出错 ${e.message}`); au.report = report(e.message, no); } } await tidy(); if (e.skip || e.last || st.stop) { if (!e.skip) bad++; break; } if (t) bad++;
         }
       }
       if (done) {
@@ -278,7 +325,7 @@
     if (au.ask) return el('section', { className: 'ask' }, el('h3', {}, T(`${au.ask.no} 圈好了，还没存`, `${au.ask.no} is drawn, not saved yet`)), el('p', {}, T('拖一拖 NB 的地图看：每一区是不是连成一片，1、2、3 的位置对不对。不满意可以在 NB 里自己改圈，改好再点「存」。', 'Move the NB map around. Is each zone one piece, and are 1, 2, 3 in the right places? You can change the zones in NB yourself, then save.')),
       au.ask.bad && el('p', { className: 'warn' }, T(`还不能存：${au.ask.bad}`, `Cannot save yet: ${au.ask.bad}`)), el('div', { className: 'bar' }, el('button', { className: 'main', onclick: () => { au.ask.say = 'yes'; } }, T('圈对了，存进 NB', 'Looks right, save')), el('button', { onclick: () => { au.ask.say = 'no'; } }, T('不对，不存', 'Wrong, do not save'))));
     const n = Object.keys(au.view).length, ready = !st.busy && st.totals.length > 0, rest = todo(), small = st.totals.filter(l => rest.includes(l.no) && kOf(l.no) > 1).sort((a, b) => a.total - b.total)[0]?.no || rest[0];
-    return el('section', {}, el('h3', {}, T('自动排线', 'Auto schedule'), el('span', { className: 'dim' }, T('试用，不派司机', 'trial, never assigns drivers'))),
+    return [sideNote(), el('section', {}, el('h3', {}, T('自动排线', 'Auto schedule'), el('span', { className: 'dim' }, T('试用，不派司机', 'trial, never assigns drivers'))),
       !n && el('p', { className: 'dim' }, T('先看一遍：把每条线打开，算好怎么圈，画给你看，不到一分钟。看过没问题再排。', 'Look first: it opens each line, works out the zones and draws them for you. Under a minute. Schedule only after you have checked.')),
       n > 0 && !au.ok && rest.length > 0 && el('p', { className: 'dim' }, T('先排一条单少的。圈好会停下来等你看，你点了「存」才存。想先排别的，点那一行的「排这条」。', 'Start with one small line. It stops after drawing and saves only when you say so. To start with another line, press "Schedule" on that row.')),
       el('div', { className: 'bar' }, el('button', { className: n ? '' : 'main', disabled: !ready, onclick: () => preview(st.totals.map(l => l.no)) }, n ? T('重新看一遍', 'Look again') : T('先看会怎么圈（不动 NB）', 'Show me the zones first (changes nothing)')),
@@ -286,7 +333,7 @@
         au.ok && rest.length > 0 && el('button', { className: 'main', disabled: !ready, onclick: () => auto(rest) }, T(`排剩下的 ${rest.length} 条，约 ${rest.length} 分钟`, `Schedule the other ${rest.length}, about ${rest.length} min`))),
       au.sum && el('p', { className: 'tip good' }, au.sum),
       au.report && el('div', { className: 'bar' }, el('button', { onclick: async e => { await copy(au.report, e.currentTarget); if (/^(已复制|Copied)/.test(st.note)) { st.note = T('已复制，贴到和 Claude 的对话里', 'Copied. Paste it into the chat with Claude'); foot(true); } } }, T('复制问题，发给 Claude', 'Copy the problem for Claude')), el('span', { className: 'dim' }, T('里面没有地址、单号、人名', 'No addresses, order numbers or names in it'))),
-      n > 0 && picture(), n > 0 && st.totals.map(l => autoRow(l, ready)));
+      n > 0 && picture(), n > 0 && st.totals.map(l => autoRow(l, ready)))];
   };
   /** 做事的时候盖住 NB，免得鼠标碰到地图。书签自己的点击不受影响 */
   const veil = el('div', { className: 'veil', hidden: true }); for (const t of ['wheel', 'pointerdown', 'mousedown', 'pointermove', 'mousemove']) veil.addEventListener(t, e => { e.stopPropagation(); if (t === 'wheel') e.preventDefault(); }, { passive: false });

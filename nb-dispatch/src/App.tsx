@@ -8,7 +8,7 @@ import BookmarkCheck from './views/BookmarkCheck';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
 import { baseOf, buildFromTotals, buildLines, driverFields, isChecked, isConfirmed, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
-import { applyNbTable, parseNbTable, type LineResult } from './core/nbTable';
+import { applyNbTable, parseNbTable, planDiffs, takePlan, type LineResult, type PlanAsk } from './core/nbTable';
 import { parseNbRoster } from './core/roster';
 import { parseExcelFile } from './services/excelParser';
 import { RouteData, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, keepNames, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getDispatchDateString, findBatch, boardDay, boardCovers, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
@@ -1959,6 +1959,11 @@ const App: React.FC = () => {
     setCloudStatus({ type: 'success', message: [up.changed.length ? t(`单数更新了 ${up.changed.join('、')}，司机没动`, `Volumes updated for ${up.changed.join(', ')}. Drivers kept`) : t('单数和原来一样，没有改', 'Same volumes as before. Nothing changed'), up.lostCuts.length ? t(`${up.lostCuts.join('、')} 剪过的单要重剪`, `Split ${up.lostCuts.join(', ')} again`) : ''].filter(Boolean).join(t('。', '. ')) });
   };
 
+  /** 侧边栏的 Claude 分的人和这里不一样的那几段，等人点一下 */
+  const [planAsk, setPlanAsk] = useState<PlanAsk[]>([]);
+  const planDiff = useMemo(() => planDiffs(routes, planAsk, registry), [routes, planAsk, registry]);
+  const answerPlan = (yes: boolean) => { if (yes) setRoutes(prev => takePlan(prev, planDiff, registry).map(withCapacity)); setPlanAsk([]); };
+
   /** 书签的号段表：号段、单数、NB 里派给了谁，一次更新所有线 */
   const handleNbTable = (text: string): LineResult[] | null => {
     const table = parseNbTable(text);
@@ -1972,6 +1977,7 @@ const App: React.FC = () => {
       if (offDate !== date) { setEbinderManualOverrides({}); setOffDate(date); }
     }
     setRoutes(out.routes.map(withCapacity));
+    setPlanAsk(out.results.flatMap(r => r.ask ?? []));
     // 真圈出来的单数记下来，下次估得更准
     setLearned(prev => ({ ...prev, ...learnShares(buildLines(out.routes).filter(isConfirmed).flatMap(l => l.rows.map(r => r.row))) }));
     setBatchInfo(prev => ({ ...(fresh ? { date, batchId: '' } : prev), ...(table.batchId ? { batchId: table.batchId } : {}), totalVolume: out.routes.reduce((n, r) => n + r.orderVolume, 0) }));
@@ -2318,7 +2324,7 @@ const App: React.FC = () => {
                       <>
                         {view === 'main' && <MainEditor routes={routes} registry={registry} offDriverIds={offDriverIdsFinal} onUpdate={onUpdateRoute} onAssign={handleAssign} onDeleteRow={onDeleteRoute} onAddRow={addEmptyRow} onOpenSplit={setSplittingRoute} onOpenReassign={setReassigningRoute} onOpenFeedback={() => setShowFeedbackModal(true)} />}
                         {view === 'reports' && <MessagesView routes={routes} registry={registry} batchInfo={batchInfo} off={offDriverIdsFinal} contacts={teamContacts} color={getAgencyColor} onBatch={b => setBatchInfo(prev => ({ ...(b.date === undefined ? {} : { day: boardDay(prev) }), ...prev, ...b }))} />}
-                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setShowFeedbackModal(true)} onTable={handleNbTable} onSetK={handleSetK} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
+                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setShowFeedbackModal(true)} onTable={handleNbTable} planDiff={planDiff} onPlan={answerPlan} onSetK={handleSetK} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
                         {view === 'print' && <PrintView routes={routes} registry={registry} batchInfo={batchInfo} />}
                       </>
                     )}
@@ -2358,8 +2364,8 @@ const App: React.FC = () => {
             onImportUni={handlePasteTableImport}
             onCreate={handleCreateFromTotals} onFile={handleImportFileOrders}
             onTable={text => {
-              const got = handleNbTable(text), bad = got?.filter(x => x.kind === 'bad').map(x => x.base) ?? [];
-              if (got?.length) setCloudStatus({ type: bad.length ? 'error' : 'success', message: t(`${got.length - bad.length} 条线的号段填好了${bad.length ? `，${bad.join('、')} 有问题，回 NB 看` : ''}`, `Ranges filled in for ${got.length - bad.length} lines${bad.length ? `. Check ${bad.join(', ')} in NB` : ''}`) });
+              const got = handleNbTable(text), bad = got?.filter(x => x.kind === 'bad').map(x => x.base) ?? [], filled = got?.reduce((n, x) => n + (x.filled ?? 0), 0) ?? 0;
+              if (got?.length) setCloudStatus({ type: bad.length ? 'error' : 'success', message: t(`${got.length - bad.length} 条线的号段填好了${filled ? `，${filled} 段的司机照侧边栏 Claude 分的填了` : ''}${bad.length ? `，${bad.join('、')} 有问题，回 NB 看` : ''}`, `Ranges filled in for ${got.length - bad.length} lines${filled ? `. ${filled} ranges use the drivers Claude in the side panel planned` : ''}${bad.length ? `. Check ${bad.join(', ')} in NB` : ''}`) });
             }} />
         )}
         {showFeedbackModal && (

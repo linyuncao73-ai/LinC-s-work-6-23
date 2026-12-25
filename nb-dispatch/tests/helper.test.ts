@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import raw from '../helper/core.js?raw';
+import sideRaw from '../helper/side.js?raw';
 import zones from '../src/data/zones.json';
 import { BOOKMARK_VERSION, TRIAL_VERSION, bookmarkCode, bookmarkHref, otherBookmark, whichBookmark } from '../src/bookmarklet';
 import { parseNbTable } from '../src/core/nbTable';
@@ -7,7 +9,7 @@ import { parseLineTotals } from '../src/core/nb';
 import { findBatch } from '../src/types';
 
 // 书签里跑的就是这份源码，这里直接拿来测
-const C = new Function(`${raw}; return NBCore`)();
+const C = new Function(`${raw}; return NBCore`)(), Side = new Function(`${sideRaw}; return NBSide`)();
 
 describe('书签：切点', () => {
   it('必须从 1 接到末尾', () => {
@@ -138,8 +140,34 @@ describe('试用书签', () => {
     expect(decodeURIComponent(bookmarkHref(true).slice('javascript:'.length))).toBe(code); expect(code).toContain(TRIAL_VERSION);
   });
   it('普通书签里没有自动排线；试用的也不派司机、不点「重置」', () => {
-    for (const w of ['应用此结果', '自动排线', 'NBPlan', '清除排单\'']) expect(normal, w).not.toContain(w);
+    for (const w of ['应用此结果', '自动排线', 'NBPlan', '清除排单\'', 'NBSide', 'yowT', 'Claude', '/*SIDE']) expect(normal, w).not.toContain(w);
+    expect(code).not.toContain('/*SIDE');
     expect(code).not.toMatch(/(press|btns?)\('(分配司机|确认派单|重置|确定重置)'/);
   });
   it('复制出来的表网站照收', () => { expect(otherBookmark(C.totalsText('THIRD202612231200', [], TRIAL_VERSION))).toBe(false); });
+});
+
+describe('侧边栏的 Claude 排过的线', () => {
+  const row = (no: string, a: number, b: number, more = {}) => ({ k: `${no.slice(3)}-1`, no, a, b, n: b - a + 1, area: 'X', ...more }), at = '45.271,-75.741 K2J:80';
+  const read = (rows: unknown, batch = 'THIRD202612231200') => Side.linesOf(JSON.stringify({ THIRD202612231200: rows, THIRD202612221200: [row('33014', 1, 300)] }), batch, C.cutsFit);
+  it('只要这个批次的；切点、打算给谁、派了谁都在', () => {
+    expect(read([row('33014', 117, 233, { own: '90004', drv: '90004001', who: '某人', at }), row('33014', 1, 116, { own: '90008', at }), row('33019', 1, 86), row('33019', 87, 173, { own: '不认识' })])).toEqual({
+      '33014': [{ cut: [1, 116], own: '90008', got: '', auto: true }, { cut: [117, 233], own: '90004', got: '90004001', auto: true }],
+      '33019': [{ cut: [1, 86], own: '', got: '', auto: false }, { cut: [87, 173], own: '', got: '', auto: false }] });
+    expect(read([], 'THIRD202612221200')).toEqual({ '33014': [{ cut: [1, 300], own: '', got: '', auto: false }] });
+  });
+  it('号断了的线不要；没存过、存坏了、换了格式都当没有', () => {
+    expect(Object.keys(read([row('33014', 1, 116), row('33014', 118, 233), row('33018', 5, 90), row('33025', 1, 121)]))).toEqual(['33025']);
+    for (const bad of [null, '', '{', '[]', '{"THIRD202612231200":7}', '{"THIRD202612231200":[null,{"no":"14"}]}']) expect(Side.linesOf(bad, 'THIRD202612231200', C.cutsFit), String(bad)).toEqual({});
+  });
+  it('打算给谁跟在号段表后面，网站读得回来；没定的不写', () => {
+    const line = { no: '33014', rows: C.rowsOf('33014', Array.from({ length: 233 }, (_, i) => ({ n: i + 1, driver: '', fsa: '' })), [[1, 116], [117, 233]]), note: '', side: read([row('33014', 1, 116, { own: '90008' }), row('33014', 117, 233)])['33014'] };
+    const [x] = parseNbTable(C.rangesText('THIRD202612231200', [line], TRIAL_VERSION) + Side.planText([line, { no: '33018' }]))!.lines;
+    expect(x.plan).toEqual([{ from: 1, to: 116, id: '90008' }]); expect(x.zones).toEqual([{ from: 1, to: 116 }, { from: 117, to: 233 }]);
+  });
+});
+
+it('普通书签的内容变了，版本号也要跟着变：员工装的是旧内容，不改版本网站认不出来', () => {
+  // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：BOOKMARK_VERSION 换新的，再把下面的指纹换成报错里的
+  expect([BOOKMARK_VERSION, createHash('sha256').update(bookmarkCode()).digest('hex').slice(0, 12)]).toEqual(['12-24b', '58709b7c890f']);
 });

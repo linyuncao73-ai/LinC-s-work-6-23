@@ -39,8 +39,12 @@ export default function InstallCard({ open = false }: { open?: boolean }) {
       <ByHand />
       {trial && (
         <div className="mt-5 border-t border-slate-200 pt-4">
-          <p className="font-bold text-slate-900">{t('试用：能自动排线的书签', 'Trial: the bookmark that schedules lines')}</p>
-          <p className="mt-1 text-sm text-slate-700">{t('多一块「自动排线」：先画图给你看会怎么圈，这一步不动 NB；第一条圈好会停下，你点了「存」才存进去；不派司机。还没在真的 NB 上跑过，先拿一条单少的线试。装好后先刷新 NB 页面，再点它。', 'It adds "Auto schedule". First it draws the zones for you to see and changes nothing in NB. It stops after drawing the first line and saves only when you say so. It never assigns drivers. It has not run on the real NB yet, so start with one small line. After adding it, reload the NB page, then click it.')}</p>
+          <p className="font-bold text-slate-900">{t('试用：能自动排线、能接上侧边栏 Claude 的书签', 'Trial: schedules lines, and works with Claude in the side panel')}</p>
+          <div className="mt-1 space-y-2 text-sm text-slate-700">
+            <p><b>{t('线是侧边栏的 Claude 排的：', 'Claude in the side panel scheduled the lines: ')}</b>{t('等它做完，在同一个 Chrome 里点书签 →「读号段」→「复制号段表」，贴回这个网站。切点、派了谁、打算给谁，都照它存的来。它正在动 NB 时，书签会等着。', 'when it is finished, click the bookmark in the same Chrome → "Read ranges" → "Copy ranges", and paste it on this site. The cuts, who was assigned and who is planned all come from what Claude saved. While Claude is using NB, the bookmark waits.')}</p>
+            <p><b>{t('不用 Claude，让书签自己排：', 'Let the bookmark schedule, without Claude: ')}</b>{t('点「自动排线」。先画图给你看会怎么圈，这一步不动 NB；第一条圈好会停下，你点了「存」才存进去；不派司机。先拿一条单少的线试。', 'use "Auto schedule". First it draws the zones for you to see and changes nothing in NB. It stops after drawing the first line and saves only when you say so. It never assigns drivers. Start with one small line.')}</p>
+            <p>{t('两样都还没在真的 NB 上跑过。装好后先刷新 NB 页面，再点它。', 'Neither has run on the real NB yet. After adding it, reload the NB page, then click it.')}</p>
+          </div>
           <a ref={trialLink} onClick={click} onDragStart={markTried} className="mt-3 inline-block cursor-grab rounded-lg border border-teal-700 px-5 py-2.5 text-sm font-bold text-teal-800 hover:bg-teal-50">{t('NB 自动排线（试用）', 'NB auto schedule (trial)')}</a>
           <p className="mt-2 text-xs text-slate-600">{t(`版本 ${TRIAL_VERSION}`, `Version ${TRIAL_VERSION}`)}</p>
           <ByHand trial />

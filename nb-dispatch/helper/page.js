@@ -12,7 +12,7 @@
   const store = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
   let en = store().lang === 'en';
   const T = (zh, e) => (en ? e : zh);
-  const S = ms => new Promise(r => setTimeout(r, ms)), vis = e => !!e && e.getClientRects().length > 0;
+  const S = ms => new Promise(r => setTimeout(r, ms))/*SIDE_STEP*/, vis = e => !!e && e.getClientRects().length > 0;
   const need = (v, m) => { if (!v) throw new Error(m); return v; };
   const until = async (f, ms) => { for (let t = 0; t < ms; t += 250) { const v = f(); if (v) return v; await S(250); } return null; };
   const btn = (t, root = document) => [...root.querySelectorAll('button')].find(b => b.innerText.trim() === t && vis(b) && !b.disabled);
@@ -76,7 +76,7 @@
   };
   /** 看完一条线，把「查看路线」带出来的状态收掉 */
   const settle = async () => {
-    const f = btn('结束排单并清空'); if (f) { f.click(); (await until(() => btn('确定清空'), 4000))?.click(); await S(1500); }
+    /*SIDE_HOLD*/const f = btn('结束排单并清空'); if (f) { f.click(); (await until(() => btn('确定清空'), 4000))?.click(); await S(1500); }
     if (picked()) { btn('清空')?.click(); await S(800); }
   };
 
@@ -113,7 +113,7 @@
     if (st.busy) return;
     const z = zonesOnScreen(), sb = z && (orderPanel() ? sub().subBatchNo : st.sub); if (!z || !sb) return;
     st.sub = st.sub || sb;
-    if (JSON.stringify((st.cuts[sb] || {})[z.no]) !== JSON.stringify(z.cuts)) { (st.cuts[sb] ??= {})[z.no] = z.cuts; st.even[z.no] = false; save(); st.saw = z.no; draw(); }
+    if (JSON.stringify((st.cuts[sb] || {})[z.no]) !== JSON.stringify(z.cuts)) { (st.cuts[sb] ??= {})[z.no] = z.cuts; st.even[z.no] = false; save();/*SIDE_SAW*/ st.saw = z.no; draw(); }
   };
 
   /* ---- 分区图：和排线网站用同一份 ---- */
@@ -210,7 +210,7 @@
   };
   /** 收掉书签自己勾的。面板也不能再写「勾好了」：一单没勾时点「分配司机」，NB 会选中全部 */
   const release = async () => {
-    try { result(); } catch { /* 面板没开着，看不了 */ }
+    /*SIDE_WAIT*/try { result(); } catch { /* 面板没开着，看不了 */ }
     if (popup()) return; // 窗口还开着，人正在派这一段，等派完
     if (mine()) await settle();
     st.job = null; st.jobs.forEach(j => { if (j.state === 'picked') j.state = ''; });
@@ -262,7 +262,7 @@
         if (st.stop) { st.note = T('停了。没读到的线点「读号段」再读', 'Stopped. Press "Read ranges" for the rest'); break; }
         st.busy = T(`正在读 ${no}（${i + 1}/${list.length}），先别动 NB`, `Reading ${no} (${i + 1}/${list.length}). Do not touch NB`); draw();
         if (touched) await settle(); touched = true;
-        try { st.lines[no] = await readLine(no); } catch (e) { st.lines[no] = { no, total: route(no).orderCount || 0, scheduled: 0, gone: 0, items: [], xy: [], drivers: [], suspects: [], warn: [e.message] }; }
+        try { st.lines[no] = await readLine(no);/*SIDE_LINE*/ } catch (e) {/*SIDE_STOP*/ st.lines[no] = { no, total: route(no).orderCount || 0, scheduled: 0, gone: 0, items: [], xy: [], drivers: [], suspects: [], warn: [e.message] }; }
       }
       // 有单派掉了：谁拿了几单，去「司机」面板看
       const out = list.map(no => st.lines[no]).filter(L => L && L.items.some(i => i.gone || i.driver.startsWith('?'))), due = L => L.items.filter(i => i.driver).length;
@@ -277,7 +277,7 @@
         }
       }
     } catch (e) { st.note = e.message; }
-    if (touched) { await settle().catch(() => {}); if (picked()) st.note = T(`NB 里还勾着 ${picked()} 单，派单前先点 NB 的「清空」`, `${picked()} orders are still ticked in NB. Press 「清空」 in NB before assigning`); }
+    if (touched/*SIDE_LEFT*/) { await settle().catch(() => {}); if (picked()) st.note = T(`NB 里还勾着 ${picked()} 单，派单前先点 NB 的「清空」`, `${picked()} orders are still ticked in NB. Press 「清空」 in NB before assigning`); }
     st.busy = ''; draw();
   };
 
@@ -333,7 +333,7 @@
         el('div', { className: 'bar' }, el('button', { className: 'main', disabled: !st.totals.length, onclick: e => copy(C.totalsText(st.batch, st.totals, VER), e.currentTarget) }, T('复制单量', 'Copy volumes')),
           el('span', { className: 'dim' }, st.totals.length ? T(`${st.totals.length} 条线，${sum} 单，${st.batch}`, `${st.totals.length} lines, ${sum} orders, ${st.batch}`) : ''), !st.totals.length && el('button', { onclick: async () => { st.note = ''; try { await showArea(); } catch (e) { st.note = e.message; } look(); draw(); } }, T('再找一次', 'Look again'))),
         el('div', { className: 'bar' }, st.busy ? el('button', { onclick: () => { st.stop = true; } }, T('停', 'Stop')) : el('button', { className: v.length ? '' : 'main', onclick: () => read() }, T('读号段', 'Read ranges')),
-          v.length > 0 && !st.busy && el('button', { className: 'main', onclick: e => copy(C.rangesText(st.batch, v, VER), e.currentTarget) }, T('复制号段表', 'Copy ranges')),
+          v.length > 0 && !st.busy && el('button', { className: 'main', onclick: e => copy(C.rangesText(st.batch, v, VER)/*SIDE_PLAN*/, e.currentTarget) }, T('复制号段表', 'Copy ranges')),
           el('span', { className: 'dim' }, v.length ? T(`读好 ${v.length - bad} 条`, `${v.length - bad} lines ready`) + (bad ? T(`，${bad} 条有问题`, `, ${bad} with problems`) : '') : T('排完、圈完区再读，一两分钟', 'After zones are done. Takes a minute or two'))),
         st.saw && !v.length ? el('p', { className: 'dim' }, T(`已记下 ${Object.keys(st.cuts[st.sub] || {}).join('、')} 的分区`, `Zones saved for ${Object.keys(st.cuts[st.sub] || {}).join(', ')}`)) : null,
         !v.length && !st.busy ? el('p', { className: 'hint' }, T('圈区、改名时让这个面板一直开着，它会记下每个区的号段。别刷新 NB。', 'Keep this panel open while you draw and rename zones. It saves each range. Do not refresh NB.')) : null,

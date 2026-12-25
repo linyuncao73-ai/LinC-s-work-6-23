@@ -5,3 +5,4 @@
 .box.big:not(.mini-box){width:892px}
 .box.asking .body>:not(.ask){display:none}.box.looked .hint{display:none}.ask p{margin:4px 0}
 .veil{position:fixed;inset:0;z-index:2147482999;background:rgba(20,30,45,.06);cursor:progress}.veil[hidden]{display:none}
+.side{color:#0f4c5c;background:#e6f4f6;border-radius:4px;padding:5px 8px;margin:6px 0;font-size:13px}

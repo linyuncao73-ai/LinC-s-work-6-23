@@ -78,6 +78,13 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   await nb.evaluate(() => { nb.s.mute = 'quiet'; }); await go('33030'); A.match(await panel(), /33030[\s\S]*✓ 排好了/); A.equal((await applied()).length, 2);
   await nb.evaluate(() => { nb.s.mute = 'lost'; }); await go('33019'); A.match(await panel(), /刷新后 NB 里只存了 0 单，应该是 171 单/); A.equal((await applied()).length, 2); A.deepEqual(await state(), CLEAN); await nb.evaluate(() => { nb.s.mute = ''; });
   await hit('33019'); await until(() => nb.evaluate(() => nb.s.draw?.zones.length === 1), '没圈区'); await ui('button:text-is("停")').click(); await until(idle, '停不下来'); A.match(await panel(), /停了/); A.equal((await applied()).length, 2); A.deepEqual(await state(), CLEAN);
+  // 圈到一半、等人看的时候，侧边栏的 Claude 开始动 NB：马上停手，不收尾（会点掉它正在做的），也不出报错
+  for (const when of [() => nb.evaluate(() => nb.s.draw?.zones.length === 1), async () => /算路线/.test(await busy()), () => nb.evaluate(() => !!nb.s.cards)]) {
+    await hit('33019'); await until(when, '没到那一步'); await nb.evaluate(() => { window.NB = { job: { log: [], done: false } }; clicks.length = 0; }); await until(idle, '没停手'); await ctx.clock.runFor(2500); p = await panel();
+    A.match(p, /等它停了再点$/); A.doesNotMatch(p, /复制问题，发给 Claude/); A.deepEqual(await did(), []); A.equal((await applied()).length, 2);
+    await nb.evaluate(() => { NB.job.done = true; nb.s.session = false; nb.s.checked = []; nb.s.draw = nb.s.cards = null; }); await ctx.clock.runFor(1500); A.doesNotMatch(await panel(), /等它停了再点$/);
+  }
+  await nb.evaluate(() => { delete window.NB; });
   // 清掉旧的以后才出错：说清楚旧的没了
   await nb.evaluate(() => { nb.s.skew = 60; }); await go('33018'); A.match(await panel(), /没存。旧的排单已经清掉了，这条要重新排/); await nb.evaluate(() => { nb.s.skew = 0; });
   // 整条给一个人；不排的不在「剩下的」里
