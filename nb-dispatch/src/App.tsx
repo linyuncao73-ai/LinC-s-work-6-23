@@ -4,6 +4,7 @@ import ImportModal, { type Prefill } from './views/ImportModal';
 import NbView from './views/NbView';
 import MessagesView from './views/MessagesView';
 import InstallCard from './views/InstallCard';
+import BookmarkCheck from './views/BookmarkCheck';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
 import { baseOf, buildFromTotals, buildLines, driverFields, isChecked, isConfirmed, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
@@ -2226,6 +2227,7 @@ const App: React.FC = () => {
               <button onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} className="h-10 px-3 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 transition-all">{lang === 'zh' ? 'English' : '中文'}</button>
             </div>
         </header>
+        <BookmarkCheck onInstall={trial => { if (trial) window.history.replaceState(null, '', '?auto'); setView('bookmarks'); window.scrollTo(0, 0); }} />
         {cloudStatus && (
           <div className={`fixed top-20 left-1/2 -translate-x-1/2 z-[1090] px-5 py-2.5 rounded-2xl text-xs flex items-center gap-2 shadow-lg border ${
             cloudStatus.type === 'loading' ? 'bg-blue-50 text-blue-700 border-blue-100'

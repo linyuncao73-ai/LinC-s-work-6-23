@@ -28,6 +28,23 @@ const LINES = [
   A.match(t, /排 12\/24\/2026 的班/); await shot(site, '01-home');
   const href = await site.locator('a', { hasText: 'NB 排线助手' }).getAttribute('href'); A.match(href, /^javascript:/);
 
+  // ---- 装完书签在网站上点一下：对的说对，旧的说旧。书签自己的面板不留在网站上。另开一个不用假时钟的窗口，假时钟会盖掉浏览器的「怎么打开的」
+  {
+    const own = await br.newContext({ viewport: { width: 1360, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'], deviceScaleFactor: shots ? 2 : 1 }), g = await own.newPage(); g.on('pageerror', e => errs.push(`验书签: ${e.message}`)); await own.route(/supabase\.co|tile\.openstreetmap/, r => r.abort());
+    const open = () => g.goto('http://localhost:4181/'), tap = c => g.evaluate(x => { (0, eval)(x); }, c), code = decodeURIComponent(href.slice(11)), left = () => g.evaluate(() => [document.querySelectorAll('#nb-helper').length, '__nbHelper' in window, localStorage.getItem('nb_bookmark_tried')]), btn = n => g.getByRole('button', { name: n, exact: true });
+    await open(); for (let i = 0; i < 2; i++) { await tap(code); await g.getByRole('status').getByText('✓ 书签装好了').waitFor(); A.deepEqual(await left(), [0, false, null]); if (!i) { await btn('关掉').click(); A.equal(await g.getByRole('status').count(), 0); } }
+    await shot(g, '01b-bookmark-ok'); await tap(code.replace(/VER = "[^"]+"/, 'VER = "12-20"')); await g.getByRole('alert').getByText('这个书签是旧的').waitFor(); A.deepEqual(await left(), [0, false, null]);
+    // 刚装过、没验过，网站又被打开一遍：问是不是点了书签。刷新不问，验过不问，说了不是就不再问
+    const asks = () => g.getByText('刚才点的是书签吗？').count(), copyCode = async () => { await btn('去重装').click(); await btn('复制书签代码').click(); await btn('已复制 ✓').waitFor(); };
+    await copyCode(); A.equal(await g.evaluate(() => navigator.clipboard.readText()), href); await g.reload(); A.equal(await asks(), 0); await open(); A.equal(await asks(), 1); await shot(g, '01c-bookmark-jumped');
+    await copyCode(); await shot(g, '01d-install', { fullPage: true }); await tap(code); await g.getByRole('status').waitFor(); await open(); A.equal(await asks(), 0);
+    const tried = (hours = 0) => g.evaluate(h => localStorage.setItem('nb_bookmark_tried', String(Date.now() - h * 3600000)), hours);
+    await tried(); await open(); await btn('不是，关掉').click(); await open(); A.equal(await asks(), 0); await tried(25); await open(); A.equal(await asks(), 0);
+    // 白天装、晚上才用也问；贴过书签复制的表就不问了
+    await tried(8); await open(); A.equal(await asks(), 1); await g.evaluate(() => navigator.clipboard.writeText('NB单量\tTHIRD202612231200\t书签 12-24b\n33014\t349')); await g.getByRole('button', { name: '粘贴单量' }).click(); await g.locator('textarea').click(); await g.keyboard.press('Control+V'); A.equal(await asks(), 0); await open(); A.equal(await asks(), 0); await own.close();
+  }
+  log('装完书签当场验');
+
   // ---- NB 页面：面板停在「司机」页签时也能自己切过去
   await nb.route('http://nb.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset=utf-8><div id=app></div>' }));
   const openNb = async fmt => { await nb.goto('http://nb.test/'); await nb.addScriptTag({ content: vue }); await nb.addScriptTag({ content: mock }); await nb.evaluate(([l, z, f]) => startMock({ lines: l, zones: z, driverFormat: f }), [LINES, zones.templates, fmt]); };

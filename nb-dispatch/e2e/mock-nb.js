@@ -4,7 +4,9 @@
  * 线头写「总 / 没派 / 已派」，整条派完写「已全部规划」，也没有「查看路线」了。派掉的单刷新后不在「区域」里，
  * 只在「司机」面板看得到，那边也要刷新才是新的。dropNow：不等刷新，一派出去就从列表里消失。
  * 选批次的窗口关掉后还留在页面里，列着别的批次。s.dup：下一次「确认派单」报 Duplicate entry，一单没派，窗口还开着。
- * auto：另外仿造排单、地图选点、区域框选、清除排单、虚拟路线，给试用书签用。地图是假的，只有位置换算是真的。
+ * auto：另外仿造排单、地图选点、区域框选、清除排单、虚拟路线，给试用书签用。地图是假的，只有位置换算是真的（和真 Google 地图对过，差不到 1 像素）。
+ * 页面上另有两张小地图，认错了就圈歪。还有单没分进区时「应用区域排单」是灰的。
+ * s.slow 路网降级几次；s.skew 圈歪多少像素；s.flaky 前几次圈歪；s.mute：lost 点了应用没存上，quiet 存上了但没提示。
  * window.nb 给测试用：圈区、派司机、改号。
  */
 window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false }) => {
@@ -14,16 +16,17 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false 
   let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const pointIn = rings => { const r = rings.reduce((a, b) => (b.length > a.length ? b : a)), xs = r.map(p => p[0]), ys = r.map(p => p[1]); for (;;) { const x = Math.min(...xs) + rnd() * (Math.max(...xs) - Math.min(...xs)), y = Math.min(...ys) + rnd() * (Math.max(...ys) - Math.min(...ys)); if (inRing(x, y, r)) return { x, y }; } };
   // 每条线：counts 是圈出来的每区单数。号码按区 1、2、3 连续编
-  const all = lines.map(({ no, counts, unscheduled = 0, broken, test, virtual = 0 }) => {
+  const all = lines.map(({ no, counts, unscheduled = 0, broken, test, far, virtual = 0 }) => {
     const t = zones[`${no}-${counts.length}`], list = []; let n = 0;
     counts.forEach((c, z) => { for (let i = 0; i < c; i++) { n++; list.push({ id: `N26${no}${String(n).padStart(4, '0')}`, stop: n - 1 + (broken && n > 4 ? 1 : 0), zone: z + 1, address: `${n} Main St`, postalCode: ['K2J 1A1', 'K2G 2B2', 'K4A 3C3'][z % 3], coord: t ? pointIn(t[z].rings) : { x: -75.7, y: 45.4 } }); } });
     if (test) list[3].address = 'TEST ORDER';
+    if (far) { const y = Math.min(...list.map(o => o.coord.y)); list[5].coord = { x: list[5].coord.x, y: y - 0.1 }; list[5].address = '9 Wrong Pin Rd'; } // 往南 11 公里
     list.sort(() => rnd() - 0.5);
     return { no, counts, list, virtual, off: new Set(list.slice(0, unscheduled).map(o => o.id)) };
   });
   const lineOf = no => all.find(l => l.no === no), stored = new Set(all.flatMap(l => l.list.filter(o => !l.off.has(o.id)).map(o => o.id)));
   const real = new Map(), drivers = new Map(); let seen = new Map(); // real：服务器上谁拿了哪单；drivers：页面上刚派的；seen：上次刷新时页面看到的
-  const s = reactive({ on: {}, top: { YUL: true, YOW: true }, checked: [], session: false, who: '', dialog: '', region: null, tab: '司机', loading: false, dup: false, spot: -1, from: ['', ''], cards: null, draw: null, msg: '', ask: '', slow: 0, skew: 0, mute: false });
+  const s = reactive({ on: {}, top: { YUL: true, YOW: true }, checked: [], session: false, who: '', dialog: '', region: null, tab: '司机', loading: false, dup: false, spot: -1, from: ['', ''], cards: null, draw: null, msg: '', ask: '', slow: 0, skew: 0, flaky: 0, mute: '' });
   const x = shallowReactive({ v: 0, map: new Map(), panel: [], routes: all.map(l => ({ routeNo: l.no, orderCount: l.list.length, orders: [], virtualRoutes: Array(l.virtual).fill({}) })) });
   const listed = l => l.list.filter(o => !seen.has(o.id)), numbered = l => listed(l).filter(o => !l.off.has(o.id));
   const wrap = id => (!id ? id : driverFormat === 'object' ? { driverId: 8123, driverNo: id, driverName: '某人' } : driverFormat === 'text' ? `某人(${id})` : driverFormat === 'internal' ? 8123 : Number(id));
@@ -36,7 +39,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false 
     for (const l of all) for (const [i, id] of seen) if (l.list.some(o => o.id === i)) { const d = by.get(id) ?? { driverNum: Number(id), name: `\u200b司机 ${id}`, driverRoutePlans: [{ customerOrders: [] }] }, os = d.driverRoutePlans[0].customerOrders; os.push({ routeNumber: l.no, deliveryOrderSortNo: os.length + 1 }); by.set(id, d); }
     const list = [...by.values()]; setTimeout(() => { x.panel = list.slice(0, Math.ceil(list.length / 2)); }, 700); setTimeout(() => { x.panel = list; }, 1900);
   };
-  const b = (t, f) => h('button', { onClick: () => { window.clicks.push(t); f?.(); } }, t);
+  const b = (t, f, off = false) => h('button', { disabled: off, onClick: () => { window.clicks.push(t); f?.(); } }, t);
   const OrderPanel = defineComponent({
     name: 'OrderPanel', props: ['subBatchList', 'storedOrders', 'sortedCoordsMap', 'orderDriverMap', 'checkedOrderIds', 'v'], emits: ['toggleOrder'],
     render() {
@@ -61,16 +64,18 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false 
     window.google = { maps: { LatLng: class { constructor(a, o) { this.a = a; this.o = o; } lat() { return this.a; } lng() { return this.o; } }, LatLngBounds: class { constructor() { this.n = -90; this.s = 90; this.e = -180; this.w = 180; } extend(p) { this.n = Math.max(this.n, p.lat); this.s = Math.min(this.s, p.lat); this.e = Math.max(this.e, p.lng); this.w = Math.min(this.w, p.lng); } }, event: { trigger: (m, t, e) => m['on' + t](e) } } };
     const pane = mapDiv.querySelector('.gm-style > div'), d = s;
     pane.addEventListener('pointerdown', e => { if (d.draw?.pen) trail = [[e.clientX, e.clientY]]; }); pane.addEventListener('pointermove', e => { trail?.push([e.clientX, e.clientY]); });
-    pane.addEventListener('pointerup', () => { if (!trail) return; const ring = trail.map(p => [p[0] + d.skew, p[1]]), z = d.draw.zones, had = new Set(z.flatMap(q => [...q.ids])); trail = null; if (d.draw.pen === '新建') z.push({ name: `区域 ${z.length + 1}`, ids: new Set(), edit: null }); const to = z[z.length - 1]; for (const i of d.checked) if (!had.has(i)) { const p = at(byId.get(i)); if (inRing(p[0], p[1], ring)) to.ids.add(i); } d.draw.pen = ''; x.v++; paint(); });
+    pane.addEventListener('pointerup', () => { if (!trail) return; const dx = d.flaky > 0 ? 60 : d.skew, ring = trail.map(p => [p[0] + dx, p[1]]), z = d.draw.zones, had = new Set(z.flatMap(q => [...q.ids])); trail = null; if (d.flaky) d.flaky--; if (d.draw.pen === '新建') z.push({ name: `区域 ${z.length + 1}`, ids: new Set(), edit: null }); const to = z[z.length - 1]; for (const i of d.checked) if (!had.has(i)) { const p = at(byId.get(i)); if (inRing(p[0], p[1], ring)) to.ids.add(i); } d.draw.pen = ''; x.v++; paint(); });
     setInterval(() => { if (!s.draw) paint(); }, 1000);
   }
   const free = () => { const had = new Set(s.draw.zones.flatMap(q => [...q.ids])); return s.checked.filter(i => !had.has(i)); };
   const MapBox = defineComponent({ name: 'PlanMap', setup(_, { expose }) { const mapObj = shallowReactive({ value: map }); expose({ mapObj: map }); return { mapObj }; }, render() { return h('div', { ref: 'el' }); }, mounted() { this.$refs.el.append(mapDiv); } });
-  const tools = () => [h(MapBox), h('div', { style: 'position:relative;z-index:2;width:880px;background:#fff' }, [0, 1].flatMap(i => [h('input', { placeholder: i ? '终点经纬度' : '起点经纬度', value: s.from[i] }), b('地图选点', () => { s.spot = i; })]).concat(b('排单', () => { const bad = s.slow > 0; if (bad) s.slow--; setTimeout(() => { s.cards = [0, 1, 2, 3, 4].map(i => ({ km: (80 + i * 7 - (i === 3 ? 30 : 0)).toFixed(1), bad })); }, 900); }),
+  /** 页面上别的小地图，比如订单详情里的 */
+  const Mini = defineComponent({ name: 'MiniMap', setup() { const d = document.createElement('div'); d.style.cssText = 'width:60px;height:40px'; d.className = 'gm-mini'; const small = { getZoom: () => 3, getCenter: () => ({ lat: () => 0, lng: () => 0 }), getDiv: () => d, fitBounds() {}, onclick() {} }; return { small: shallowReactive({ value: small }).value, d }; }, render() { return h('div', { ref: 'el' }); }, mounted() { this.$refs.el.append(this.d); } });
+  const tools = () => [h(Mini), h(MapBox), h(Mini), h('div', { style: 'position:relative;z-index:2;width:880px;background:#fff' }, [0, 1].flatMap(i => [h('input', { placeholder: i ? '终点经纬度' : '起点经纬度', value: s.from[i] }), b('地图选点', () => { s.spot = i; })]).concat(b('排单', () => { const bad = s.slow > 0; if (bad) s.slow--; setTimeout(() => { s.cards = [0, 1, 2, 3, 4].map(i => ({ km: (80 + i * 7 - (i === 3 ? 30 : 0)).toFixed(1), bad })); }, 900); }),
     s.cards ? [h('div', { style: 'display:flex;gap:8px' }, s.cards.map(c => h('div', [`方案 总里程 ${c.km} km ${c.bad ? '直线估算' : ''}`, b('应用此结果', () => { window.used = c.km; s.cards = null; s.session = true; })]))), b('关闭', () => { s.cards = null; })] : [],
     s.session && !s.draw ? b('区域框选', () => { setTimeout(() => { s.draw ??= { zones: [], pen: '' }; }, 300); }) : [],
     s.draw ? [b('新建', () => { s.draw.pen = '新建'; }), b('加选', () => { s.draw.pen = '加选'; }), b('退出框选', () => { s.draw = null; }), h('div', { class: 'region', 'data-v': x.v }, ['区域顺序 ', ...(() => { let n = 1; return s.draw.zones.map(z => { const from = n; n += z.ids.size; return h('div', [z.edit === null ? z.name : h('input', { value: z.edit, onInput: e => { z.edit = e.target.value; }, onKeydown: e => { if (e.key === 'Enter') { z.name = z.edit; z.edit = null; } } }), ' ', h('button', { class: 'mini-link', onClick: () => { z.edit = z.name; } }, '改名'), ` ${z.ids.size} 单 号段 ${from}–${n - 1}`]); }); })(), h('div', `未分组 ${free().length} 单`), b('自动分配未分组', () => { for (const i of free()) { let q = [Infinity]; for (const z of s.draw.zones) for (const j of z.ids) { const a = byId.get(i).coord, c = byId.get(j).coord, d = Math.hypot(a.x - c.x, a.y - c.y); if (d < q[0]) q = [d, z]; } q[1].ids.add(i); } x.v++; say('分好了'); }),
-      b('应用区域排单', () => { const zs = s.draw.zones.map(z => [...z.ids]); let n = 0; const l = all.find(a => a.list.some(o => o.id === zs[0][0])); if (s.mute) return; zs.forEach((ids, z) => ids.forEach(i => { const o = byId.get(i); o.stop = n++; o.drawn = z + 1; stored.add(i); l.off.delete(i); })); window.applied = [...(window.applied || []), [l.no, ...zs.map(z => z.length)]]; s.draw = null; say(`${n} 单已入库`); x.v++; })])] : []))];
+      b('应用区域排单', () => { const zs = s.draw.zones.map(z => [...z.ids]); let n = 0; const l = all.find(a => a.list.some(o => o.id === zs[0][0])); if (s.mute === 'lost') return; zs.forEach((ids, z) => ids.forEach(i => { const o = byId.get(i); o.stop = n++; o.drawn = z + 1; stored.add(i); l.off.delete(i); })); window.applied = [...(window.applied || []), [l.no, ...zs.map(z => z.length)]]; s.draw = null; if (s.mute !== 'quiet') say(`${n} 单已入库`); x.v++; }, free().length > 0)])] : []))];
   const tab = (name, f) => h('div', { onClick: f, style: s.tab === name ? 'font-weight:bold' : '' }, name);
   createApp({ render: () => h('div', [
     h('div', { class: 'el-dialog', style: 'display:none' }, 'THIRD202612241200 THIRD202612231200 THIRD202612221200'),

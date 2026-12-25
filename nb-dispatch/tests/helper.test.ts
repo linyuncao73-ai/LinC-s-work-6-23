@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import raw from '../helper/core.js?raw';
 import zones from '../src/data/zones.json';
-import { BOOKMARK_VERSION, TRIAL_VERSION, bookmarkCode, bookmarkHref, otherBookmark } from '../src/bookmarklet';
+import { BOOKMARK_VERSION, TRIAL_VERSION, bookmarkCode, bookmarkHref, otherBookmark, whichBookmark } from '../src/bookmarklet';
 import { parseNbTable } from '../src/core/nbTable';
 import { parseLineTotals } from '../src/core/nb';
 import { findBatch } from '../src/types';
@@ -124,6 +124,11 @@ describe('书签本身', () => {
     expect([...new Set(clicks)].sort()).toEqual(['查看路线', '刷新', '清空', '确定清空', '结束排单并清空', '退出框选'].sort());
     for (const no of ['清除排单', '重置', '确定重置', '分配司机', '确认派单', '应用此结果', '撤销']) expect(code, no).not.toMatch(new RegExp(`btn\\('${no}'`));
   });
+});
+
+it('装完点一下：认得出是哪个书签、是不是旧的', () => {
+  expect(whichBookmark(BOOKMARK_VERSION)).toEqual({ trial: false, old: false }); expect(whichBookmark(TRIAL_VERSION)).toEqual({ trial: true, old: false });
+  expect(whichBookmark('12-20')).toEqual({ trial: false, old: true }); expect(whichBookmark('12-24b-auto1')).toEqual({ trial: true, old: true });
 });
 
 describe('试用书签', () => {

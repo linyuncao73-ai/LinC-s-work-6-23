@@ -5,6 +5,24 @@ const NBPlan = (() => {
   const tally = (lab, k) => Array.from({ length: k }, (_, z) => lab.filter(l => l === z + 1).length);
   const most = labs => { const f = {}; labs.forEach(l => { f[l] = (f[l] || 0) + 1; }); return +Object.entries(f).sort((a, b) => b[1] - a[1])[0][0]; };
 
+  /** 点到线段几公里 */
+  const off = (p, a, b) => { const k = [78.3, 111.2], [x, y, dx, dy] = [(p.x - a[0]) * k[0], (p.y - a[1]) * k[1], (b[0] - a[0]) * k[0], (b[1] - a[1]) * k[1]], t = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - t * dx, y - t * dy); };
+  /**
+   * 哪些单先不排。test 测试单；none 没有坐标；far 坐标像是错的；'' 照排。
+   * far：离同邮编的单 3 公里以上，又落在这条线外面 1 公里以上；或者离这条线 30 公里以上。
+   * 只看 3 公里的话，加蒂诺、远郊每晚会多挑出好几单地址没错的。rings 是这条线的范围，没有就只看 3 公里。
+   */
+  const odd = (os, rings, inRing) => {
+    const fsa = o => (o.postalCode || '').replace(/\s/g, '').slice(0, 3).toUpperCase();
+    const out = p => (!rings ? 1.1 : rings.some(r => inRing(p.x, p.y, r)) ? 0 : Math.min(...rings.flatMap(r => r.map((a, i) => off(p, a, r[(i + 1) % r.length])))));
+    return os.map(o => {
+      if (/\btest\b/i.test(o.address || '')) return 'test'; if (!o.coord) return 'none'; const d = out(o.coord); if (d > 30) return 'far'; if (d <= 1) return '';
+      // 同一个错地方可能有两单，几乎叠在一起的不算数
+      const same = os.filter(q => q.coord && fsa(q) === fsa(o)).map(q => km(q.coord, o.coord)).filter(x => x > 0.05);
+      return same.length >= 4 && Math.min(...same) > 3 ? 'far' : '';
+    });
+  };
+
   /** 每单归哪一区。先照分区图；图外的跟最近的单走；太不匀才调匀；离大片超过 1.5 公里的一小撮不拆开 */
   const split = (pts, k, template, inRing) => {
     const n = pts.length, avg = n / k, lab = pts.map(p => (template || []).findIndex(s => s.rings.some(r => inRing(p.x, p.y, r))) + 1), known = pts.map((p, i) => i).filter(i => lab[i]);
@@ -71,5 +89,5 @@ const NBPlan = (() => {
     for (let i = 0; i < 4; i++) { const n = Math.max(2, Math.ceil(Math.hypot(C[i + 1][0] - C[i][0], C[i + 1][1] - C[i][1]) / 15)); for (let j = 1; j <= n; j++) out.push([C[i][0] + ((C[i + 1][0] - C[i][0]) * j) / n, C[i][1] + ((C[i + 1][1] - C[i][1]) * j) / n]); }
     return out;
   };
-  return { split, ends, pixel, cover, path };
+  return { odd, split, ends, pixel, cover, path };
 })();
