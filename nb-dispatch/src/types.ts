@@ -171,10 +171,10 @@ export const ZONE_NAMES: Record<string, string> = {
 
   // 33020
   '33020': 'Aylmer',
-  '33020-2-1': 'Aylmer E',
-  '33020-2-2': 'Aylmer W',
-  '33020-1': 'Aylmer E',
-  '33020-2': 'Aylmer W',
+  '33020-2-1': 'Aylmer W',
+  '33020-2-2': 'Aylmer E',
+  '33020-1': 'Aylmer W',
+  '33020-2': 'Aylmer E',
 
   // 33022
   '33022-1': 'Gatineau W',

@@ -35,6 +35,36 @@ const NBCore = (() => {
     return [...m].map(([k, n]) => ({ no: k.slice(0, 5), id: k.slice(6), n })).sort((a, b) => a.no - b.no || a.id - b.id);
   };
 
+  /**
+   * 「司机」面板 → 每条线谁拿了哪段。NB 给每单都留着整条线的号（deliveryOrderSortNo），所以号段能直接读出来。
+   * 同一条线里号码撞了的，是后来单独排的几单（飞单），号从 1 另起：留下单数最多的一套当整条线，撞的那几段标 extra。
+   * loose：撞的太多，说明 NB 给每个人的号都从 1 起，接不成一条线，网站只按单数排，号段不算数。
+   */
+  const boardOf = list => {
+    const lines = new Map();
+    for (const d of list) for (const p of [].concat(d.driverRoutePlans || [])) {
+      const by = new Map();
+      for (const o of p.customerOrders || []) if (/^33\d{3}$/.test(o.routeNumber)) { if (!by.has(o.routeNumber)) by.set(o.routeNumber, []); by.get(o.routeNumber).push(+o.deliveryOrderSortNo); }
+      for (const [no, v] of by) {
+        if (!lines.has(no)) lines.set(no, []);
+        const out = lines.get(no), who = { id: String(d.driverNum), name: String(d.name || '').replace(/[\u200b-\u2060\t\n]/g, ' ').trim() };
+        if (v.some(x => !(x > 0)) || new Set(v).size !== v.length) { out.push({ ...who, from: 0, to: 0, n: v.length }); continue; }
+        v.sort((a, b) => a - b).forEach((x, i) => { const l = out[out.length - 1]; if (i && l.to === x - 1) { l.to = x; l.n++; } else out.push({ ...who, from: x, to: x, n: 1 }); });
+      }
+    }
+    return [...lines].sort((a, b) => a[0] - b[0]).map(([no, runs]) => {
+      const r = runs.filter(x => x.n && x.from).sort((a, b) => a.to - b.to || a.from - b.from), best = [{ n: 0, pick: [] }];
+      r.forEach((x, i) => {
+        let j = i; while (j > 0 && r[j - 1].to >= x.from) j--;
+        const take = { n: best[j].n + x.n, pick: [...best[j].pick, x] }; best.push(take.n > best[i].n ? take : best[i]);
+      });
+      const main = best[r.length].pick, extra = runs.filter(x => !main.includes(x)), rows = []; let at = 1;
+      if (extra.some(x => !x.from || x.n > 40)) return { no, loose: true, rows: [...runs].sort((a, b) => b.n - a.n), extra: [] };
+      for (const x of main) { if (x.from > at) rows.push({ id: '', name: '', from: at, to: x.from - 1, n: x.from - at }); rows.push(x); at = x.to + 1; }
+      return { no, loose: false, rows, extra };
+    });
+  };
+
   const inRing = (x, y, r) => {
     let c = false;
     for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [a, b] = r[i], [p, q] = r[j]; if ((b > y) !== (q > y) && x < ((p - a) * (y - b)) / (q - b) + a) c = !c; }
@@ -77,10 +107,14 @@ const NBCore = (() => {
   const totalsText = (batch, lines, ver) => [`NB单量\t${batch}\t书签 ${ver}`, ...lines.map(l => `${l.no}\t${l.total}`)].join('\n');
   const rangesText = (batch, lines, ver) => [`NB号段\t${batch}\t书签 ${ver}`, '线\t区\t号段\t单量\t已派司机\t邮编',
     ...lines.flatMap(l => [...l.rows.map(r => [l.no, r.zone, `${r.from}-${r.to}`, r.n, r.driver, r.fsa.join(' ')].join('\t')), ...(l.drivers || []).map(d => `${l.no}\t@\t${d.id}\t${d.n}`), ...(l.note ? [`${l.no}\t!\t${l.note}`] : [])])].join('\n');
+  /** 派单结果。号段前有 + 的是飞单，号自己从 1 起；写 ~ 的，号段接不上。= 是这条线在 NB 里的总单数 */
+  const boardText = (batch, lines, totals, ver) => [`NB派线\t${batch}\t书签 ${ver}`, '线\t号段\t单量\t司机号\t名字',
+    ...lines.flatMap(l => [...l.rows.map(r => [l.no, l.loose ? '~' : `${r.from}-${r.to}`, r.n, r.id, r.name]), ...l.extra.map(r => [l.no, `+${r.from}-${r.to}`, r.n, r.id, r.name])].map(r => r.join('\t'))),
+    ...totals.map(t => `${t.no}\t=\t${t.total}`)].join('\n');
   /** 网站复制来的派单表：线 号段 司机号 名字 */
   const parseJobs = text => {
     const ls = String(text).replace(/\r/g, '').split('\n').map(l => l.split('\t')), head = ls.find(l => l[0].trim() === 'NB派单'); if (!head) return null;
     return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), state: '' }] : []; }) };
   };
-  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, totalsText, rangesText, parseJobs };
+  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, totalsText, rangesText, boardText, parseJobs };
 })();

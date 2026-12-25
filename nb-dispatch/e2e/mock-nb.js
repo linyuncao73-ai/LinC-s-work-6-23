@@ -36,7 +36,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false 
   /** 「司机」面板：每人的派送号都从 1 开始。分两批加载出来 */
   const openDrivers = () => {
     s.tab = '司机'; x.panel = []; const by = new Map([['20061', { driverNum: 20061, name: 'Montreal', driverRoutePlans: [{ customerOrders: [{ routeNumber: '55001', deliveryOrderSortNo: 1 }] }] }]]);
-    for (const l of all) for (const [i, id] of seen) if (l.list.some(o => o.id === i)) { const d = by.get(id) ?? { driverNum: Number(id), name: `\u200b司机 ${id}`, driverRoutePlans: [{ customerOrders: [] }] }, os = d.driverRoutePlans[0].customerOrders; os.push({ routeNumber: l.no, deliveryOrderSortNo: os.length + 1 }); by.set(id, d); }
+    for (const l of all) for (const [i, id] of seen) if (l.list.some(o => o.id === i)) { const d = by.get(id) ?? { driverNum: Number(id), name: `\u200b司机 ${id}`, driverRoutePlans: [{ customerOrders: [] }] }, os = d.driverRoutePlans[0].customerOrders; os.push({ routeNumber: l.no, deliveryOrderSortNo: s.whole ? l.list.find(o => o.id === i).stop + 1 : os.length + 1 }); by.set(id, d); } // s.whole：12/25 起真 NB 留着整条线的号
     const list = [...by.values()]; setTimeout(() => { x.panel = list.slice(0, Math.ceil(list.length / 2)); }, 700); setTimeout(() => { x.panel = list; }, 1900);
   };
   const b = (t, f, off = false) => h('button', { disabled: off, onClick: () => { window.clicks.push(t); f?.(); } }, t);

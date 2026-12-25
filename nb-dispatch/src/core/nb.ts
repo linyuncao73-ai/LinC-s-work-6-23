@@ -37,6 +37,9 @@ export function nextCut(routes: RouteData[], routeNum: string): string {
   return `${base}.${Math.max(0, ...used) + 1}`;
 }
 
+/** 飞单：NB 里单独排、单独派的几单，号自己从 1 起，不接在整条线后面。区号记 0：33017-2-0 */
+export const isExtra = (row: { routeNum: string }): boolean => parseRouteNum(row.routeNum)?.zone === 0;
+
 export interface Ranged { row: RouteData; start: number; end: number }
 export interface Line { base: string; rows: Ranged[]; total: number }
 
@@ -46,22 +49,26 @@ export function buildLines(routes: RouteData[]): Line[] {
   for (const r of routes) (map[baseOf(r.routeNum)] ??= []).push(r);
   return Object.keys(map).sort().map(base => {
     let at = 1;
-    const rows = sequenceRows(map[base]).map(row => {
+    const all = sequenceRows(map[base]), extra = all.filter(isExtra).map(row => ({ row, start: 1, end: Number(row.orderVolume) || 0 }));
+    const rows = all.filter(r => !isExtra(r)).map(row => {
       const n = Number(row.orderVolume) || 0, start = at;
       at += n;
       return { row, start, end: at - 1 };
     });
-    return { base, rows, total: at - 1 };
+    return { base, rows: [...rows, ...extra], total: at - 1 + extra.reduce((n, r) => n + r.end, 0) };
   });
 }
 
 export const rangeText = (r: { start: number; end: number }) => (r.end < r.start ? '0' : `${r.start}-${r.end}`);
 
 export interface Zone { zone: number; name: string; start: number; end: number; rows: Ranged[] }
-/** 一条线的区。剪出去的 .1 还在原来的区里 */
+/** 飞单有几单。整条线的号段只到 total 减去这个数 */
+export const extraCount = (line: Line): number => line.rows.reduce((n, r) => n + (isExtra(r.row) ? r.end : 0), 0);
+/** 一条线的区。剪出去的 .1 还在原来的区里，飞单不算区 */
 export function zonesOf(line: Line): Zone[] {
   const out: Zone[] = [];
   for (const r of line.rows) {
+    if (isExtra(r.row)) continue;
     const zone = parseRouteNum(r.row.routeNum)?.zone ?? out.length + 1, last = out[out.length - 1];
     if (last?.zone === zone) { last.end = r.end; last.rows.push(r); }
     else out.push({ zone, name: `${line.base}-${zone}NB`, start: r.start, end: r.end, rows: [r] });
@@ -96,7 +103,7 @@ export function applyNbRanges(line: Line, text: string): { patches: Patches; tot
     for (const r of z.rows) patches[r.row.id] = { nbRange: `${a}-${b}` };
     patches[main.row.id].orderVolume = rest;
   }
-  return { patches, total: at - 1 };
+  return { patches, total: at - 1 + extraCount(line) };
 }
 
 /** 要派的一段。同一个人拿两个区也分开，因为 NB 里是两个区域 */
@@ -177,9 +184,10 @@ export function learnShares(routes: RouteData[]): Record<string, number[]> {
     const v: number[] = [];
     for (const { row } of l.rows) {
       const p = parseRouteNum(row.routeNum);
-      if (p?.k) v[p.zone - 1] = (v[p.zone - 1] ?? 0) + row.orderVolume;
+      if (p?.k && p.zone) v[p.zone - 1] = (v[p.zone - 1] ?? 0) + row.orderVolume;
     }
-    if (l.total >= 30 && v.length === k && LINES[`${l.base}-${k}`] && [...v].every(x => x > 0)) out[`${l.base}-${k}`] = v.map(x => +(x / l.total).toFixed(3));
+    const main = l.total - extraCount(l);
+    if (main >= 30 && v.length === k && LINES[`${l.base}-${k}`] && [...v].every(x => x > 0)) out[`${l.base}-${k}`] = v.map(x => +(x / main).toFixed(3));
   }
   return out;
 }

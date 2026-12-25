@@ -8,14 +8,14 @@ import autoCss from '../helper/auto.css?raw';
 import { DEFAULT_SPLIT_COUNTS } from './types';
 
 /** 和书签内容一起改。面板上会显示，用来看员工装的是不是新的 */
-export const BOOKMARK_VERSION = '12-24b';
+export const BOOKMARK_VERSION = '12-25a';
 /** 试用书签：多一块「自动排线」，还接得上侧边栏的 Claude 排好的线，别的都一样。只在网址带 ?auto 时给，员工平时看不到 */
 export const TRIAL_VERSION = `${BOOKMARK_VERSION}-auto3`;
 const ZONES_URL = 'https://raw.githubusercontent.com/linyuncao73-ai/LinC-s-work-6-23/nb-dispatch/nb-dispatch/src/data/zones.json';
 
 /** 贴进来的单量表、号段表，是不是另一版书签复制的。旧书签派完司机后核对不了，要提醒换 */
 export const otherBookmark = (text: string): boolean => {
-  const m = text.match(/^NB(?:单量|号段)\t[^\t\r\n]*(?:\t书签 (\S+))?/m);
+  const m = text.match(/^NB(?:单量|号段|派线)\t[^\t\r\n]*(?:\t书签 (\S+))?/m);
   return !!m && m[1] !== BOOKMARK_VERSION && m[1] !== TRIAL_VERSION;
 };
 

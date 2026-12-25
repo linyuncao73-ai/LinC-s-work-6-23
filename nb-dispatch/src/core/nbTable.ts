@@ -1,7 +1,7 @@
 import type { DriverRegistry, RouteData } from '../types';
-import { findBatch } from '../types';
+import { SCAN_ID_MAP, findBatch, getDefaultTimeSlot } from '../types';
 import { t } from '../i18n';
-import { applyNbRanges, baseOf, buildLines, driverFields, isChecked, isTeamMain, nbDriver, rangeText, segments, teamOfNbId, zonesOf, type Line } from './nb';
+import { applyNbRanges, baseOf, buildLines, driverFields, extraCount, isChecked, isExtra, isTeamMain, nbDriver, placeOf, rangeText, segments, teamOfNbId, zonesOf, type Line } from './nb';
 
 /**
  * 书签「NB 排线助手」复制出来的号段表。每行：线 区 起-止 单量 已派司机 邮编。
@@ -82,7 +82,7 @@ function zonesFor(line: TableLine, old: Line | undefined): { zones: TableLine['z
   if (!old || !isChecked(old)) return { zones: [], why: t('NB 里已经派了司机，可是不知道每个区的号段。点开这条线，照 NB 填好号段，再贴一次', 'Drivers are already assigned in NB, but the range of each zone is unknown. Open this line, type the ranges from NB, then paste again') };
   const own = zonesOf(old);
   if (own.length === 1) return { zones: [{ from: 1, to: n }], why: '' };
-  return old.total === n ? { zones: own.map(z => ({ from: z.start, to: z.end })), why: '' }
+  return old.total - extraCount(old) === n || old.total === n ? { zones: own.map(z => ({ from: z.start, to: z.end })), why: '' }
     : { zones: [], why: t(`NB 里排了 ${n} 单，网站上的号段一共 ${old.total} 单，对不上。照 NB 重新填这条线的号段，再贴一次`, `NB has ${n} scheduled orders, but the ranges here add up to ${old.total}. Type the ranges from NB again, then paste once more`) };
 }
 
@@ -126,12 +126,12 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
     if (!old || zonesOf(old).length !== zones.length) {
       kind = old ? 'rebuilt' : 'new';
       if (old) notes.unshift(t(`网站原来是 ${zonesOf(old).length} 段，NB 里是 ${zones.length} 段，已按 NB 重排，司机要重新看一遍`, `The site had ${zonesOf(old).length} zones, NB has ${zones.length}. Rebuilt from NB, check the drivers again`));
-      next = [...next.filter(r => baseOf(r.routeNum) !== line.base), ...build(line.base, zones.map(z => z.to - z.from + 1))];
+      next = [...next.filter(r => baseOf(r.routeNum) !== line.base || isExtra(r)), ...build(line.base, zones.map(z => z.to - z.from + 1))];
     }
     const res = applyNbRanges(buildLines(next).find(l => l.base === line.base)!, text);
     if ('error' in res) { results.push({ base: line.base, kind: 'bad', note: res.error }); continue; }
     next = next.map(r => (res.patches[r.id] ? { ...r, ...res.patches[r.id] } : r));
-    const rows = buildLines(next).find(l => l.base === line.base)!.rows.filter(r => r.end >= r.start), size = (r: { start: number; end: number }) => r.end - r.start + 1;
+    const rows = buildLines(next).find(l => l.base === line.base)!.rows.filter(r => r.end >= r.start && !isExtra(r.row)), size = (r: { start: number; end: number }) => r.end - r.start + 1;
     const got = rows.map(r => assignedIn(r.start, r.end, line.parts)), open = rows.flatMap((_, i) => (got[i] === '?' ? [i] : []));
     const left = line.drivers.map(d => ({ id: d.id, n: d.n - rows.reduce((s, r, i) => s + (got[i] === d.id ? size(r) : 0), 0) })).filter(d => d.n > 0);
     const who = placeDrivers(open.map(i => { const { row } = rows[i], nb = nbDriver(row.driverId || '', row.driverGroup, reg); return { n: size(rows[i]), want: nb.team ? '' : nb.id, team: row.driverGroup ?? '' }; }), left);
@@ -154,13 +154,57 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
   return { routes: next, results };
 }
 
-/** NB 里派的和网站上写的是不是一回事。unsure：派掉了，看不出是谁 */
-export type AssignState = 'unknown' | 'none' | 'ok' | 'wrong' | 'extra' | 'unsure';
+/* ---- 书签「复制派单结果」：把 NB 里真实的派法整张搬过来 ---- */
+export interface BoardRow { from: number; to: number; n: number; id: string; name: string; extra: boolean; loose: boolean }
+export interface NbBoard { batchId: string; date: string; lines: { base: string; total: number; rows: BoardRow[] }[] }
+export const isNbBoard = (text: string) => /(^|\n)NB派线\t/.test(text);
+
+export function parseNbBoard(text: string): NbBoard | null {
+  if (!isNbBoard(text)) return null;
+  const lines = new Map<string, NbBoard['lines'][number]>(), of = (base: string) => { const l = lines.get(base) ?? { base, total: 0, rows: [] }; lines.set(base, l); return l; };
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const c = raw.split('\t').map(x => x.trim());
+    if (!/^33\d{3}$/.test(c[0]) || !(+c[2] > 0)) continue;
+    if (c[1] === '=') { of(c[0]).total = +c[2]; continue; }
+    const r = c[1].match(/^(\+?)(\d+)-(\d+)$/);
+    if (r || c[1] === '~') of(c[0]).rows.push({ from: r ? +r[2] : 0, to: r ? +r[3] : 0, n: +c[2], id: c[3] ?? '', name: c[4] ?? '', extra: r?.[1] === '+', loose: !r });
+  }
+  const batch = findBatch(text);
+  return { batchId: batch?.batchId ?? '', date: batch?.date ?? '', lines: [...lines.values()].filter(l => l.rows.length) };
+}
+
+/**
+ * 表里有的线，人、单数、号段都照 NB 换掉；没有的线不动。
+ * 只有一处留着网站的：NB 里还挂在中介大号上，而这一段已经填了他家报的司机，那是等着转单的。
+ */
+export function applyNbBoard(routes: RouteData[], table: NbBoard, reg: DriverRegistry, date: string): { routes: RouteData[]; left: { base: string; n: number }[]; loose: string[] } {
+  const has = new Set(table.lines.map(l => l.base)), out = routes.filter(r => !has.has(baseOf(r.routeNum))), left: { base: string; n: number }[] = [], loose: string[] = [];
+  const was = buildLines(routes);
+  for (const { base, total, rows } of table.lines) {
+    const main = rows.filter(r => !r.extra), extra = rows.filter(r => r.extra), k = main.length || 1, old = was.find(l => l.base === base);
+    const make = (r: BoardRow, routeNum: string, routeLocation: string): RouteData => {
+      const range = `${r.from}-${r.to}`, before = old?.rows.find(o => isExtra(o.row) === r.extra && o.start === r.from && o.end === r.to)?.row;
+      const keep = before && isTeamMain(r.id) && before.driverGroup === teamOfNbId(r.id) ? { driverId: before.driverId, driverName: before.driverName, driverGroup: before.driverGroup, driver: before.driver } : null;
+      const f = keep ?? driverFields(r.id, reg), stranger = !!r.id && !keep && f.driverGroup === 'Unassigned', name = stranger && r.name ? r.name : f.driverName;
+      return { id: `NB-${routeNum}`, routeNum, orderVolume: r.n, ...f, driverName: name, driver: name!, ...(stranger ? { driverGroup: 'Company' } : {}), routeLocation, timeSlot: before?.timeSlot || getDefaultTimeSlot(base, date), scanId: SCAN_ID_MAP[base] || '', ...(r.loose || r.extra ? {} : { nbRange: range }), nbAssigned: r.id };
+    };
+    main.forEach((r, i) => out.push(make(r, `${base}-${k}-${i + 1}`, placeOf(base, k, i + 1))));
+    extra.forEach((r, i) => out.push(make(r, `${base}-${k}-0${i ? `.${i}` : ''}`, t('飞单', 'Stray orders'))));
+    const n = total - rows.reduce((s, r) => s + r.n, 0);
+    if (n > 0) left.push({ base, n });
+    if (rows.some(r => r.loose)) loose.push(base);
+  }
+  return { routes: out.sort((a, b) => baseOf(a.routeNum).localeCompare(baseOf(b.routeNum))), left, loose };
+}
+
+/** NB 里派的和网站上写的是不是一回事。unsure：派掉了，看不出是谁。parked：挂在他家大号上，等报了司机再转单 */
+export type AssignState = 'unknown' | 'none' | 'ok' | 'wrong' | 'extra' | 'unsure' | 'parked';
 export function assignState(row: RouteData, reg: DriverRegistry): AssignState {
   if (row.nbAssigned === undefined) return 'unknown';
   if (!row.nbAssigned) return row.isHold ? 'ok' : 'none';
   if (row.isHold) return 'extra';
   if (row.nbAssigned === '?') return 'unsure';
+  if (isTeamMain(row.nbAssigned) && teamOfNbId(row.nbAssigned) === row.driverGroup) return 'parked';
   const nb = nbDriver(row.driverId || '', row.driverGroup, reg);
   return !nb.team && nb.id === row.nbAssigned ? 'ok' : 'wrong';
 }

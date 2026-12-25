@@ -7,10 +7,10 @@ const rank = (id: string) => { const i = DRIVER_PANEL_ORDER.indexOf(id); return 
 export const teamDrivers = (team: string, reg: DriverRegistry) => Object.keys(reg).filter(id => reg[id].group === team && looksNb(id) && !isTeamMain(id)).sort();
 export const companyDrivers = (reg: DriverRegistry) => Object.keys(reg).filter(id => reg[id].group === 'Company').sort((a, b) => rank(a) - rank(b));
 
-interface Props { value: string; group?: string; registry: DriverRegistry; off: Set<string>; label: string; onPick: (id: string) => void; className?: string }
+interface Props { value: string; group?: string; registry: DriverRegistry; off: Set<string>; label: string; /** 名册里没有的人，照 NB 里的名字显示 */ name?: string; onPick: (id: string) => void; className?: string }
 
 /** 选谁跑：中介、个人司机、这家中介报过号的司机。选了人，名字、组、NB 号一起换 */
-export default function DriverSelect({ value, group = '', registry, off, label, onPick, className = '' }: Props) {
+export default function DriverSelect({ value, group = '', registry, off, label, onPick, className = '', name }: Props) {
   const key = driverKey(value, registry), company = companyDrivers(registry), mine = NB_TEAMS[group] ? teamDrivers(group, registry) : [];
   const listed = !key || isTeamMain(key) || company.includes(key) || mine.includes(key);
   const pick = (v: string) => {
@@ -25,7 +25,7 @@ export default function DriverSelect({ value, group = '', registry, off, label, 
     <select value={key} aria-label={label} onChange={e => pick(e.target.value)}
       className={`max-w-[190px] bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-bold text-slate-800 focus:border-teal-600 focus:outline-none ${className}`}>
       <option value="">{t('未定', 'Not set')}</option>
-      {!listed && <option value={key}>{registry[key]?.name ?? ''} {nbDriver(key, group, registry).id || key}</option>}
+      {!listed && <option value={key}>{registry[key]?.name ?? name ?? ''} {nbDriver(key, group, registry).id || key}</option>}
       <optgroup label={t('中介', 'Broker teams')}>{Object.entries(NB_TEAMS).map(([team, id]) => <option key={id} value={id}>{team.toUpperCase()}</option>)}</optgroup>
       {mine.length > 0 && <optgroup label={t(`${group} 的司机`, `${group} drivers`)}>{mine.map(id => <option key={id} value={id}>{registry[id].name} {id}</option>)}</optgroup>}
       <optgroup label={t('个人司机', 'Own drivers')}>{company.map(id => (

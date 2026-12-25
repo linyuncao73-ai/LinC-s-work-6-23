@@ -7,8 +7,8 @@ import InstallCard from './views/InstallCard';
 import BookmarkCheck from './views/BookmarkCheck';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
-import { baseOf, buildFromTotals, buildLines, driverFields, isChecked, isConfirmed, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
-import { applyNbTable, parseNbTable, planDiffs, takePlan, type LineResult, type PlanAsk } from './core/nbTable';
+import { baseOf, buildFromTotals, buildLines, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
+import { applyNbBoard, applyNbTable, parseNbBoard, parseNbTable, planDiffs, takePlan, type LineResult, type PlanAsk } from './core/nbTable';
 import { parseNbRoster } from './core/roster';
 import { parseExcelFile } from './services/excelParser';
 import { RouteData, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, keepNames, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getDispatchDateString, findBatch, boardDay, boardCovers, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
@@ -18,7 +18,7 @@ import { applyFeedbackOps, collectUnknownDrivers, findTeamMismatches, parseReply
 import { getHoldSuggestions } from './services/holdSuggestions';
 
 /** 页面上一段的叫法和 NB 一致：33014-3-1 → 33014-1NB，剪出去的写成 33014-1NB ✂1 */
-const zoneName = (routeNum: string) => { const p = parseRouteNum(routeNum); return p ? `${p.base}-${p.zone}NB${p.cut ? ` ✂${p.cut}` : ''}` : routeNum; };
+const zoneName = (routeNum: string) => { const p = parseRouteNum(routeNum); return p?.zone === 0 ? `${p.base} ${t('飞单', 'stray')}${p.cut ? ` ${p.cut + 1}` : ''}` : p ? `${p.base}-${p.zone}NB${p.cut ? ` ✂${p.cut}` : ''}` : routeNum; };
 
 const ApiKeyModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [value, setValue] = useState(getStoredApiKey());
@@ -72,8 +72,8 @@ const ApiKeyModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
  * Custom sort function for route numbers like 33011-1, 33011-1.1, 33011-4-1
  */
 const compareRouteNums = (a: string, b: string) => {
-  const pa = a.split(/[-.]/).map(n => parseFloat(n) || 0);
-  const pb = b.split(/[-.]/).map(n => parseFloat(n) || 0);
+  // 飞单的区号是 0，排在这条线最后
+  const parts = (s: string) => s.split(/[-.]/).map((n, i) => (i === 2 && n === '0' ? 99 : parseFloat(n) || 0)), pa = parts(a), pb = parts(b);
   const len = Math.max(pa.length, pb.length);
   for (let i = 0; i < len; i++) {
     const va = pa[i] || 0;
@@ -1399,7 +1399,7 @@ const MainEditor: React.FC<{
                                         </span>
                                     </td>
                                     <td className="px-4 py-4">
-                                        <DriverSelect value={route.driverId || ''} group={route.driverGroup} registry={registry} off={offDriverIds} label={t(`${zoneName(route.routeNum)} 谁跑`, `Driver for ${zoneName(route.routeNum)}`)} onPick={id => onAssign(route.id, id)} />
+                                        <DriverSelect value={route.driverId || ''} group={route.driverGroup} name={route.driverName} registry={registry} off={offDriverIds} label={t(`${zoneName(route.routeNum)} 谁跑`, `Driver for ${zoneName(route.routeNum)}`)} onPick={id => onAssign(route.id, id)} />
                                     </td>
                                     <td className="px-4 py-4 font-mono text-xs font-bold whitespace-nowrap">
                                         {!route.driverId ? '' : nb.team ? <span className="font-sans text-amber-800">{t('等报司机', 'waiting')}</span> : nb.id ? <span className="text-slate-800">{nb.id}</span> : <span className="font-sans text-red-700">{t('没有', 'none')}</span>}
@@ -1964,8 +1964,36 @@ const App: React.FC = () => {
   const planDiff = useMemo(() => planDiffs(routes, planAsk, registry), [routes, planAsk, registry]);
   const answerPlan = (yes: boolean) => { if (yes) setRoutes(prev => takePlan(prev, planDiff, registry).map(withCapacity)); setPlanAsk([]); };
 
+  /** 书签的派单结果：NB 里谁跑哪段、多少单，照着把表换掉 */
+  const handleNbBoard = (text: string): LineResult[] | null => {
+    const board = parseNbBoard(text);
+    if (!board?.lines.length) return null;
+    const date = board.date || dispatchDate, other = routes.length > 0 && !!board.date && boardDay(batchInfo) !== board.date;
+    if (other ? !window.confirm(t(`派单结果是 ${board.date} 的班，网站上这张是 ${batchInfo.date} 的。\n换成 ${board.date} 的？`, `These assignments are for ${board.date}, but the board is for ${batchInfo.date}.\nReplace it with ${board.date}?`))
+      : routes.length > 0 && !window.confirm(t('照 NB 里真实的派法，换掉这张表的司机、单数和号段？', 'Replace the drivers, counts and ranges on this board with what is really assigned in NB?'))) return [];
+    const fresh = other || !routes.length, out = applyNbBoard(fresh ? [] : routes, board, registry, date);
+    if (fresh) {
+      forgetProgress();
+      if (offDate !== date) { setEbinderManualOverrides({}); setOffDate(date); }
+    }
+    const total = out.routes.reduce((n, r) => n + r.orderVolume, 0);
+    setRoutes(out.routes.map(withCapacity));
+    setPlanAsk([]);
+    setLearned(prev => ({ ...prev, ...learnShares(buildLines(out.routes).filter(isConfirmed).flatMap(l => l.rows.map(r => r.row))) }));
+    setBatchInfo(prev => ({ ...(fresh ? { date, batchId: '' } : prev), ...(board.batchId ? { batchId: board.batchId } : {}), totalVolume: total }));
+    setHasStarted(true);
+    setShowPasteTableModal(false);
+    setView('main');
+    const notes = [t(`照 NB 填好了：${board.lines.length} 条线，${total} 单`, `Filled in from NB: ${board.lines.length} lines, ${total} orders`),
+      out.left.length ? t(`还没派的没放进来：${out.left.map(l => `${l.base} ${l.n} 单`).join('、')}`, `Not assigned yet, left out: ${out.left.map(l => `${l.base} ${l.n}`).join(', ')}`) : '',
+      out.loose.length ? t(`${out.loose.join('、')} 的号段接不上，要照 NB 填`, `Ranges for ${out.loose.join(', ')} do not join up. Type them from NB`) : ''].filter(Boolean);
+    setCloudStatus({ type: out.left.length || out.loose.length ? 'error' : 'success', message: notes.join(t('。', '. ')) });
+    return [];
+  };
+
   /** 书签的号段表：号段、单数、NB 里派给了谁，一次更新所有线 */
   const handleNbTable = (text: string): LineResult[] | null => {
+    if (parseNbBoard(text)) return handleNbBoard(text);
     const table = parseNbTable(text);
     if (!table?.lines.length) return null;
     const other = routes.length > 0 && !!table.date && boardDay(batchInfo) !== table.date;

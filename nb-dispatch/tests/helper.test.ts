@@ -169,5 +169,5 @@ describe('侧边栏的 Claude 排过的线', () => {
 
 it('普通书签的内容变了，版本号也要跟着变：员工装的是旧内容，不改版本网站认不出来', () => {
   // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：BOOKMARK_VERSION 换新的，再把下面的指纹换成报错里的
-  expect([BOOKMARK_VERSION, createHash('sha256').update(bookmarkCode()).digest('hex').slice(0, 12)]).toEqual(['12-24b', '58709b7c890f']);
+  expect([BOOKMARK_VERSION, createHash('sha256').update(bookmarkCode()).digest('hex').slice(0, 12)]).toEqual(['12-25a', 'c8053617041f']);
 });

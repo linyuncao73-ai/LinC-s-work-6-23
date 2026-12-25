@@ -33,18 +33,19 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
   const algo = far ? '深度优先' : '走廊扫描';
   if (ends) {
     setup(t('起点', 'Start'), point(ends.start), t(`在 NB 勾上 ${line.base}，粘到「起点」。`, `In NB tick ${line.base} and paste into 「起点」 (start).`));
-    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，算法选「${algo}」${far ? '' : '（NB 默认是深度优先，要改）'}，点「排单」。弹出几种结果时，点「${algo}」那个的「应用此结果」。`, `Paste into 「终点」 (end). Pick the method 「${algo}」${far ? '' : ' (NB starts on 「深度优先」, so change it)'}, press 「排单」 (schedule). When the results pop up, press 「应用此结果」 (apply) on the 「${algo}」 one.`));
+    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，算法选「${algo}」${far ? '' : '（NB 默认是深度优先，要改）'}，点「排单」，选「单区域排单」→「开始排单」。弹出几种结果时，点「${algo}」那个的「应用此结果」。`, `Paste into 「终点」 (end). Pick the method 「${algo}」${far ? '' : ' (NB starts on 「深度优先」, so change it)'}, press 「排单」 (schedule), choose 「单区域排单」 → 「开始排单」. When the results pop up, press 「应用此结果」 (apply) on the 「${algo}」 one.`));
   }
   if (zones.length > 1) zones.forEach((z, i) => setup(t(`第 ${z.zone} 区的名字`, `Zone ${z.zone} name`), z.name,
     t(`点「区域框选」→「新建」，照下面的地图圈第 ${z.zone} 区，再点它的「改名」粘贴。`, `Press 「区域框选」 (zones) → 「新建」 (new). Draw zone ${z.zone} from the map below, press its 「改名」 (rename) and paste.`)
     + (i === 0 ? t('一定要按 1、2、3 的次序圈，号码是照这个次序编的。', ' Draw them in the order 1, 2, 3. The numbers follow that order.') : '')
-    + (i === zones.length - 1 ? t('还有「未分组」的单，点「自动分配未分组」。再点「应用区域排单」，出现「已入库」后，点「结束排单并清空」→「确定清空」，做下一条线。', ' If any orders are still 「未分组」 (ungrouped), press 「自动分配未分组」. Then press 「应用区域排单」 (apply zones). After 「已入库」 (saved), press 「结束排单并清空」 → 「确定清空」 and go to the next line.') : '')));
+    + (i === zones.length - 1 ? t('还有「未分组」的单，点「自动分配未分组」。再点「确认并入库」，弹窗里再点一次，出现「已入库」后，点「结束排单并清空」→「确定清空」，做下一条线。', ' If any orders are still 「未分组」 (ungrouped), press 「自动分配未分组」. Then press 「确认并入库」 (save), and again in the pop-up. After 「已入库」 (saved), press 「结束排单并清空」 → 「确定清空」 and go to the next line.') : '')));
   // 号段没核对过就不给派司机的步骤，免得照估的数去派；中介还没报人的也不给
   if (isChecked(line)) for (const s of segments(line)) {
     const nb = s.hold || !s.driverId ? { id: '' } : idOf(s, reg), key = `${rangeText(s)}|${nb.id}`, name = shownInNb(s.row, reg);
     if (!nb.id || nb.team) continue;
+    const parked = assignState(s.row, reg) === 'parked';
     out.push({ label: t(`${rangeText(s)} 的司机`, `Driver for ${rangeText(s)}`), text: nb.id, setup: false, key, done: assignState(s.row, reg) === 'ok' || clicked.has(key),
-      hint: t(`在 NB 勾好 ${rangeText(s)}，看清是 ${s.count} 单，再点「分配司机」，搜这个号，${name ? `名字是 ${name} ` : '名字和中介报的一样'}才点「确认派单」。`, `In NB tick ${rangeText(s)}. Make sure it says ${s.count} orders. Press 「分配司机」 (assign), search this ID, and only confirm if the name ${name ? `is ${name}` : 'matches what the broker sent'}.`) });
+      hint: parked ? t(`这段挂在大号 ${s.row.nbAssigned} 上。NB 右边「司机」里点开 ${s.row.nbAssigned}，找到 ${line.base} 这 ${s.count} 单的规划号，点「全选」→「转单」，搜这个号，核对名字再确认。`, `These orders are parked on ${s.row.nbAssigned}. In the 「司机」 (drivers) tab open ${s.row.nbAssigned}, find the plan with ${s.count} orders on ${line.base}, press 「全选」 → 「转单」 (transfer), search this ID and check the name before confirming.`) : t(`在 NB 勾好 ${rangeText(s)}，看清是 ${s.count} 单，再点「分配司机」，搜这个号，${name ? `名字是 ${name} ` : '名字和中介报的一样'}才点「确认派单」。`, `In NB tick ${rangeText(s)}. Make sure it says ${s.count} orders. Press 「分配司机」 (assign), search this ID, and only confirm if the name ${name ? `is ${name}` : 'matches what the broker sent'}.`) });
   }
   return out;
 }
@@ -79,6 +80,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
         ...(cap && sum[s.driverId] > cap ? [t(`${name} ${sum[s.driverId]} 单，上限 ${cap}`, `${name} has ${sum[s.driverId]} orders, limit ${cap}`)] : []),
       ];
     }).filter((x, i, a) => a.indexOf(x) === i);
+    segs.forEach((s, i) => { const nb = idOf(s, registry); if (states[i] === 'parked' && nb.id && !nb.team) issues.push(t(`${rangeText(s)} 还在大号 ${s.row.nbAssigned} 上，要转单给 ${nb.id}`, `${rangeText(s)} is still on ${s.row.nbAssigned}. Transfer it to ${nb.id}`)); });
     const waiting = [...new Set(segs.filter(s => !s.hold && s.driverId && idOf(s, registry).team).map(s => s.row.driverGroup ?? ''))];
     const go = segs.filter(s => !s.hold), allRight = go.length > 0 && segs.every((_, i) => states[i] === 'ok');
     const done = allRight || (checked && items.length > 0 && items.every(i => i.done) && !issues.length && !waiting.length);
@@ -111,7 +113,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
       {report === 'bad' && <p role="alert" className="text-sm font-bold text-red-700 md:col-span-2">{t('这不是号段表。在 NB 点书签，先「读号段」，再「复制号段表」。', 'This is not the ranges table. In NB click the bookmark, "Read ranges", then "Copy ranges".')}</p>}
       {Array.isArray(report) && (
         <div role="status" className="text-sm text-slate-800 md:col-span-2">
-          <p className="font-bold text-teal-800">{t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} lines. `)}{count('ok') + count('wrong') + count('unsure') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, `In NB: ${count('ok')} assigned right${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
+          <p className="font-bold text-teal-800">{t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} lines. `)}{count('ok') + count('wrong') + count('unsure') + count('parked') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('parked') ? `，挂在中介大号上 ${count('parked')} 段` : ''}${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, `In NB: ${count('ok')} assigned right${count('parked') ? `, ${count('parked')} parked on a broker main ID` : ''}${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
           {filled > 0 && <p className="mt-1">{t(`${filled} 段的司机照侧边栏 Claude 分的填了。`, `${filled} ranges use the drivers Claude in the side panel planned.`)}</p>}
           {notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
         </div>
@@ -143,7 +145,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
   const status = (i: number) => {
     const s = segs[i], st = cur.states[i];
     if (s.hold) return st === 'extra' ? <b className="text-red-700">{t('HOLD 却派了', 'assigned, but on hold')}</b> : <span className="text-slate-600">HOLD</span>;
-    return st === 'ok' ? <b className="text-teal-800">{t('✓ 派对了', '✓ right')}</b> : st === 'wrong' ? <b className="text-red-700">{s.row.nbAssigned!.startsWith('?') ? t('没派完整', 'partly') : s.row.nbAssigned}</b> : st === 'unsure' ? <b className="text-amber-900">{t('派了，不知道是谁', 'assigned, not clear')}</b> : st === 'none' ? <span className="text-slate-600">{t('还没派', 'not yet')}</span> : null;
+    return st === 'ok' ? <b className="text-teal-800">{t('✓ 派对了', '✓ right')}</b> : st === 'wrong' ? <b className="text-red-700">{s.row.nbAssigned!.startsWith('?') ? t('没派完整', 'partly') : s.row.nbAssigned}</b> : st === 'unsure' ? <b className="text-amber-900">{t('派了，不知道是谁', 'assigned, not clear')}</b> : st === 'parked' ? <span className="text-amber-900">{t(`在大号 ${s.row.nbAssigned} 上`, `on ${s.row.nbAssigned}`)}</span> : st === 'none' ? <span className="text-slate-600">{t('还没派', 'not yet')}</span> : null;
   };
   const big = 'w-full rounded-2xl px-6 py-5 text-left text-xl font-black';
 
