@@ -212,11 +212,16 @@ export function assignState(row: RouteData, reg: DriverRegistry): AssignState {
 /** 派单时要核对的名字：NB 里登记的全名，不知道就用平时叫的 */
 export const shownInNb = (row: RouteData, reg: DriverRegistry): string => reg[row.driverId || '']?.nbName || (/ Team$/.test(row.driverName ?? '') ? '' : row.driverName ?? '');
 
-/** 给书签的派单表：号段核对过、有 NB 号、没休息、NB 里还没派的。书签照它一段一段勾单 */
+/**
+ * 给书签的派单表：号段核对过、有 NB 号、没休息、NB 里还没派的。书签照它一段一段勾单。
+ * 中介还没报司机的，先派到他家大号上（名字写「Kaneza 大号」）；报了以后，还挂在大号上的那段第 5 格写着大号，书签照它转单。
+ */
 export function assignList(routes: RouteData[], reg: DriverRegistry, off: Set<string>, batchId: string): { count: number; text: string } {
   const rows = buildLines(routes).filter(isChecked).flatMap(l => segments(l).flatMap(s => {
     const nb = nbDriver(s.driverId, s.row.driverGroup, reg), state = assignState(s.row, reg);
-    return s.hold || !s.driverId || !nb.id || nb.team || off.has(s.driverId) || !['unknown', 'none'].includes(state) ? [] : [[l.base, rangeText(s), nb.id, shownInNb(s.row, reg)].join('\t')];
+    if (s.hold || !s.driverId || !nb.id || off.has(s.driverId)) return [];
+    if (state === 'parked') return nb.team ? [] : [[l.base, rangeText(s), nb.id, shownInNb(s.row, reg), s.row.nbAssigned].join('\t')];
+    return ['unknown', 'none'].includes(state) ? [[l.base, rangeText(s), nb.id, nb.team ? `${s.row.driverGroup} 大号` : shownInNb(s.row, reg)].join('\t')] : [];
   }));
   return { count: rows.length, text: [`NB派单\t${batchId}`, ...rows].join('\n') };
 }

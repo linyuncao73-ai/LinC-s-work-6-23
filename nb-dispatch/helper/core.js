@@ -107,14 +107,22 @@ const NBCore = (() => {
   const totalsText = (batch, lines, ver) => [`NB单量\t${batch}\t书签 ${ver}`, ...lines.map(l => `${l.no}\t${l.total}`)].join('\n');
   const rangesText = (batch, lines, ver) => [`NB号段\t${batch}\t书签 ${ver}`, '线\t区\t号段\t单量\t已派司机\t邮编',
     ...lines.flatMap(l => [...l.rows.map(r => [l.no, r.zone, `${r.from}-${r.to}`, r.n, r.driver, r.fsa.join(' ')].join('\t')), ...(l.drivers || []).map(d => `${l.no}\t@\t${d.id}\t${d.n}`), ...(l.note ? [`${l.no}\t!\t${l.note}`] : [])])].join('\n');
+  /** 一段单在「司机」面板的哪个规划号里：人对、线对、号正好从 from 到 to，里面也没有别的单 */
+  const planOf = (list, id, no, from, to) => {
+    for (const d of list) if (String(d.driverNum) === id) for (const p of [].concat(d.driverRoutePlans || [])) {
+      const os = p.customerOrders || [], n = os.filter(o => o.routeNumber === no).map(o => +o.deliveryOrderSortNo).sort((a, b) => a - b);
+      if (os.length === to - from + 1 && n.length === os.length && n.every((x, i) => x === from + i)) return p;
+    }
+    return null;
+  };
   /** 派单结果。号段前有 + 的是飞单，号自己从 1 起；写 ~ 的，号段接不上。= 是这条线在 NB 里的总单数 */
   const boardText = (batch, lines, totals, ver) => [`NB派线\t${batch}\t书签 ${ver}`, '线\t号段\t单量\t司机号\t名字',
     ...lines.flatMap(l => [...l.rows.map(r => [l.no, l.loose ? '~' : `${r.from}-${r.to}`, r.n, r.id, r.name]), ...l.extra.map(r => [l.no, `+${r.from}-${r.to}`, r.n, r.id, r.name])].map(r => r.join('\t'))),
     ...totals.map(t => `${t.no}\t=\t${t.total}`)].join('\n');
-  /** 网站复制来的派单表：线 号段 司机号 名字 */
+  /** 网站复制来的派单表：线 号段 司机号 名字 从哪个大号转（空着就是第一次派） */
   const parseJobs = text => {
     const ls = String(text).replace(/\r/g, '').split('\n').map(l => l.split('\t')), head = ls.find(l => l[0].trim() === 'NB派单'); if (!head) return null;
-    return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), state: '' }] : []; }) };
+    return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), main: /^\d{5}$/.test((l[4] || '').trim()) ? l[4].trim() : '', state: '' }] : []; }) };
   };
-  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, totalsText, rangesText, boardText, parseJobs };
+  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, planOf, totalsText, rangesText, boardText, parseJobs };
 })();

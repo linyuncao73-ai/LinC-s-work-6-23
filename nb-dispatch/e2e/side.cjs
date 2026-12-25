@@ -57,7 +57,7 @@ const kept = (no, ends, more = [], auto = AT) => ends.map((b, i) => ({ k: `${no.
   // 重圈时面板没开：从号码上看得出来就提醒
   await save([kept('33014', [116, 233, 349])]); await nb.evaluate(() => { const l = nb.all.find(a => a.no === '33014').list; l.forEach(o => { o.stop = (o.stop + 116) % 349; }); }); A.match(await again('33014'), /Claude 排完以后，这条线好像又改过圈/); await nb.evaluate(() => { nb.all.find(a => a.no === '33014').list.forEach(o => { o.stop = (o.stop + 233) % 349; }); }); A.doesNotMatch(await again('33014'), /好像又改过圈/);
   // 还没读过，人就在 NB 里重圈了，面板开着：记下来的比它的新，不用再问
-  await page(); await save([kept('33018', [140, 302])]); await mark(); await nb.evaluate(() => { nb.s.on = { 33018: true }; nb.draw('33018'); }); await ctx.clock.runFor(2600); await nb.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText === '应用区域排单').click()); p = await readAll(); A.equal(of(await table(), '33018'), '1-143 144-302'); A.doesNotMatch(p, /用了 Claude 的/);
+  await page(); await save([kept('33018', [140, 302])]); await mark(); await nb.evaluate(() => { nb.s.on = { 33018: true }; nb.draw('33018'); }); await ctx.clock.runFor(2600); await nb.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText === '确认并入库').click()); p = await readAll(); A.equal(of(await table(), '33018'), '1-143 144-302'); A.doesNotMatch(p, /用了 Claude 的/);
   log('切点');
 
   // ---- 派过司机：NB 刷新后只有单数，谁拿哪一段照它的表；派完又换过人的不照旧的

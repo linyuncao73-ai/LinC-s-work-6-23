@@ -171,13 +171,19 @@ describe('派掉的单只有「司机」面板的单数时', () => {
 });
 
 describe('给书签的派单表', () => {
-  it('只放能派的：号段核对过、有具体司机、没休息、NB 里还没派', () => {
+  it('只放能派的：号段核对过、没休息、NB 里还没派；中介没报人的先派到大号', () => {
     const rows = '33014\t33014-1NB\t1-116\t116\t90008\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t';
     let { routes } = apply(start({ '33014': { total: 349, k: 3 }, '33018': { total: 302, k: 2 }, '33019': { total: 90, k: 2 }, '33030': { total: 150, k: 3 } }), `${rows}\n${T18}\n33030\t33030-1NB\t1-50\t50\t\t\n33030\t33030-2NB\t51-100\t50\t\t\n33030\t33030-3NB\t101-150\t50\t\t`);
     routes = routes.map(r => (r.routeNum === '33018-2-1' ? { ...r, ...driverFields('90002001', reg) } : r.routeNum === '33030-3-2' ? { ...r, isHold: true } : r));
     const list = assignList(routes, { ...reg, '6752': { ...reg['6752'], nbName: 'Test Full Name' } }, new Set(['2218']), info.batchId);
-    // 14-1 派过了，14-2 没有 NB 号，18-2 中介没报人，19 号段没核对，30-2 是 HOLD，30-3 休息；没名字的留空，有全名的用全名
-    expect(list).toEqual({ count: 3, text: 'NB派单\tTHIRD202612231200\n33014\t234-349\t90020\tHamal\n33018\t1-143\t90002001\t\n33030\t1-50\t90007\tTest Full Name' });
+    // 14-1 派过了，14-2、18-2 中介没报人，先到大号，19 号段没核对，30-2 是 HOLD，30-3 休息；没名字的留空，有全名的用全名
+    expect(list).toEqual({ count: 5, text: 'NB派单\tTHIRD202612231200\n33014\t117-233\t90004\tAlain 大号\n33014\t234-349\t90020\tHamal\n33018\t1-143\t90002001\t\n33018\t144-302\t90017\tParfait 大号\n33030\t1-50\t90007\tTest Full Name' });
+  });
+  it('挂在大号上的：没报司机不再派，报了就是转单，第 5 格写着从哪个大号', () => {
+    const parked = start({ '33018': { total: 302, k: 2 } }).map((r, i) => ({ ...r, orderVolume: [143, 159][i], nbRange: ['1-143', '144-302'][i], nbAssigned: ['90002', '90017'][i] }));
+    expect(assignList(parked, reg, new Set(), '').count).toBe(0); expect(parked.map(r => assignState(r, reg))).toEqual(['parked', 'parked']);
+    const told = parked.map((r, i) => (i ? r : { ...r, ...driverFields('90002001', reg) }));
+    expect(assignList(told, reg, new Set(), 'B').text).toBe('NB派单\tB\n33018\t1-143\t90002001\t\t90002');
   });
 });
 

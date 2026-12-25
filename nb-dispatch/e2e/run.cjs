@@ -80,7 +80,7 @@ const LINES = [
   for (const no of ['33014', '33018', '33019', '33025', '33026']) {
     if (no === '33018') { await nb.evaluate(() => { nb.s.on = { 33018: true }; }); await nb.evaluate(() => nb.draw('33018', false)); } else await nb.evaluate(n => nb.draw(n), no);
     if (no !== '33026') await ctx.clock.runFor(2600); // 33026 圈完马上点应用，靠点击那一刻记
-    await nb.getByRole('button', { name: '应用区域排单' }).click();
+    await nb.getByRole('button', { name: '确认并入库' }).click();
   }
   A.match(await panel(), /已记下 33014、33018、33019、33025、33026 的分区/);
 
@@ -117,7 +117,7 @@ const LINES = [
 
   // ---- 派单表带去 NB：书签勾好一段，人点「分配司机」「确认派单」
   await nav('2 NB 排单').click(); await site.getByRole('button', { name: /复制派单表/ }).click(); const list = await clip(); await shot(site, '10-assign-list');
-  A.equal(list.split('\n')[0], 'NB派单\tTHIRD202612231200'); A.match(list, /33014\t1-116\t90008\tBen/); A.match(list, /33018\t1-143\t90002001\tAdam/); A.doesNotMatch(list, /33030|\t90003\t/); // 号没核对的、中介没报人的不在里面
+  A.equal(list.split('\n')[0], 'NB派单\tTHIRD202612231200'); A.match(list, /33014\t1-116\t90008\tBen/); A.match(list, /33018\t1-143\t90002001\tAdam/); A.match(list, /\t90003\tChris 大号/); A.doesNotMatch(list, /33030/); // 中介没报人的先派大号；号没核对的不在里面
   const until = async (f, m) => { for (let i = 0; i < 80; i++) { await ctx.clock.runFor(500); if (await f()) return; } throw new Error(m); };
   const idle = () => nb.evaluate(() => !__nbHelper.state.busy), jobs = () => nb.evaluate(() => __nbHelper.state.jobs.map(j => `${j.no} ${j.from} ${j.state}`));
   await nb.bringToFront(); await site.evaluate(() => 0); await ui('[aria-label="粘贴派单表"]').click(); await nb.evaluate(() => { nb.s.checked = []; clicks.length = 0; });
@@ -151,7 +151,7 @@ const LINES = [
   log('派完核对');
 
   // ---- 换一台电脑核对：没有派单表，也没记下切点，NB 里全派完了。只看得到「司机」面板上每人几单
-  const board = await site.evaluate(() => JSON.parse(localStorage.nb_dispatch_routes)), expect = Object.fromEntries(list.split('\n').slice(1).map(l => l.split('\t')).map(l => [`${l[0]} ${l[1].split('-')[0]}`, l[2]]));
+  const board = await site.evaluate(() => JSON.parse(localStorage.nb_dispatch_routes)), expect = Object.fromEntries(list.split('\n').slice(1).map(l => l.split('\t')).filter(l => !/大号$/.test(l[3])).map(l => [`${l[0]} ${l[1].split('-')[0]}`, l[2]]));
   const plan = []; for (const no of ['33014', '33018', '33019', '33020', '33025', '33026']) { let at = 1; for (const r of board.filter(r => r.routeNum.startsWith(no)).sort((a, b) => (a.routeNum < b.routeNum ? -1 : 1))) { const main = { Alawi: '90002', Chris: '90003', Parfait: '90017', Alain: '90004', Kaneza: '90001' }[r.driverGroup]; plan.push([no, at, at + r.orderVolume - 1, /^900\d{5}$/.test(r.driverId) ? r.driverId : expect[`${no} ${at}`] ?? `${main}0${10 + plan.length}`]); at += r.orderVolume; } }
   for (const later of [true, false]) { // 派完才打开的页面；派之前就开着、一直没刷新的页面
     await openNb('number'); await nb.evaluate(() => localStorage.clear()); await nb.evaluate(l => l.forEach(a => nb.assign(...a)), plan); await nb.evaluate(l => { if (l) nb.reopen(); nb.s.tab = '区域'; }, later); await runBookmark(); await readAll();

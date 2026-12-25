@@ -10,8 +10,8 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   const br = await chromium.launch(), ctx = await br.newContext({ viewport: { width: 1360, height: 900 }, timezoneId: 'America/Toronto', deviceScaleFactor: shots ? 2 : 1 }); await ctx.clock.install({ time: new Date('2026-12-24T02:00:00Z') });
   await ctx.route(/raw\.githubusercontent\.com/, r => r.fulfill({ json: zones, headers: { 'access-control-allow-origin': '*' } })); await ctx.route(/supabase\.co|tile\.openstreetmap/, r => r.abort());
   const site = await ctx.newPage(), errs = []; site.on('pageerror', e => errs.push(e.message)); const shot = (g, n) => (shots ? g.screenshot({ path: path.join(shots, `${n}.png`) }) : null);
-  // 平时看不到试用书签，网址带 ?auto 才有
-  await site.goto('http://localhost:4182/'); A.equal(await site.locator('a', { hasText: '自动排线' }).count(), 0); await site.goto('http://localhost:4182/?auto');
+  // 试用书签和普通书签各一个按钮
+  await site.goto('http://localhost:4182/'); await site.getByText('第一次用这台电脑').click();
   const link = site.locator('a', { hasText: 'NB 自动排线（试用）' }); await link.scrollIntoViewIfNeeded(); await shot(site, 'a0-site'); const href = await link.getAttribute('href'), normal = await site.locator('a', { hasText: 'NB 排线助手' }).getAttribute('href');
 
   const nb = await ctx.newPage(); nb.on('pageerror', e => errs.push(e.message)); let yes = true; const asked = []; nb.on('dialog', d => { asked.push(d.message()); return yes ? d.accept() : d.dismiss(); });
@@ -43,7 +43,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   // 人在 NB 里改了圈：区名不对不给存，改好了，单数和算的不一样也照存
   await nb.evaluate(() => { const z = nb.s.draw.zones; z[0].name = '区域 1'; const ids = [...z[0].ids]; ids.slice(0, 30).forEach(x => { z[0].ids.delete(x); z[1].ids.add(x); }); }); await save(); await until(asking, '没再问'); A.match(await panel(), /还不能存：区名不对：区域 1、33019-2NB/);
   await nb.evaluate(() => { nb.s.draw.zones[0].name = '33019-1NB'; }); await save(); await until(idle, '存太久'); p = await panel(); const first = (await applied())[0];
-  A.equal(first[0], '33019'); A.equal(first[1] + first[2], 172); A.match(p, new RegExp(`33019[\\s\\S]*✓ 排好了[\\s\\S]*1-${first[1]} \\| ${first[1] + 1}-172　71 km　1 单没排，在下面`)); A.match(p, /排剩下的 2 条，约 2 分钟/); A.equal(await nb.evaluate(() => used), '71.0'); /* 里程最短的那个 */ await shot(nb, 'a6-first-line');
+  A.equal(first[0], '33019'); A.equal(first[1] + first[2], 172); A.match(p, new RegExp(`33019[\\s\\S]*✓ 排好了[\\s\\S]*1-${first[1]} \\| ${first[1] + 1}-172　71 km　1 单没排，在下面`)); A.match(p, /排剩下的 2 条，约 2 分钟/); A.equal(await nb.evaluate(() => used), '深度优先 71.0'); /* 固定深度优先，不是里程最短的那个 */ await shot(nb, 'a6-first-line');
   log('先排一条');
 
   // ---- 排剩下的：不再停；排过的、有虚拟路线的不动；别人刚在别的电脑上派了 33030 的司机，也不动
@@ -62,15 +62,15 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   A.equal((await state()).session, true); await ui('button:text-is("读号段")').click(); await until(idle, '读太久', 900); p = await panel(); A.doesNotMatch(p, /NB 还在排单状态/); A.match(p, /读好 \d 条/); A.deepEqual(await state(), CLEAN);
   log('清掉重排');
 
-  // ---- 停下来的时候，人直接点了 NB 自己的「应用区域排单」：也算存了，不再存第二遍。人把框选关掉了：说清楚存不了
-  await open(); await look(); await hit('33030'); await until(asking, '没停下来'); await nb.getByRole('button', { name: '应用区域排单' }).click(); await until(idle, '没接着走'); p = await panel(); A.match(p, /33030[\s\S]*✓ 排好了/); A.equal((await applied()).length, 1); A.match(p, new RegExp(`1-${(await applied())[0][1]} \\|[^\n]*-98　71 km`)); A.doesNotMatch(p, /复制问题/);
+  // ---- 停下来的时候，人直接点了 NB 自己的「确认并入库」：也算存了，不再存第二遍。人把框选关掉了：说清楚存不了
+  await open(); await look(); await hit('33030'); await until(asking, '没停下来'); await nb.getByRole('button', { name: '确认并入库' }).click(); await nb.evaluate(() => [...document.querySelectorAll('.el-message-box button')].find(b => b.innerText === '确认并入库').click()); await until(idle, '没接着走'); p = await panel(); A.match(p, /33030[\s\S]*✓ 排好了/); A.equal((await applied()).length, 1); A.match(p, new RegExp(`1-${(await applied())[0][1]} \\|[^\n]*-98　71 km`)); A.doesNotMatch(p, /复制问题/);
   await open(); await look(); await hit('33030'); await until(asking, '没停下来'); await nb.getByRole('button', { name: '退出框选' }).click(); await save(); await until(asking, '没再问'); A.match(await panel(), /还不能存：NB 的框选面板关掉了/); await ui('button:text-is("不对，不存")').click(); await until(idle, '收太久'); A.deepEqual(await applied(), []); A.deepEqual(await state(), CLEAN);
   log('人自己点了应用');
 
   // ---- 人说不对：不存，收干净。圈歪：自己再试一次，还歪就不存，问题能复制，里面没有地址和单号
   await open(); await look(); await hit('33014'); await until(asking, '没停下来'); await ui('button:text-is("不对，不存")').click(); await until(idle, '收太久'); A.match(await panel(), /你看了说不对，没存/); A.deepEqual(await applied(), []); A.deepEqual(await state(), CLEAN);
   await nb.evaluate(() => { nb.s.skew = 60; }); await hit('33014'); await until(idle, '太久'); p = await panel(); A.match(p, /圈 1 区时停下：圈歪了：1 区应该圈到 1\d\d 单，NB 里是 \d+ 单。没存/); A.deepEqual(await applied(), []); A.deepEqual(await state(), CLEAN); A.equal((await nb.evaluate(() => clicks)).filter(c => c === '排单').length, 3);
-  await ui('button:text-is("复制问题，发给 Claude")').click(); const bug = await nb.evaluate(() => got); A.match(await panel(), /已复制，贴到和 Claude 的对话里/); for (const re of [/33014 分 3 段：圈歪了/, /步骤：.*先刷新 NB.*里程 .*1 区 \d+ 框，要 1\d\d，圈到 \d+/, /算出来 116\/117\/116/, /框选面板：.*区域顺序.*未分组/, /地图：900x640 级别 1\d/, /按钮：.*排单.*应用区域排单\(灰\)/, /组件：.*OrderPanel/]) A.match(bug, re); A.doesNotMatch(bug, /N26\d|Main St|K2J|Wrong Pin/); if (shots) fs.writeFileSync(path.join(shots, 'bug.txt'), bug);
+  await ui('button:text-is("复制问题，发给 Claude")').click(); const bug = await nb.evaluate(() => got); A.match(await panel(), /已复制，贴到和 Claude 的对话里/); for (const re of [/33014 分 3 段：圈歪了/, /步骤：.*先刷新 NB.*里程 .*1 区 \d+ 框，要 1\d\d，圈到 \d+/, /算出来 116\/117\/116/, /框选面板：.*区域顺序.*未分组/, /地图：900x640 级别 1\d/, /按钮：.*排单.*确认并入库\(灰\)/, /组件：.*OrderPanel/]) A.match(bug, re); A.doesNotMatch(bug, /N26\d|Main St|K2J|Wrong Pin/); if (shots) fs.writeFileSync(path.join(shots, 'bug.txt'), bug);
   await nb.evaluate(() => { nb.s.skew = 0; nb.s.flaky = 1; nb.s.slow = 2; }); await go('33014'); A.equal((await applied()).length, 1); A.match(await panel(), /33014[\s\S]*✓ 排好了/); // 圈歪一次、路网忙两次，再试就好
   log('圈歪');
 
@@ -82,7 +82,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   for (const when of [() => nb.evaluate(() => nb.s.draw?.zones.length === 1), async () => /算路线/.test(await busy()), () => nb.evaluate(() => !!nb.s.cards)]) {
     await hit('33019'); await until(when, '没到那一步'); await nb.evaluate(() => { window.NB = { job: { log: [], done: false } }; clicks.length = 0; }); await until(idle, '没停手'); await ctx.clock.runFor(2500); p = await panel();
     A.match(p, /等它停了再点$/); A.doesNotMatch(p, /复制问题，发给 Claude/); A.deepEqual(await did(), []); A.equal((await applied()).length, 2);
-    await nb.evaluate(() => { NB.job.done = true; nb.s.session = false; nb.s.checked = []; nb.s.draw = nb.s.cards = null; }); await ctx.clock.runFor(1500); A.doesNotMatch(await panel(), /等它停了再点$/);
+    await nb.evaluate(() => { NB.job.done = true; nb.s.session = false; nb.s.checked = []; nb.s.draw = nb.s.cards = null; nb.s.mode = false; }); await ctx.clock.runFor(1500); A.doesNotMatch(await panel(), /等它停了再点$/);
   }
   await nb.evaluate(() => { delete window.NB; });
   // 清掉旧的以后才出错：说清楚旧的没了

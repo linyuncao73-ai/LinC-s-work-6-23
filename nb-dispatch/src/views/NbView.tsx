@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DriverRegistry, RouteData } from '../types';
 import { DRIVER_MAX_CAPACITIES } from '../types';
-import { FAR, LINES, ROUTE_NAMES, TEMPLATES } from '../core/config';
+import { LINES, ROUTE_NAMES, TEMPLATES } from '../core/config';
 import { applyNbRanges, buildLines, defaultK, isChecked, isConfirmed, lineInfo, nbDriver, rangeText, segments, zonesOf, type Line, type Patches, type Segment } from '../core/nb';
 import { assignList, assignState, shownInNb, type LineResult, type planDiffs } from '../core/nbTable';
 import { otherBookmark } from '../bookmarklet';
@@ -28,24 +28,23 @@ const endsOf = (line: Line) => lineInfo(line.base, line.rows.map(r => r.row)).in
 const colorOf = (zone: number) => COLORS[(zone - 1) % COLORS.length];
 
 function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] {
-  const ends = endsOf(line), zones = zonesOf(line), confirmed = isConfirmed(line), out: Item[] = [], far = FAR.includes(line.base);
+  const ends = endsOf(line), zones = zonesOf(line), confirmed = isConfirmed(line), out: Item[] = [];
   const setup = (label: string, text: string, hint: string) => { const key = `${label}|${text}|${line.total}`; out.push({ label, text, hint, setup: true, key, done: confirmed || clicked.has(key) }); };
-  const algo = far ? '深度优先' : '走廊扫描';
   if (ends) {
     setup(t('起点', 'Start'), point(ends.start), t(`在 NB 勾上 ${line.base}，粘到「起点」。`, `In NB tick ${line.base} and paste into 「起点」 (start).`));
-    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，算法选「${algo}」${far ? '' : '（NB 默认是深度优先，要改）'}，点「排单」，选「单区域排单」→「开始排单」。弹出几种结果时，点「${algo}」那个的「应用此结果」。`, `Paste into 「终点」 (end). Pick the method 「${algo}」${far ? '' : ' (NB starts on 「深度优先」, so change it)'}, press 「排单」 (schedule), choose 「单区域排单」 → 「开始排单」. When the results pop up, press 「应用此结果」 (apply) on the 「${algo}」 one.`));
+    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，算法选「深度优先」，点「排单」，选「单区域排单」→「开始排单」。弹出几种结果时，点「深度优先」那个的「应用此结果」。`, `Paste into 「终点」 (end). Pick the method 「深度优先」, press 「排单」 (schedule), choose 「单区域排单」 → 「开始排单」. When the results pop up, press 「应用此结果」 (apply) on the 「深度优先」 one.`));
   }
   if (zones.length > 1) zones.forEach((z, i) => setup(t(`第 ${z.zone} 区的名字`, `Zone ${z.zone} name`), z.name,
     t(`点「区域框选」→「新建」，照下面的地图圈第 ${z.zone} 区，再点它的「改名」粘贴。`, `Press 「区域框选」 (zones) → 「新建」 (new). Draw zone ${z.zone} from the map below, press its 「改名」 (rename) and paste.`)
     + (i === 0 ? t('一定要按 1、2、3 的次序圈，号码是照这个次序编的。', ' Draw them in the order 1, 2, 3. The numbers follow that order.') : '')
     + (i === zones.length - 1 ? t('还有「未分组」的单，点「自动分配未分组」。再点「确认并入库」，弹窗里再点一次，出现「已入库」后，点「结束排单并清空」→「确定清空」，做下一条线。', ' If any orders are still 「未分组」 (ungrouped), press 「自动分配未分组」. Then press 「确认并入库」 (save), and again in the pop-up. After 「已入库」 (saved), press 「结束排单并清空」 → 「确定清空」 and go to the next line.') : '')));
-  // 号段没核对过就不给派司机的步骤，免得照估的数去派；中介还没报人的也不给
+  // 号段没核对过就不给派司机的步骤，免得照估的数去派；中介还没报人的，先派到他家大号上
   if (isChecked(line)) for (const s of segments(line)) {
     const nb = s.hold || !s.driverId ? { id: '' } : idOf(s, reg), key = `${rangeText(s)}|${nb.id}`, name = shownInNb(s.row, reg);
-    if (!nb.id || nb.team) continue;
     const parked = assignState(s.row, reg) === 'parked';
-    out.push({ label: t(`${rangeText(s)} 的司机`, `Driver for ${rangeText(s)}`), text: nb.id, setup: false, key, done: assignState(s.row, reg) === 'ok' || clicked.has(key),
-      hint: parked ? t(`这段挂在大号 ${s.row.nbAssigned} 上。NB 右边「司机」里点开 ${s.row.nbAssigned}，找到 ${line.base} 这 ${s.count} 单的规划号，点「全选」→「转单」，搜这个号，核对名字再确认。`, `These orders are parked on ${s.row.nbAssigned}. In the 「司机」 (drivers) tab open ${s.row.nbAssigned}, find the plan with ${s.count} orders on ${line.base}, press 「全选」 → 「转单」 (transfer), search this ID and check the name before confirming.`) : t(`在 NB 勾好 ${rangeText(s)}，看清是 ${s.count} 单，再点「分配司机」，搜这个号，${name ? `名字是 ${name} ` : '名字和中介报的一样'}才点「确认派单」。`, `In NB tick ${rangeText(s)}. Make sure it says ${s.count} orders. Press 「分配司机」 (assign), search this ID, and only confirm if the name ${name ? `is ${name}` : 'matches what the broker sent'}.`) });
+    if (!nb.id || (nb.team && parked)) continue;
+    out.push({ label: nb.team ? t(`${rangeText(s)} 先派到 ${s.row.driverGroup} 大号`, `${rangeText(s)}: ${s.row.driverGroup} main ID for now`) : t(`${rangeText(s)} 的司机`, `Driver for ${rangeText(s)}`), text: nb.id, setup: false, key, done: assignState(s.row, reg) === 'ok' || clicked.has(key),
+      hint: parked ? t(`这段挂在大号 ${s.row.nbAssigned} 上。NB 右边「司机」里点开 ${s.row.nbAssigned}，找到 ${line.base} 这 ${s.count} 单的规划号，点「全选」→「转单」，搜这个号，核对名字再确认。`, `These orders are parked on ${s.row.nbAssigned}. In the 「司机」 (drivers) tab open ${s.row.nbAssigned}, find the plan with ${s.count} orders on ${line.base}, press 「全选」 → 「转单」 (transfer), search this ID and check the name before confirming.`) : t(`在 NB 勾好 ${rangeText(s)}，看清是 ${s.count} 单，再点「分配司机」，搜这个号，${nb.team ? '号对上了' : name ? `名字是 ${name} ` : '名字和中介报的一样'}才点「确认派单」。`, `In NB tick ${rangeText(s)}. Make sure it says ${s.count} orders. Press 「分配司机」 (assign), search this ID, and only confirm if ${nb.team ? 'the ID matches' : name ? `the name is ${name}` : 'the name matches what the broker sent'}.`) });
   }
   return out;
 }
@@ -100,13 +99,13 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
     <section className="grid gap-x-8 gap-y-5 rounded-2xl border border-slate-200 bg-white px-5 py-4 md:grid-cols-[3fr_2fr]">
       <div>
         <label htmlFor="nb-table" className="block font-bold text-slate-900">{t('圈完区、派完司机，都把号段表贴到这里', 'Paste the ranges here after drawing zones, and again after assigning')}</label>
-        <p className="mt-0.5 text-sm text-slate-600">{t('NB 里点书签 →「读号段」→「复制号段表」，回来点下面的框，按 Ctrl + V。', 'In NB click the bookmark → "Read ranges" → "Copy ranges". Come back, click the box and press Ctrl + V.')}</p>
+        <p className="mt-0.5 text-sm text-slate-600">{t('NB 里点书签 →「读号段」→「复制号段表」，回来点下面的框，按 Ctrl + V。全部派完了，用「读派单结果」更快，也贴这里。', 'In NB click the bookmark → "Read ranges" → "Copy ranges". Come back, click the box and press Ctrl + V. When everything is assigned, "Read assignments" is faster. Paste that here too.')}</p>
         <input id="nb-table" value="" onChange={() => { /* 只收粘贴 */ }} onPaste={e => { e.preventDefault(); paste(e.clipboardData.getData('text')); }} placeholder={t('点这里，Ctrl + V', 'Click here, Ctrl + V')}
           className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm focus:border-teal-600 focus:outline-none" />
       </div>
       <div>
         <p className="font-bold text-slate-900">{t('派司机：把派单表带去 NB', 'Assign drivers: take the list to NB')}</p>
-        <p className="mt-0.5 text-sm text-slate-600">{t('复制后去 NB，贴进书签的「派司机」，一段一段点「选中」。', 'Copy it, paste it into "Assign drivers" in the bookmark panel, then press "Tick" one by one.')}</p>
+        <p className="mt-0.5 text-sm text-slate-600">{t('复制后去 NB，贴进书签的「派司机」，一段一段点「选中」。中介没报司机的，先派到他家大号；报了以后再复制一次，就是转单。', 'Copy it, paste it into "Assign drivers" in the bookmark panel, then press "Tick" one by one. Ranges without a driver go to the broker main ID first. Copy again after they reply to get the transfers.')}</p>
         <button onClick={() => copy(list.text, 'list')} disabled={!list.count} className="mt-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-700 disabled:opacity-40">{copied === 'list' ? t('已复制 ✓', 'Copied ✓') : list.count ? t(`复制派单表（${list.count} 段能派）`, `Copy assign list (${list.count} ready)`) : t('现在没有能派的', 'Nothing ready to assign')}</button>
       </div>
       {oldBookmark && <OldBookmark className="rounded-xl border px-4 py-3 text-sm font-bold md:col-span-2" />}
@@ -190,9 +189,10 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
             )}
             {cur.checked && cur.waiting.length > 0 && (
               <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                <span className="flex-1">{t(`等 ${cur.waiting.join('、')} 报司机。回复来了贴进来，这里就会出现派单的步骤。`, `Waiting for ${cur.waiting.join(', ')} to send drivers. Paste the reply and the assign steps show up here.`)}</span><button onClick={onReply} className="font-black underline underline-offset-4">{t('粘贴中介回复', 'Paste broker reply')}</button>
+                <span className="flex-1">{t(`等 ${cur.waiting.join('、')} 报司机。先照派单表派到他家大号上。回复来了贴进来，派单表里就会变成「转单」。`, `Waiting for ${cur.waiting.join(', ')} to send drivers. Assign to their main ID first. When you paste the reply, the assign list turns into transfers.`)}</span><button onClick={onReply} className="font-black underline underline-offset-4">{t('粘贴中介回复', 'Paste broker reply')}</button>
               </div>
             )}
+            {segs.length > 1 && !cur.checked && segs[0].driverId && segs.every(s => s.driverId === segs[0].driverId) && !idOf(segs[0], registry).team && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t(`这 ${segs.length} 段都是 ${segs[0].row.driverName} 跑。上面改成分 1 段，号从头连到尾，中间不会断开跳一大截。`, `${segs[0].row.driverName} runs all ${segs.length} zones. Change it to 1 zone above so the numbers run on without a big jump.`)}</p>}
             {cur.stale && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t('这条线在 NB 做过之后，单数、号段或司机又改了，从下面这一步起重做。', 'The orders, ranges or driver changed after you did this line in NB. Redo it from the step below.')}</p>}
 
             {next ? (

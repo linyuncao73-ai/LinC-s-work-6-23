@@ -1,6 +1,6 @@
   /* ---- 自动排线（试用）。只在试用书签里，拼进 page.js 的闭包，用它的函数和 st ----
    * 先看：每条线展开，算好分区，画一张图。不改 NB 里的东西。
-   * 再排：排单（起终点自己定，选里程最短的）→ 照算好的圈区 → 改名 → 应用 → 读回来核对。第一条圈好先停住，人看过地图才存。
+   * 再排：排单（起终点自己定，固定用深度优先，Lin 2026-12-25 定）→ 照算好的圈区 → 改名 → 确认并入库 → 读回来核对。第一条圈好先停住，人看过地图才存。
    * 不碰已经有司机的线。已经排过的线先问，人点了才清掉重排。不派司机。
    * 存之前单数、号段、区名有一样对不上就不存。单子的位置和地址只留在内存里，关掉页面就没了。 */
   const A = NBPlan, COLOR = ['#2563eb', '#dc2626', '#16a34a', '#c026d3', '#d97706', '#0891b2'], FAR = /^330(45|50|55)$/;
@@ -48,8 +48,9 @@
     const fire = (t, p, buttons) => { const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: p[0], clientY: p[1], button: t === 'move' ? -1 : 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true }; at.dispatchEvent(new PointerEvent('pointer' + t, o)); at.dispatchEvent(new MouseEvent('mouse' + t, { ...o, button: 0 })); };
     fire('down', pts[0], 1); for (const p of pts.slice(1)) fire('move', p, 1); await S(60); fire('up', pts[pts.length - 1], 0); await S(900);
   };
-  /** 框选面板上的字。还有单没分进区时，「应用区域排单」可能是灰的，也要认得 */
-  const zoneText = () => { let p = btns('应用区域排单', document, true)[0]; while (p && !/区域顺序/.test(p.innerText)) p = p.parentElement; return p ? p.innerText.replace(/\s+/g, ' ') : ''; };
+  /** 框选面板上的字。还有单没分进区时，「确认并入库」可能是灰的，也要认得。存完面板还在，写着「已锁定」 */
+  const saveBtn = off => [...document.querySelectorAll('button')].find(b => isSave(b) && vis(b) && (off || !b.disabled) && !b.closest('.el-message-box,.el-dialog')), locked = () => /已锁定/.test(zoneText());
+  const zoneText = () => { let p = saveBtn(true); while (p && !/区域顺序/.test(p.innerText)) p = p.parentElement; return p ? p.innerText.replace(/\s+/g, ' ') : ''; };
   /** 圈好的区：[{ name, n, from, to }]，「未分组」也在里面 */
   const drawn = () => regions().filter(r => r.name !== '未分组');
   const regions = () => [...zoneText().matchAll(/(区域 \d+|33\d{3}-\d ?NB|未分组)\s*(?:改名)?\s*(\d+) 单(?:\s*(?:号段|序号)?\s*(\d+)\s*[–\-—]\s*(\d+))?/g)].map(m => ({ name: m[1], n: +m[2], from: +m[3], to: +m[4] }));
@@ -142,13 +143,13 @@
   };
 
   /* ---- 排一条线 ---- */
-  /** 第一条圈好先停，人看过 NB 地图才存。人可以自己改圈，改完再点存。check 返回哪里不对。人直接点了 NB 自己的「应用区域排单」也算存了，返回最后看到的区 */
+  /** 第一条圈好先停，人看过 NB 地图才存。人可以自己改圈，改完再点存。check 返回哪里不对。人直接点了 NB 自己的「确认并入库」也算存了，返回最后看到的区 */
   const askMan = async (no, n, check) => {
     let bad = '', last = [];
     for (;;) {
       au.ask = { no, bad, say: '' }; mini = false; veil.hidden = true; st.busy = T(`${no} 圈好了，还没存，等你看`, `${no} is drawn but not saved. Waiting for you`); document.title = T(`等你看 ${no}`, `Check ${no}`); note('等人看'); draw();
       while (!au.ask.say && !st.stop) {
-        const now = drawn(); if (now.length) last = now; else if (sorted(no) === n) { au.ask = null; veil.hidden = false; note('人自己点了应用'); return last; }
+        const now = drawn(); if (now.length) last = now; if (last.length && (locked() || (!now.length && sorted(no) === n))) { au.ask = null; veil.hidden = false; note('人自己点了应用'); return last; }
         await S(200);
       }
       const say = au.ask.say; au.ask = null; veil.hidden = false; if (st.stop) throw new Error('');
@@ -188,9 +189,12 @@
 
     let far = 0;
     for (let i = 0; !far; i++) {
-      step(T('NB 在算路线', 'NB is working out the route')); await press('排单'); await till(() => btns('应用此结果').length >= 5, 45000, T('NB 没算出路线', 'NB gave no route')); await Z(1200);
+      step(T('NB 在算路线', 'NB is working out the route')); await press('排单');
+      const mode = await till(() => [...document.querySelectorAll('.el-dialog')].find(e => vis(e) && /选择排单模式|总里程/.test(e.innerText)), 15000, T('排单的窗口没出来', 'The schedule window did not open')); if (/选择排单模式/.test(mode.innerText)) { await Z(500); await press('开始排单', mode); }
+      await till(() => btns('应用此结果').length >= 5, 60000, T('NB 没算出路线', 'NB gave no route')); await Z(1200);
       const cards = btns('应用此结果').map(b => { let q = b; while (q && !/总里程/.test(q.innerText)) q = q.parentElement; return q ? q.innerText.replace(/\s+/g, ' ') : ''; }), kms = cards.map(c => +(c.match(/总里程 ([\d.]+) km/) || [])[1] || Infinity); note(`里程 ${kms.join('/')}`);
-      if (!/直线估算|不可用/.test(says() + cards.join())) { const best = [0, 3, 4].sort((a, b) => kms[a] - kms[b])[0]; need(kms[best] < Infinity, T('没读到里程', 'Could not read the distance')); btns('应用此结果')[best].click(); far = kms[best]; await Z(2000); break; }
+      const best = cards.findIndex(c => /^\s*深度优先/.test(c)); need(best >= 0, T('结果里没有「深度优先」', 'No 「深度优先」 in the results'));
+      if (!/直线估算|不可用/.test(cards[best])) { need(kms[best] < Infinity, T('没读到里程', 'Could not read the distance')); btns('应用此结果')[best].click(); far = kms[best]; await Z(2000); break; }
       if (i === 3) stopLine(T('NB 的路网现在用不了，过一会儿再排', 'The NB road network is down. Try again later'), { last: true });
       step(T('NB 路网忙，等 20 秒再试', 'NB road network is busy, trying again in 20 seconds')); btns('关闭')[0]?.click(); await Z(20000);
     }
@@ -224,11 +228,14 @@
     };
     step(T('核对', 'checking')); const bad = check(); need(!bad, bad + T('。没存', '. Nothing was saved'));
     const byHand = au.ok ? null : await askMan(no, os.length, () => check(true)), cuts = (byHand || drawn()).map(r => [r.from, r.to]);
-    if (!byHand) { await Z(0); step(T('存进 NB', 'saving in NB')); await press('应用区域排单'); }
+    if (!byHand) { await Z(0); step(T('存进 NB', 'saving in NB')); need(await till(() => saveBtn(), 6000), T('NB 的「确认并入库」点不了', '「确认并入库」 cannot be pressed in NB')).click();
+      const ask = await till(() => [...document.querySelectorAll('.el-message-box')].find(e => vis(e) && /确认并入库/.test(e.innerText)), 6000, T('确认的窗口没出来，没存', 'The confirm window did not open. Nothing was saved'));
+      if (!new RegExp(`共 ${os.length} 单`).test(ask.innerText.replace(/\s+/g, ' '))) { btns('再检查一下', ask)[0]?.click(); stopLine(T('NB 要存的单数和勾的不一样，没存', 'NB wants to save a different number of orders. Nothing was saved')); }
+      await S(300); await press('确认并入库', ask); }
     // 点了应用就不能半路停。没看到「已入库」，刷新看看到底存上没有
-    if (!byHand && !(await until(() => /单已入库/.test(says()), 15000))) {
+    if (!byHand && !(await until(() => /已入库/.test(says()) || locked(), 20000))) {
       step(T('没看到「已入库」，刷新看存上没有', 'NB did not confirm, checking after a refresh')); await tidy(); await freshen(); await openLine(no); await until(() => sorted(no) === os.length, 4000);
-      if (sorted(no) !== os.length) stopLine(T(`点了「应用区域排单」，刷新后 NB 里只存了 ${sorted(no)} 单，应该是 ${os.length} 单`, `After 「应用区域排单」 and a refresh, NB has ${sorted(no)} orders saved instead of ${os.length}`), { last: sorted(no) > 0 });
+      if (sorted(no) !== os.length) stopLine(T(`点了「确认并入库」，刷新后 NB 里只存了 ${sorted(no)} 单，应该是 ${os.length} 单`, `After 「确认并入库」 and a refresh, NB has ${sorted(no)} orders saved instead of ${os.length}`), { last: sorted(no) > 0 });
     }
     await S(1000); (st.cuts[st.sub] ??= {})[no] = cuts; st.even[no] = false; st.k[no] = cuts.length; save(); noted(no);
     return { cuts, far, left: p.out.length, even: p.mode === 'even' };

@@ -108,8 +108,8 @@ describe('书签复制的两种表，网站都读得回来', () => {
 
 describe('书签读派单表', () => {
   it('读得回来；不是派单表、格式不对的行都不要', () => {
-    expect(C.parseJobs('NB派单\tTHIRD202612231200\n33014\t1-116\t90008\tBen\n33018\t1-143\t90002001\t\nxx\t1-2\t3')).toEqual({ batch: 'THIRD202612231200', jobs: [
-      { no: '33014', from: 1, to: 116, id: '90008', name: 'Ben', state: '' }, { no: '33018', from: 1, to: 143, id: '90002001', name: '', state: '' }] });
+    expect(C.parseJobs('NB派单\tTHIRD202612231200\n33014\t1-116\t90008\tBen\n33018\t1-143\t90002001\t\t90002\nxx\t1-2\t3')).toEqual({ batch: 'THIRD202612231200', jobs: [
+      { no: '33014', from: 1, to: 116, id: '90008', name: 'Ben', main: '', state: '' }, { no: '33018', from: 1, to: 143, id: '90002001', name: '', main: '90002', state: '' }] });
     expect(C.parseJobs('33014\t1-116\t90008')).toBeNull(); expect(C.parseJobs('hello')).toBeNull();
   });
 });
@@ -123,8 +123,8 @@ describe('书签本身', () => {
   it('不带司机名字和号码，不加载外面的代码，不点会改数据的按钮', () => {
     expect(code).not.toMatch(/9000[0-9]|Adam|Liban/); expect(code).not.toMatch(/createElement\(['"]script|\beval\(|import\(/);
     const clicks = [...code.matchAll(/btn\('([^']+)'[^)]*\)\??\)?\.?\s*\??\.click|btn\('([^']+)'/g)].map(m => m[1] ?? m[2]);
-    expect([...new Set(clicks)].sort()).toEqual(['查看路线', '刷新', '清空', '确定清空', '结束排单并清空', '退出框选'].sort());
-    for (const no of ['清除排单', '重置', '确定重置', '分配司机', '确认派单', '应用此结果', '撤销']) expect(code, no).not.toMatch(new RegExp(`btn\\('${no}'`));
+    expect([...new Set(clicks)].sort()).toEqual(['查看路线', '刷新', '清空', '确定清空', '结束排单并清空', '退出框选', '全选', '取消全选'].sort());
+    for (const no of ['清除排单', '重置', '确定重置', '分配司机', '确认派单', '应用此结果', '撤销', '转单', '确定']) expect(code, no).not.toMatch(new RegExp(`btn\\('${no}'`));
   });
 });
 
@@ -169,5 +169,5 @@ describe('侧边栏的 Claude 排过的线', () => {
 
 it('普通书签的内容变了，版本号也要跟着变：员工装的是旧内容，不改版本网站认不出来', () => {
   // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：BOOKMARK_VERSION 换新的，再把下面的指纹换成报错里的
-  expect([BOOKMARK_VERSION, createHash('sha256').update(bookmarkCode()).digest('hex').slice(0, 12)]).toEqual(['12-25a', 'c8053617041f']);
+  expect([BOOKMARK_VERSION, createHash('sha256').update(bookmarkCode()).digest('hex').slice(0, 12)]).toEqual(['12-25b', 'a48a2f06fa06']);
 });

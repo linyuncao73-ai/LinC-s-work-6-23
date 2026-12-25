@@ -1,6 +1,6 @@
 /*
  * 书签「NB 排线助手」：在 NB「路径规划」页面里读每条线的单量、号段、已派司机，复制去排线网站；
- * 派司机时照网站的派单表把一段单勾好，「分配司机」和「确认派单」由人点。
+ * 派司机、转单时照网站的派单表把一段单勾好，「分配司机」「确认派单」「转单」「确定」由人点。
  * 「复制派单结果」只看「司机」面板，把谁拿了哪段、多少单带去网站。
  * 不排单、不派单、不点「重置」「清除排单」。会点的只有：切「区域」「司机」、展开线路、「查看路线」、勾单，
  * 看完一条后收尾的「结束排单并清空」「清空」，还有派过司机以后再读时先点一次「刷新」。
@@ -208,6 +208,7 @@
   /** 人点完「确认派单」的结果，看 NB 给这几单记的是谁 */
   const result = () => {
     const j = st.job && st.jobs.find(x => x.state === 'picked'); if (!j) return false;
+    if (j.main) { if (!C.planOf(panelList(), j.id, j.no, j.from, j.to)) return false; j.state = 'ok'; j.got = j.id; return true; }
     const d = props().orderDriverMap, got = [...new Set(st.job.ids.map(i => driverId(get(d, i))))]; if (got.length !== 1 || !got[0]) return false;
     j.state = got[0] === j.id || got[0].startsWith('?') ? 'ok' : 'bad'; j.got = got[0].startsWith('?') ? '' : got[0]; return true;
   };
@@ -215,13 +216,33 @@
   const release = async () => {
     /*SIDE_WAIT*/try { result(); } catch { /* 面板没开着，看不了 */ }
     if (popup()) return; // 窗口还开着，人正在派这一段，等派完
-    if (mine()) await settle();
+    if (st.job?.main) btn('取消全选')?.click(); else if (mine()) await settle();
     st.job = null; st.jobs.forEach(j => { if (j.state === 'picked') j.state = ''; });
   };
 
   /* ---- 派司机：照派单表勾好一段，剩下的人点 ---- */
+  /** 挂在中介大号上的那段，要转给他家报的司机：在「司机」面板里找到那个规划号，全选。「转单」由人点 */
+  const panelList = () => findPart('DriverPanel')?.props.driversBySubBatch || [];
+  const pickMove = async job => {
+    st.note = ''; st.busy = T(`正在找 ${job.main} 名下 ${job.no} 的 ${job.from}-${job.to}，先别动 NB`, `Finding ${job.no} ${job.from}-${job.to} under ${job.main}. Do not touch NB`); draw();
+    try {
+      await navigator.clipboard?.writeText(job.id).catch(() => {});
+      await release(); guard();
+      need(!st.jobBatch || !batchNo() || st.jobBatch === batchNo(), T(`派单表是 ${st.jobBatch} 的，NB 现在开着 ${batchNo()}`, `The list is for ${st.jobBatch}, but NB shows ${batchNo()}`));
+      if (!findPart('DriverPanel')) { sideTab(/^司\s*机$/)?.click(); await S(800); }
+      const plan = await until(() => C.planOf(panelList(), job.main, job.no, job.from, job.to), 15000);
+      if (!plan) { if (C.planOf(panelList(), job.id, job.no, job.from, job.to)) { job.state = 'ok'; job.got = job.id; throw new Error(T('这段已经在他名下了', 'They already have these orders')); } throw new Error(T(`${job.main} 名下没有正好 ${job.from}-${job.to} 的规划号，可能已经转过，或者合在一起派的。先「读派单结果」，贴回网站`, `${job.main} has no plan that is exactly ${job.from}-${job.to}. It may be transferred already, or assigned together with another range. Read the assignments and paste them on the site first`)); }
+      [...document.querySelectorAll('label')].find(e => /按子批次/.test(e.innerText) && vis(e) && !e.classList.contains('is-checked'))?.click(); await S(800);
+      const open = async (re, m) => { const h = need(await until(() => heads().find(h => vis(h) && re.test(h.innerText)), 6000), m); if (!opened(h)) { h.click(); await S(900); } return h; }, MISS = T('NB 的「司机」面板没读懂，自己去转', 'Could not read the 「司机」 panel in NB. Transfer it by hand');
+      await open(/^\s*YOWSBT/, MISS); await open(new RegExp(`\\(${job.main}\\)`), MISS); const h = await open(new RegExp(plan.planName), MISS), box = h.closest('.el-collapse-item'); h.scrollIntoView({ block: 'start' });
+      need(btn('全选', box) || btn('取消全选', box), MISS); btn('全选', box)?.click(); const n = job.to - job.from + 1, ids = new Set(plan.customerOrders.map(o => o.entrustedOrderNumber)), on = () => [...(findPart('DriverPanel')?.props.checkedOrderIds || [])];
+      need(await until(() => on().length === n && on().every(i => ids.has(i)), 5000), T(`没选对，NB 里选了 ${on().length} 单，应该是 ${n} 单。点「取消全选」再试`, `Wrong selection: NB has ${on().length} orders ticked, expected ${n}. Press 「取消全选」 and try again`));
+      st.job = { ...job, ids: [] }; job.state = 'picked';
+    } catch (e) { st.note = e.message; }
+    st.busy = ''; draw();
+  };
   const pick = async job => {
-    if (st.busy) return;
+    if (st.busy) return; if (job.main) return pickMove(job);
     st.note = ''; st.busy = T(`正在勾 ${job.no} 的 ${job.from}-${job.to}，先别动 NB`, `Ticking ${job.no} ${job.from}-${job.to}. Do not touch NB`); draw();
     let opening = false;
     try {
@@ -337,9 +358,11 @@
     return el('section', {}, el('h3', {}, T('派司机', 'Assign drivers'), st.jobs.length > 0 && el('span', { className: 'dim' }, go ? T(`还有 ${go} 段`, `${go} left`) : T('都派完了，再「读号段」核对一遍', 'All done. Read the ranges once more to check'))),
       el('input', { className: 'wide', value: '', placeholder: T('网站上点「复制派单表」，点这里 Ctrl + V', 'Press "Copy assign list" on the site, click here, Ctrl + V'), 'aria-label': T('粘贴派单表', 'Paste the assign list'),
         onpaste: e => { e.preventDefault(); const p = C.parseJobs(e.clipboardData.getData('text')); st.note = p && p.jobs.length ? '' : T('这不是派单表。在网站「2 NB 排单」点「复制派单表」', 'This is not the assign list. Press "Copy assign list" on the site'); if (p && p.jobs.length) { st.jobs = p.jobs; st.jobBatch = p.batch; } draw(); } }),
-      st.jobs.map(j => el('div', { className: `job ${j.state}` }, el('span', {}, el('b', {}, `${j.no} ${j.from}-${j.to}`), ` ${j.to - j.from + 1}`), el('span', {}, el('b', {}, j.id), ` ${j.name}`),
+      st.jobs.map(j => el('div', { className: `job ${j.state}` }, el('span', {}, el('b', {}, `${j.no} ${j.from}-${j.to}`), ` ${j.to - j.from + 1}`), el('span', {}, j.main ? T('转单 → ', 'transfer → ') : '', el('b', {}, j.id), ` ${j.name}`),
         j.state === 'ok' ? el('span', { className: 'good' }, T('✓ 派好了', '✓ Done')) : el('button', { className: j.state === 'picked' ? '' : 'main', disabled: !!st.busy, onclick: () => pick(j) }, j.state === 'picked' ? T('重新勾', 'Tick again') : T('选中', 'Tick')),
-        j.state === 'picked' && el('p', { className: 'tip' }, T(`勾好了 ${j.to - j.from + 1} 单，号已复制。点 NB 最下面的「分配司机」，粘贴。窗口里写着 ${j.to - j.from + 1} 单、${j.name ? `名字是 ${j.name} ` : '名字和中介报的一样'}才点「确认派单」。子批次号空着。`, `${j.to - j.from + 1} orders ticked and the ID is copied. Press 「分配司机」 at the bottom of NB and paste. Press 「确认派单」 only if the window says ${j.to - j.from + 1} orders and the name ${j.name ? `is ${j.name}` : 'matches what the broker sent'}. Leave the sub-batch empty.`)),
+        j.state === 'picked' && j.main && el('p', { className: 'tip' }, T(`选好了 ${j.to - j.from + 1} 单，号已复制。点这个规划号上面的「转单」，在「司机号」里粘贴，选出来的是 ${j.id}${j.name ? `、名字是 ${j.name}` : '，名字和中介报的一样'}，才点「确定」。`, `${j.to - j.from + 1} orders selected and the ID is copied. Press 「转单」 above this plan, paste into 「司机号」, and press 「确定」 only if it shows ${j.id}${j.name ? ` and the name ${j.name}` : ' and the name the broker sent'}.`)),
+        j.state === 'picked' && !j.main && /大号$/.test(j.name) && el('p', { className: 'tip' }, T(`勾好了 ${j.to - j.from + 1} 单，号已复制。点 NB 最下面的「分配司机」，粘贴。写着 ${j.to - j.from + 1} 单、号是 ${j.id}（${j.name}），就点「确认派单」。提示他已有规划号、要新建，点「确定」。`, `${j.to - j.from + 1} orders ticked and the ID is copied. Press 「分配司机」 at the bottom of NB and paste. If it says ${j.to - j.from + 1} orders and ID ${j.id} (broker main ID), press 「确认派单」. If NB says they already have a plan and a new one will be made, press 「确定」.`)),
+        j.state === 'picked' && !j.main && !/大号$/.test(j.name) && el('p', { className: 'tip' }, T(`勾好了 ${j.to - j.from + 1} 单，号已复制。点 NB 最下面的「分配司机」，粘贴。窗口里写着 ${j.to - j.from + 1} 单、${j.name ? `名字是 ${j.name} ` : '名字和中介报的一样'}才点「确认派单」。提示他已有规划号、要新建，点「确定」。子批次号空着。`, `${j.to - j.from + 1} orders ticked and the ID is copied. Press 「分配司机」 at the bottom of NB and paste. Press 「确认派单」 only if the window says ${j.to - j.from + 1} orders and the name ${j.name ? `is ${j.name}` : 'matches what the broker sent'}. If NB says they already have a plan and a new one will be made, press 「确定」. Leave the sub-batch empty.`)),
         j.state === 'bad' && el('p', { className: 'warn' }, T(`派成了 ${j.got}，应该是 ${j.id}。告诉 Lin`, `Assigned to ${j.got} instead of ${j.id}. Tell Lin`)))));
   };
   const footEl = el('footer');

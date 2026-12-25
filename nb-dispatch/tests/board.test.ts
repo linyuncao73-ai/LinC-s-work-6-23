@@ -4,7 +4,7 @@ import { INITIAL_DRIVER_REGISTRY as reg } from '../src/types';
 import { applyNbBoard, assignState, parseNbBoard } from '../src/core/nbTable';
 import { applyNbRanges, buildLines, isConfirmed, segments, zonesOf } from '../src/core/nb';
 import { groupMessages } from '../src/core/message';
-import { otherBookmark } from '../src/bookmarklet';
+import { BOOKMARK_VERSION, otherBookmark } from '../src/bookmarklet';
 
 const C = new Function(`${raw}; return NBCore`)();
 const plan = (no: string, from: number, to: number) => ({ planName: 'RP', customerOrders: Array.from({ length: to - from + 1 }, (_, i) => ({ routeNumber: no, deliveryOrderSortNo: String(to - i) })) });
@@ -18,7 +18,7 @@ const nb = [
   who('20061', 'X', plan('55001', 1, 9)),
 ];
 const totals = [{ no: '33014', total: 237 }, { no: '33017', total: 160 }, { no: '33022', total: 166 }, { no: '33029', total: 274 }, { no: '33030', total: 81 }];
-const text = () => C.boardText('THIRD202612241200', C.boardOf(nb), totals, '12-25a') as string;
+const text = () => C.boardText('THIRD202612241200', C.boardOf(nb), totals, BOOKMARK_VERSION) as string;
 const load = () => applyNbBoard([], parseNbBoard(text())!, reg, '12/25/2026');
 
 describe('书签：读派单结果', () => {
@@ -38,6 +38,10 @@ describe('书签：读派单结果', () => {
     expect(l.loose).toBe(true);
     const out = applyNbBoard([], parseNbBoard(C.boardText('', [l], [{ no: '33020', total: 149 }], 'x'))!, reg, '12/25/2026');
     expect(out.loose).toEqual(['33020']); expect(isConfirmed(buildLines(out.routes)[0])).toBe(false);
+  });
+  it('转单前找规划号：人、线、号段都要正好对上，合在一起派的不算', () => {
+    expect(C.planOf(nb, '90001', '33022', 83, 160).customerOrders).toHaveLength(78);
+    expect([C.planOf(nb, '90001', '33022', 1, 160), C.planOf(nb, '90001', '33022', 83, 159), C.planOf(nb, '90002', '33022', 83, 160), C.planOf(nb, '90007', '33030', 1, 35)]).toEqual([null, null, null, null]);
   });
   it('号读不出来的不当真', () => expect(C.boardOf([{ driverNum: '90007', name: 'L', driverRoutePlans: [{ customerOrders: [{ routeNumber: '33020' }] }] }])[0].loose).toBe(true));
 });
@@ -68,5 +72,5 @@ describe('网站：照 NB 填', () => {
     const out = applyNbBoard(base, parseNbBoard(only)!, reg, '12/25/2026');
     expect(out.left).toEqual([{ base: '33030', n: 11 }]); expect(buildLines(out.routes)[0].total).toBe(237);
   });
-  it('认得版本', () => { expect(otherBookmark(text())).toBe(false); expect(otherBookmark(text().replace('12-25a', '12-24b'))).toBe(true); });
+  it('认得版本', () => { expect(otherBookmark(text())).toBe(false); expect(otherBookmark(text().replace(BOOKMARK_VERSION, '12-24b'))).toBe(true); });
 });

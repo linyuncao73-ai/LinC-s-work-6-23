@@ -11,7 +11,7 @@ function ByHand({ trial = false }: { trial?: boolean }) {
     <div className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-700">
       <p className="font-bold text-slate-900">{t('拖不上去，或者点了书签会跳到网页，就这样装：', 'If dragging fails, or the bookmark opens a web page, do this:')}</p>
       <ol className="mt-2 list-decimal space-y-1.5 pl-5">
-        <li><button onClick={copy} className="rounded border border-slate-400 bg-white px-3 py-1 font-bold text-slate-900 hover:bg-slate-100">{state === 'ok' ? t('已复制 ✓', 'Copied ✓') : t('复制书签代码', 'Copy bookmark code')}</button>{state === 'bad' && <span className="ml-2 text-red-700">{t('没复制上，再点一次', 'Copy failed. Try again')}</span>}</li>
+        <li><button onClick={copy} className="rounded border border-slate-400 bg-white px-3 py-1 font-bold text-slate-900 hover:bg-slate-100">{state === 'ok' ? t('已复制 ✓', 'Copied ✓') : trial ? t('复制自动排线的代码', 'Copy the auto schedule code') : t('复制书签代码', 'Copy bookmark code')}</button>{state === 'bad' && <span className="ml-2 text-red-700">{t('没复制上，再点一次', 'Copy failed. Try again')}</span>}</li>
         <li>{t('在书签栏空白的地方点右键，选「添加网页」。', 'Right-click an empty spot on the bookmarks bar and choose "Add page".')}</li>
         <li>{t(`名称写「${trial ? 'NB 自动排线' : 'NB 排线助手'}」。把「网址」那格清空，按 Ctrl + V 粘贴，点「保存」。`, `Name it "${trial ? 'NB auto schedule' : 'NB helper'}". Clear the URL box, press Ctrl + V, then Save.`)}</li>
         <li>{t('回到这一页点一下它，一样要跳出「✓」。', 'Click it on this page. You should see "✓" here too.')}</li>
@@ -20,13 +20,34 @@ function ByHand({ trial = false }: { trial?: boolean }) {
   );
 }
 
+/** 整晚的步骤，不用 Claude 也能做完 */
+export function NightSteps() {
+  const steps: [string, string, string, string][] = [
+    ['拿单量', 'Volumes', '在 NB 选好批次，点书签 →「复制单量」。回网站「1 排司机」点「粘贴单量」。看谁休息、谁跑哪条线。一条线几段都是同一个人，就改成分 1 段。', 'Pick the batch in NB, click the bookmark → "Copy volumes". On "1 Drivers" press "Paste volumes". Check who is off and who runs what. If one person runs every zone of a line, change it to 1 zone.'],
+    ['先挑出飞单', 'Stray orders', '地址是 test 001 的、位置离这条线很远的，排线时别勾。线派完以后，再单独勾它们，起点终点随便点两处，「排单」→「深度优先」→「应用路径」，派给 Lin（90005），告诉他有几单。', 'Do not tick orders with the address "test 001" or far away from the line. After the line is assigned, tick just those, set any start and end, 「排单」 → 「深度优先」 → 「应用路径」, assign them to Lin (90005) and tell him how many.'],
+    ['排线、圈区', 'Schedule', '照「2 NB 排单」一条一条做，算法都用「深度优先」。或者用「NB 自动排线（试用）」：它自己排、自己圈，第一条圈好会停下来等你看。', 'Follow "2 NB scheduling" line by line, always with 「深度优先」. Or use the "NB auto schedule (trial)" bookmark: it schedules and draws by itself, and stops after the first line for you to check.'],
+    ['号段贴回来', 'Ranges', '书签 →「读号段」→「复制号段表」，贴进「2 NB 排单」。', 'Bookmark → "Read ranges" → "Copy ranges". Paste on "2 NB scheduling".'],
+    ['派单', 'Assign', '「复制派单表」贴进书签，一段一段点「选中」，在 NB 点「分配司机」「确认派单」。个人司机直接派给本人，中介先派到他家大号。', 'Press "Copy assign list", paste it in the bookmark panel and press "Tick" one by one, then 「分配司机」 and 「确认派单」 in NB. Own drivers get theirs directly. Brokers go to their main ID first.'],
+    ['发中介', 'Messages', '「3 发群」先看日期对不对，再一家一家「复制并打开群」，粘贴发出。', 'On "3 Messages" check the date first, then "Copy and open group" for each broker and paste.'],
+    ['中介回了司机号', 'Broker replies', '「1 排司机」点「粘贴中介回复」。再「复制派单表」贴进书签，这次是转单：点「选中」，在 NB 点「转单」，贴号，看清名字再点「确定」。', 'Press "Paste broker reply" on "1 Drivers". Copy the assign list again and paste it in the bookmark. These are transfers now: press "Tick", then 「转单」 in NB, paste the ID, check the name and press 「确定」.'],
+    ['最后核对', 'Final check', '书签 →「读派单结果」→「复制派单结果」，回来「粘贴单量」→「照 NB 填」。单数和 NB 一样、没有「等报司机」就做完了。', 'Bookmark → "Read assignments" → "Copy assignments". Paste under "Paste volumes" → "Fill in from NB". You are done when the total matches NB and nothing says "waiting".'],
+  ];
+  return (
+    <details className="bg-white rounded-2xl border border-slate-200 p-5 text-left">
+      <summary className="cursor-pointer font-bold text-slate-900">{t('整晚怎么走：从排线到发中介', 'The whole night: from scheduling to messaging brokers')}</summary>
+      <ol className="mt-3 list-decimal space-y-2.5 pl-5 text-sm leading-relaxed text-slate-700">{steps.map(([a, b, zh, e]) => <li key={a}><b className="text-slate-900">{t(a, b)}</b><span className="block">{t(zh, e)}</span></li>)}</ol>
+      <p className="mt-3 text-sm text-slate-700">{t('线是侧边栏的 Claude 排好、派好的，直接从第 6 步开始：先做第 8 步，把 NB 里真实的派法搬过来，再发中介。', 'If Claude in the side panel already scheduled and assigned everything, do step 8 first to bring in what is really in NB, then start from step 6.')}</p>
+    </details>
+  );
+}
+
 /** 把书签拖到书签栏。React 不让写 javascript: 链接，所以装好之后再挂上去 */
 export default function InstallCard({ open = false }: { open?: boolean }) {
-  const link = useRef<HTMLAnchorElement>(null), trialLink = useRef<HTMLAnchorElement>(null), trial = new URLSearchParams(window.location.search).has('auto');
+  const link = useRef<HTMLAnchorElement>(null), trialLink = useRef<HTMLAnchorElement>(null);
   useEffect(() => { link.current?.setAttribute('href', bookmarkHref()); trialLink.current?.setAttribute('href', bookmarkHref(true)); }, []);
   const click = (e: React.MouseEvent) => { e.preventDefault(); window.alert(t('把这个按钮拖到书签栏，不是点它。', 'Drag this button to the bookmarks bar instead of clicking it.')); };
   return (
-    <details open={open || trial} className="bg-white rounded-2xl border border-slate-200 p-5 text-left">
+    <details open={open} className="bg-white rounded-2xl border border-slate-200 p-5 text-left">
       <summary className="cursor-pointer font-bold text-slate-900">{t('第一次用这台电脑：装书签「NB 排线助手」', 'First time on this computer: add the "NB helper" bookmark')}<span className="mt-1 block pl-4 text-sm font-normal text-slate-600">{t('在 NB 里点书签，却跳到了这个网页？也看这里。', 'Clicked the bookmark in NB and landed on this site? Look here too.')}</span></summary>
       <ol className="mt-3 list-decimal pl-5 space-y-1.5 text-sm text-slate-700">
         <li>{t('用 Chrome 打开本页，按 Ctrl + Shift + B 显示书签栏（Mac 是 ⌘ + Shift + B）。旧书签先删掉。', 'Open this page in Chrome. Press Ctrl + Shift + B to show the bookmarks bar (⌘ + Shift + B on a Mac). Delete the old bookmark first.')}</li>
@@ -37,13 +58,13 @@ export default function InstallCard({ open = false }: { open?: boolean }) {
         className="mt-4 inline-block cursor-grab rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-teal-800">{t('NB 排线助手', 'NB helper')}</a>
       <p className="mt-3 text-xs text-slate-600">{t(`版本 ${BOOKMARK_VERSION}。它在 NB 页面里读单量和号段、帮忙勾单。排单和「确认派单」都是你自己点。`, `Version ${BOOKMARK_VERSION}. It reads volumes and ranges in NB and ticks orders for you. You press schedule and confirm yourself.`)}</p>
       <ByHand />
-      {trial && (
+      {(
         <div className="mt-5 border-t border-slate-200 pt-4">
           <p className="font-bold text-slate-900">{t('试用：能自动排线、能接上侧边栏 Claude 的书签', 'Trial: schedules lines, and works with Claude in the side panel')}</p>
           <div className="mt-1 space-y-2 text-sm text-slate-700">
             <p><b>{t('线是侧边栏的 Claude 排的：', 'Claude in the side panel scheduled the lines: ')}</b>{t('等它做完，在同一个 Chrome 里点书签 →「读号段」→「复制号段表」，贴回这个网站。切点、派了谁、打算给谁，都照它存的来。它正在动 NB 时，书签会等着。', 'when it is finished, click the bookmark in the same Chrome → "Read ranges" → "Copy ranges", and paste it on this site. The cuts, who was assigned and who is planned all come from what Claude saved. While Claude is using NB, the bookmark waits.')}</p>
             <p><b>{t('不用 Claude，让书签自己排：', 'Let the bookmark schedule, without Claude: ')}</b>{t('点「自动排线」。先画图给你看会怎么圈，这一步不动 NB；第一条圈好会停下，你点了「存」才存进去；不派司机。先拿一条单少的线试。', 'use "Auto schedule". First it draws the zones for you to see and changes nothing in NB. It stops after drawing the first line and saves only when you say so. It never assigns drivers. Start with one small line.')}</p>
-            <p>{t('两样都还没在真的 NB 上跑过。装好后先刷新 NB 页面，再点它。', 'Neither has run on the real NB yet. After adding it, reload the NB page, then click it.')}</p>
+            <p>{t('同样的做法 12/25 在真的 NB 上排过 11 条线，这个书签自己还没在真 NB 上点过，所以先拿一条单少的线试。装好后先刷新 NB 页面，再点它。两个书签别在同一页一起开。', 'The same steps scheduled 11 lines on the real NB on 12/25, but this bookmark itself has not been clicked there yet, so try one small line first. After adding it, reload the NB page, then click it. Do not open both bookmarks on one page.')}</p>
           </div>
           <a ref={trialLink} onClick={click} onDragStart={markTried} className="mt-3 inline-block cursor-grab rounded-lg border border-teal-700 px-5 py-2.5 text-sm font-bold text-teal-800 hover:bg-teal-50">{t('NB 自动排线（试用）', 'NB auto schedule (trial)')}</a>
           <p className="mt-2 text-xs text-slate-600">{t(`版本 ${TRIAL_VERSION}`, `Version ${TRIAL_VERSION}`)}</p>

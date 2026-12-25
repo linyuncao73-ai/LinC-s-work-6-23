@@ -37,6 +37,14 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   await paste(t1); await shot(site, 'b2-modal'); await site.getByRole('button', { name: '照 NB 填' }).click();
   A.match(asked.join(), /照 NB 里真实的派法/); A.deepEqual([await who('33014-1NB'), await who('33014-2NB'), await who('33014-3NB'), await who('33018-1NB'), await who('33020-1NB')], ['3261', '90004', '13952', '90002', '90003']);
   A.deepEqual([await num('33014-2NB'), await num('33018-2NB')], ['117', '159']); let t = await text(); A.match(t, /33020 66 单/); A.doesNotMatch(t, /≈\d/);
+  // 中介报了号：派单表变成转单。书签在「司机」面板选好那个规划号，「转单」「确定」由人点
+  await site.getByLabel('33018-1NB 谁跑', { exact: true }).evaluate(e => { const o = document.createElement('option'); o.value = '90002001'; e.append(o); }); await site.getByLabel('33018-1NB 谁跑', { exact: true }).selectOption('90002001');
+  await site.locator('header nav').getByRole('button', { name: '2 NB 排单', exact: true }).click(); await site.getByRole('button', { name: /复制派单表/ }).click(); const list = await site.evaluate(() => navigator.clipboard.readText()); A.equal(list.split('\n').length, 2); A.match(list, /33018\t1-143\t90002001\t\t90002$/); await shot(site, 'b6-list');
+  await nb.bringToFront(); await nb.evaluate(v => { clicks.length = 0; const d = new DataTransfer(); d.setData('text/plain', v); document.querySelector('#nb-helper').shadowRoot.querySelector('[aria-label="粘贴派单表"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, list);
+  await read('选中'); A.match(await panel(), /选好了 143 单，号已复制。点这个规划号上面的「转单」/); A.equal(await nb.evaluate(() => nb.s.picks.length), 143); await shot(nb, 'b7-move'); A.deepEqual((await nb.evaluate(() => clicks)).filter(c => /转单|确定|撤销/.test(c)), []);
+  await nb.getByRole('button', { name: '转单' }).click(); await nb.getByPlaceholder('请选择司机号').fill('90002001'); await nb.locator('.el-dialog').getByRole('button', { name: '确定' }).click(); await ctx.clock.runFor(6000);
+  A.equal(await nb.evaluate(() => __nbHelper.state.jobs[0].state), 'ok'); A.match(await panel(), /✓ 派好了/);
+  await read('重读'); await click('复制派单结果'); await site.bringToFront(); const t2 = await site.evaluate(() => navigator.clipboard.readText()); A.match(t2, /33018\t1-143\t143\t90002001\t/); await site.locator('header nav').getByRole('button', { name: '1 排司机', exact: true }).click(); await paste(t2); await site.getByRole('button', { name: '照 NB 填' }).click(); A.equal(await who('33018-1NB'), '90002001');
   if (real) {
     await paste(fs.readFileSync(real, 'utf8')); await site.getByRole('button', { name: '照 NB 填' }).click(); t = await text(); A.match(t, /2003 单/); A.match(t, /33017 飞单/); A.doesNotMatch(t, /≈\d/);
     await shot(site, 'b3-today', { fullPage: true });
