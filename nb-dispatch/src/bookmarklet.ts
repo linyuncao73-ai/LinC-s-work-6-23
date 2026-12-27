@@ -8,7 +8,7 @@ import autoCss from '../helper/auto.css?raw';
 import { DEFAULT_SPLIT_COUNTS } from './types';
 
 /** 和书签内容一起改。面板上会显示，用来看员工装的是不是新的 */
-export const BOOKMARK_VERSION = '12-27';
+export const BOOKMARK_VERSION = '12-27b';
 /** 试用书签：多一块「自动排线」，还接得上侧边栏的 Claude 排好的线，别的都一样。在「书签和链接」里单独一个按钮 */
 export const TRIAL_VERSION = `${BOOKMARK_VERSION}-auto5`;
 const ZONES_URL = 'https://raw.githubusercontent.com/linyuncao73-ai/LinC-s-work-6-23/nb-dispatch/nb-dispatch/src/data/zones.json';

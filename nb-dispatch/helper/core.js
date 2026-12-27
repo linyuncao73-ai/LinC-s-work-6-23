@@ -134,6 +134,21 @@ const NBCore = (() => {
     }
     return null;
   };
+  /** 「30-50」。中文的「到」、长横、全角数字都认；只写一个数就是那一单 */
+  const parseSpan = text => { const m = String(text).normalize('NFKC').trim().match(/^#?(\d{1,4})(?:\s*(?:[-–—―−~到至]|to)+\s*#?(\d{1,4}))?$/i); if (!m) return null; const a = +m[1], b = +(m[2] || m[1]); return a >= 1 && b >= a ? [a, b] : null; };
+  /** 司机名下的 from-to 在哪个规划号里。parts 是他名下每个规划号的每条线，hits 是有这几号的。落在不止一处就让人看，不猜 */
+  const spanOf = (list, id, from, to) => {
+    const mine = list.filter(d => String(d.driverNum) === id), parts = mine.flatMap(d => [].concat(d.driverRoutePlans || [])).flatMap(p => {
+      const by = new Map(); for (const o of p.customerOrders || []) if (/^33\d{3}$/.test(o.routeNumber)) by.set(String(o.routeNumber), [...(by.get(String(o.routeNumber)) || []), o]);
+      return [...by].map(([no, os]) => { const ns = os.map(o => +o.deliveryOrderSortNo); return { plan: p.planName, all: p.customerOrders, no, lo: Math.min(...ns), hi: Math.max(...ns), want: os.filter(o => +o.deliveryOrderSortNo >= from && +o.deliveryOrderSortNo <= to) }; });
+    });
+    return { parts, hits: parts.filter(p => p.want.length) };
+  };
+  /** 一串号写成段：31、32、40 → 31-32、40 */
+  const runs = ns => { const out = []; for (const n of [...ns].sort((a, b) => a - b)) { const q = out[out.length - 1]; if (q && q[1] === n - 1) q[1] = n; else out.push([n, n]); } return out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)); };
+  /** 这几单现在在谁名下。有一单找不到就不说 */
+  const holders = (list, ids) => { const left = new Set(ids), who = new Set(); for (const d of list) for (const p of [].concat(d.driverRoutePlans || [])) for (const o of p.customerOrders || []) if (left.delete(o.entrustedOrderNumber)) who.add(String(d.driverNum)); return left.size ? [] : [...who]; };
+  const under = (list, id, ids) => { const w = new Set(ids); return list.filter(d => String(d.driverNum) === id).flatMap(d => [].concat(d.driverRoutePlans || [])).reduce((n, p) => n + (p.customerOrders || []).filter(o => w.has(o.entrustedOrderNumber)).length, 0); };
   /** 派单结果。号段前有 + 的是飞单，号自己从 1 起；写 ~ 的，号段接不上；司机号写 ? 的，送完了，看不出是谁。名字后面多一个数的，是最后那几单送掉了，说不准是这个人的还是下一个人的。= 是这条线在 NB 里的总单数，后面写 full 的是整条派完了 */
   const boardText = (batch, lines, totals, ver) => [`NB派线\t${batch}\t书签 ${ver}`, '线\t号段\t单量\t司机号\t名字',
     ...lines.flatMap(l => [...l.rows.map(r => [l.no, l.loose ? '~' : `${r.from}-${r.to}`, r.n, r.id, r.name, ...(r.edge ? [r.edge] : [])]), ...l.extra.map(r => [l.no, `+${r.from}-${r.to}`, r.n, r.id, r.name])].map(r => r.join('\t'))),
@@ -143,5 +158,5 @@ const NBCore = (() => {
     const ls = String(text).replace(/\r/g, '').split('\n').map(l => l.split('\t')), head = ls.find(l => l[0].trim() === 'NB派单'); if (!head) return null;
     return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), main: /^\d{5}$/.test((l[4] || '').trim()) ? l[4].trim() : '', state: '' }] : []; }) };
   };
-  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, cutsClash, planOf, totalsText, rangesText, boardText, parseJobs };
+  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, cutsClash, planOf, parseSpan, spanOf, runs, holders, under, totalsText, rangesText, boardText, parseJobs };
 })();

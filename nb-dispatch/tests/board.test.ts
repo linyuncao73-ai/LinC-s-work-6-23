@@ -43,6 +43,18 @@ describe('书签：读派单结果', () => {
     expect(C.planOf(nb, '90001', '33022', 83, 160).customerOrders).toHaveLength(78);
     expect([C.planOf(nb, '90001', '33022', 1, 160), C.planOf(nb, '90001', '33022', 83, 159), C.planOf(nb, '90002', '33022', 83, 160), C.planOf(nb, '90007', '33030', 1, 35)]).toEqual([null, null, null, null]);
   });
+  it('转几单：号段怎么写都认，写错了不认', () => {
+    for (const x of ['30-50', ' 30 – 50 ', '30到50', '３０－５０', '30~50', '30 to 50', '#30-#50']) expect(C.parseSpan(x), x).toEqual([30, 50]);
+    expect(C.parseSpan('7')).toEqual([7, 7]); for (const x of ['', '50-30', '0-5', 'abc', '30-', '30-50-60', '3.5']) expect(C.parseSpan(x), x).toBeNull();
+  });
+  it('转几单：落在一个规划号里才算，跨了规划号、几条线都有的都列出来', () => {
+    const at = (...ps: any[]) => [{ driverNum: 90005, name: 'T', driverRoutePlans: ps.map((p, i) => ({ ...p, planName: `RP${i}` })) }];
+    const one = C.spanOf(at(plan('33017', 1, 116)), '90005', 30, 50); expect(one.hits).toHaveLength(1); expect(one.hits[0].want).toHaveLength(21); expect(one.hits[0].all).toHaveLength(116); expect(one.hits[0].plan).toBe('RP0');
+    expect(C.spanOf(at(plan('33017', 117, 233)), '90005', 30, 50)).toMatchObject({ hits: [], parts: [{ no: '33017', lo: 117, hi: 233 }] }); expect(C.spanOf(at(plan('33017', 1, 116)), '90003', 30, 50).parts).toEqual([]);
+    expect(C.spanOf(at(plan('33017', 1, 40), plan('33017', 41, 80)), '90005', 30, 50).hits.map((h: any) => h.want.length)).toEqual([11, 10]);
+    expect(C.spanOf(at(plan('33017', 1, 80), plan('33014', 1, 80)), '90005', 30, 50).hits.map((h: any) => h.no)).toEqual(['33017', '33014']);
+    expect(C.runs([40, 31, 32, 33])).toEqual(['31-33', '40']);
+  });
   it('司机开始送了：整条派完的线，中间空的是送掉的，接回去；没派完的线照旧空着', () => {
     const split = (no: string, ...r: [number, number][]) => ({ planName: 'RP', customerOrders: r.flatMap(([a, b]) => plan(no, a, b).customerOrders) });
     // 2026-12-27 真 NB：33017 的 86-155 有 10 单送掉了
