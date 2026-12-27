@@ -7,8 +7,8 @@ import InstallCard, { NightSteps } from './views/InstallCard';
 import BookmarkCheck from './views/BookmarkCheck';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
-import { baseOf, buildFromTotals, buildLines, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
-import { applyNbBoard, applyNbTable, parseNbBoard, parseNbTable, planDiffs, takePlan, type LineResult, type PlanAsk } from './core/nbTable';
+import { baseOf, buildFromTotals, buildLines, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
+import { applyNbBoard, applyNbTable, isNbBoard, isNbTable, isNbTotals, parseNbBoard, parseNbTable, planDiffs, takePlan, type LineResult, type PlanAsk } from './core/nbTable';
 import { parseNbRoster } from './core/roster';
 import { parseExcelFile } from './services/excelParser';
 import { RouteData, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, keepNames, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getDispatchDateString, findBatch, boardDay, boardCovers, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
@@ -1986,6 +1986,7 @@ const App: React.FC = () => {
     setShowPasteTableModal(false);
     setView('main');
     const notes = [t(`照 NB 填好了：${board.lines.length} 条线，${total} 单`, `Filled in from NB: ${board.lines.length} lines, ${total} orders`),
+      out.sent.length ? t(`司机已经在送了，${out.sent.map(l => `${l.base} 少了 ${l.n} 单`).join('、')}，是送掉的，不是没派`, `Drivers are already delivering. ${out.sent.map(l => `${l.base} shows ${l.n} fewer`).join(', ')}: those are delivered, not unassigned`) : '',
       out.left.length ? t(`还没派的没放进来：${out.left.map(l => `${l.base} ${l.n} 单`).join('、')}`, `Not assigned yet, left out: ${out.left.map(l => `${l.base} ${l.n}`).join(', ')}`) : '',
       out.loose.length ? t(`${out.loose.join('、')} 的号段接不上，要照 NB 填`, `Ranges for ${out.loose.join(', ')} do not join up. Type them from NB`) : ''].filter(Boolean);
     setCloudStatus({ type: out.left.length || out.loose.length ? 'error' : 'success', message: notes.join(t('。', '. ')) });
@@ -1994,6 +1995,8 @@ const App: React.FC = () => {
 
   /** 书签的号段表：号段、单数、NB 里派给了谁，一次更新所有线 */
   const handleNbTable = (text: string): LineResult[] | null => {
+    // 单量表贴到号段那格里也认：打开「粘贴单量」，看一眼再用
+    if (isNbTotals(text) && !isNbTable(text)) { openImport({ text, totals: parseLineTotals(text) }); return []; }
     if (parseNbBoard(text)) return handleNbBoard(text);
     const table = parseNbTable(text);
     if (!table?.lines.length) return null;
@@ -2015,6 +2018,21 @@ const App: React.FC = () => {
     setView('allocations');
     return out.results;
   };
+
+  /** 书签复制的表，贴在哪都行 */
+  const pasteTable = (text: string) => {
+    const got = handleNbTable(text), bad = got?.filter(x => x.kind === 'bad').map(x => x.base) ?? [], filled = got?.reduce((n, x) => n + (x.filled ?? 0), 0) ?? 0;
+    if (got?.length) setCloudStatus({ type: bad.length ? 'error' : 'success', message: t(`${got.length - bad.length} 条线的号段填好了${filled ? `，${filled} 段的司机照侧边栏 Claude 分的填了` : ''}${bad.length ? `，${bad.join('、')} 有问题，回 NB 看` : ''}`, `Ranges filled in for ${got.length - bad.length} lines${filled ? `. ${filled} ranges use the drivers Claude in the side panel planned` : ''}${bad.length ? `. Check ${bad.join(', ')} in NB` : ''}`) });
+  };
+  const pasteRef = useRef(pasteTable); pasteRef.current = pasteTable;
+  useEffect(() => {
+    const on = (e: ClipboardEvent) => {
+      const to = e.target as HTMLElement | null, text = e.clipboardData?.getData('text') ?? '';
+      if (e.defaultPrevented || to?.closest?.('input,textarea,select,[contenteditable],[role=dialog]') || !(isNbTotals(text) || isNbTable(text) || isNbBoard(text))) return;
+      e.preventDefault(); pasteRef.current(text);
+    };
+    document.addEventListener('paste', on); return () => document.removeEventListener('paste', on);
+  }, []);
 
   /** 一条线改成几个人跑：这条线按默认司机重来，别的线不动 */
   const handleSetK = (base: string, k: number) => {
@@ -2038,7 +2056,6 @@ const App: React.FC = () => {
       // 不是逐单的表：先按旧系统的 Excel 读，再当普通表格认线号和单数
       const old = await parseExcelFile(file, registry).catch(() => null);
       if (old && old.routes.some(r => /-\d+-\d+/.test(r.routeNum))) { startDay(old.routes, old.batchInfo, t(`读到 ${old.routes.length} 段`, `Read ${old.routes.length} routes`)); return null; }
-      const { parseLineTotals } = await import('./core/nb');
       const totals = parseLineTotals(rows.map(r => r.join('\t')).join('\n'));
       if (!Object.keys(totals).length) throw new Error(t('这个表里没找到线号，也没有坐标或邮编。', 'No route numbers, coordinates or postal codes in this file.'));
       return { totals };
@@ -2234,16 +2251,16 @@ const App: React.FC = () => {
               <button
                 onClick={handleCloudSave}
                 title={t('存到云端，同事在别的电脑能打开', 'Save to the cloud for colleagues')} aria-label={t('存到云端', 'Save to the cloud')}
-                className="w-10 h-10 rounded-xl flex items-center justify-center bg-blue-50 text-blue-500 hover:bg-blue-100 transition-all"
+                className="h-10 min-w-10 px-3 rounded-xl flex items-center justify-center gap-2 whitespace-nowrap bg-blue-50 text-[13px] font-bold text-blue-700 hover:bg-blue-100 transition-all"
               >
-                <i className="fa-solid fa-cloud-arrow-up text-sm"></i>
+                <i className="fa-solid fa-cloud-arrow-up text-sm"></i><span className="hidden xl:inline">{t('存到云端', 'Save to the cloud')}</span>
               </button>
               <button
                 onClick={handleCloudLoad}
                 title={t('打开云端的', 'Open the cloud copy')} aria-label={t('打开云端的', 'Open the cloud copy')}
-                className="w-10 h-10 rounded-xl flex items-center justify-center bg-blue-50 text-blue-500 hover:bg-blue-100 transition-all"
+                className="h-10 min-w-10 px-3 rounded-xl flex items-center justify-center gap-2 whitespace-nowrap bg-blue-50 text-[13px] font-bold text-blue-700 hover:bg-blue-100 transition-all"
               >
-                <i className="fa-solid fa-cloud-arrow-down text-sm"></i>
+                <i className="fa-solid fa-cloud-arrow-down text-sm"></i><span className="hidden xl:inline">{t('打开云端的', 'Open the cloud copy')}</span>
               </button>
               <button
                 onClick={() => setShowHistoryModal(true)}
@@ -2331,7 +2348,7 @@ const App: React.FC = () => {
                             <h2 className="text-3xl font-black text-slate-900 tracking-tight">{t(`排 ${dispatchDate} 的班`, `Plan the ${dispatchDate} shift`)}</h2>
                             <ol className="mt-4 list-decimal pl-5 space-y-1.5 text-slate-700">
                               <li>{t('在 NB 打开「路径规划」，点书签「NB 排线助手」，再点「复制单量」。', 'In NB open 「路径规划」, click the "NB helper" bookmark, then "Copy volumes".')}</li>
-                              <li>{t('回这里粘贴，看看谁休息、谁跑哪条线。', 'Come back here and paste. Check who is off and who runs what.')}</li>
+                              <li>{t('回这里直接按 Ctrl + V，看看谁休息、谁跑哪条线。', 'Come back here and press Ctrl + V. Check who is off and who runs what.')}</li>
                               <li>{t('照「2 NB 排单」在 NB 里排线、圈区，再把号段表贴回来。', 'Follow "2 NB steps" to schedule and draw zones in NB, then paste the ranges back.')}</li>
                               <li>{t('照「3 发群」发消息。中介回了司机号，贴回来，再去 NB 派单。', 'Send the messages from "3 Messages". When brokers reply with driver IDs, paste the reply, then assign in NB.')}</li>
                             </ol>
@@ -2393,10 +2410,7 @@ const App: React.FC = () => {
             shift={dispatchDate} board={routes.length && !otherDay ? { day: boardDay(batchInfo), date: batchInfo.date, zones: Object.fromEntries(buildLines(routes).map(l => [l.base, zonesOf(l).length])) } : null}
             onImportUni={handlePasteTableImport}
             onCreate={handleCreateFromTotals} onFile={handleImportFileOrders}
-            onTable={text => {
-              const got = handleNbTable(text), bad = got?.filter(x => x.kind === 'bad').map(x => x.base) ?? [], filled = got?.reduce((n, x) => n + (x.filled ?? 0), 0) ?? 0;
-              if (got?.length) setCloudStatus({ type: bad.length ? 'error' : 'success', message: t(`${got.length - bad.length} 条线的号段填好了${filled ? `，${filled} 段的司机照侧边栏 Claude 分的填了` : ''}${bad.length ? `，${bad.join('、')} 有问题，回 NB 看` : ''}`, `Ranges filled in for ${got.length - bad.length} lines${filled ? `. ${filled} ranges use the drivers Claude in the side panel planned` : ''}${bad.length ? `. Check ${bad.join(', ')} in NB` : ''}`) });
-            }} />
+            onTable={pasteTable} />
         )}
         {showFeedbackModal && (
           <FeedbackModal

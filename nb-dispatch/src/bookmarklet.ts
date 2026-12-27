@@ -8,9 +8,9 @@ import autoCss from '../helper/auto.css?raw';
 import { DEFAULT_SPLIT_COUNTS } from './types';
 
 /** 和书签内容一起改。面板上会显示，用来看员工装的是不是新的 */
-export const BOOKMARK_VERSION = '12-25b';
+export const BOOKMARK_VERSION = '12-27';
 /** 试用书签：多一块「自动排线」，还接得上侧边栏的 Claude 排好的线，别的都一样。在「书签和链接」里单独一个按钮 */
-export const TRIAL_VERSION = `${BOOKMARK_VERSION}-auto4`;
+export const TRIAL_VERSION = `${BOOKMARK_VERSION}-auto5`;
 const ZONES_URL = 'https://raw.githubusercontent.com/linyuncao73-ai/LinC-s-work-6-23/nb-dispatch/nb-dispatch/src/data/zones.json';
 
 /** 贴进来的单量表、号段表，是不是另一版书签复制的。旧书签派完司机后核对不了，要提醒换 */
@@ -33,6 +33,7 @@ export function bookmarkCode(trial = false): string {
   const min = (t: string) => t.replace(/\s*\n\s*/g, '');
   const fill: Record<string, string> = { ...(trial ? TRIAL_ONLY : Object.fromEntries(Object.keys(TRIAL_ONLY).map(k => [k, '']))), __VERSION__: JSON.stringify(trial ? TRIAL_VERSION : BOOKMARK_VERSION), __K__: JSON.stringify(DEFAULT_SPLIT_COUNTS), __ZONES_URL__: JSON.stringify(ZONES_URL), __CSS__: JSON.stringify(min(trial ? css + autoCss : css)) };
   const body = Object.entries(fill).reduce((s, [k, v]) => s.split(k).join(v), [core, ...(trial ? [plan, side] : []), page].join('\n'));
-  return `(()=>{${body}\n})();`;
+  // 整行的注释和缩进不带进书签：中文注释进了链接一个字占 9 格
+  return `(()=>{${body}\n})();`.replace(/^[ \t]*\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*$/gm, '').replace(/^[ \t]*\/\/.*$/gm, '').replace(/^[ \t]+/gm, '').replace(/\n{2,}/g, '\n');
 }
 export const bookmarkHref = (trial = false): string => 'javascript:' + encodeURIComponent(bookmarkCode(trial)).replace(/'/g, '%27');
