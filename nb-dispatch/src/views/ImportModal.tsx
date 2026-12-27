@@ -7,7 +7,7 @@ import { findBatch } from '../types';
 import { t } from '../i18n';
 import OldBookmark from './OldBookmark';
 
-export interface Prefill { totals: Record<string, number>; exact?: Record<string, number[]>; notes?: string[] }
+export interface Prefill { /** 书签复制的原文，批次号从这里认 */ text?: string; totals: Record<string, number>; exact?: Record<string, number[]>; notes?: string[] }
 interface Props {
   prefill: Prefill | null;
   error: string;
@@ -29,7 +29,7 @@ interface Props {
 const UNI = /\d+-\d+\(\s*33\d{3}-\d/;
 
 export default function ImportModal({ prefill, error, shift, board, onClose, onImportUni, onCreate, onTable, onFile }: Props) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(prefill?.text ?? '');
   const [totals, setTotals] = useState<Record<string, number>>(prefill?.totals ?? {});
   const [ks, setKs] = useState<Record<string, number>>({});
   const [exact, setExact] = useState(prefill?.exact ?? {});

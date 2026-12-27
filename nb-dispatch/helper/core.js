@@ -39,15 +39,17 @@ const NBCore = (() => {
    * 「司机」面板 → 每条线谁拿了哪段。NB 给每单都留着整条线的号（deliveryOrderSortNo），所以号段能直接读出来。
    * 同一条线里号码撞了的，是后来单独排的几单（飞单），号从 1 另起：留下单数最多的一套当整条线，撞的那几段标 extra。
    * loose：撞的太多，说明 NB 给每个人的号都从 1 起，接不成一条线，网站只按单数排，号段不算数。
+   * full：NB 写着「已全部规划」的线 → 总单数。司机开始送以后，送掉的单会从「司机」面板消失（2026-12-27 在真 NB 上看到），
+   * 这种线中间空着的号不是没派，是送掉了，要接回去，不然一个人的一段会碎成好几段。
    */
-  const boardOf = list => {
+  const boardOf = (list, full = new Map()) => {
     const lines = new Map();
     for (const d of list) for (const p of [].concat(d.driverRoutePlans || [])) {
       const by = new Map();
       for (const o of p.customerOrders || []) if (/^33\d{3}$/.test(o.routeNumber)) { if (!by.has(o.routeNumber)) by.set(o.routeNumber, []); by.get(o.routeNumber).push(+o.deliveryOrderSortNo); }
       for (const [no, v] of by) {
         if (!lines.has(no)) lines.set(no, []);
-        const out = lines.get(no), who = { id: String(d.driverNum), name: String(d.name || '').replace(/[\u200b-\u2060\t\n]/g, ' ').trim() };
+        const out = lines.get(no), who = { plan: p.planName, id: String(d.driverNum), name: String(d.name || '').replace(/[\u200b-\u2060\t\n]/g, ' ').trim() };
         if (v.some(x => !(x > 0)) || new Set(v).size !== v.length) { out.push({ ...who, from: 0, to: 0, n: v.length }); continue; }
         v.sort((a, b) => a - b).forEach((x, i) => { const l = out[out.length - 1]; if (i && l.to === x - 1) { l.to = x; l.n++; } else out.push({ ...who, from: x, to: x, n: 1 }); });
       }
@@ -58,12 +60,29 @@ const NBCore = (() => {
         let j = i; while (j > 0 && r[j - 1].to >= x.from) j--;
         const take = { n: best[j].n + x.n, pick: [...best[j].pick, x] }; best.push(take.n > best[i].n ? take : best[i]);
       });
-      const main = best[r.length].pick, extra = runs.filter(x => !main.includes(x)), rows = []; let at = 1;
+      const main = best[r.length].pick, extra = joinPlan(runs.filter(x => !main.includes(x))), rows = []; let at = 1;
       if (extra.some(x => !x.from || x.n > 40)) return { no, loose: true, rows: [...runs].sort((a, b) => b.n - a.n), extra: [] };
       for (const x of main) { if (x.from > at) rows.push({ id: '', name: '', from: at, to: x.from - 1, n: x.from - at }); rows.push(x); at = x.to + 1; }
-      return { no, loose: false, rows, extra };
+      return { no, loose: false, ...(full.has(no) ? heal(rows, full.get(no) - extra.reduce((a, x) => a + x.n, 0)) : { rows, gone: 0 }), extra };
     });
   };
+  /** 飞单送掉几单以后也会断号：同一个规划号的并成一段 */
+  const joinPlan = runs => runs.reduce((out, x) => { const p = out.find(y => x.from && y.from && y.id === x.id && y.plan === x.plan); if (p) { p.from = Math.min(p.from, x.from); p.to = Math.max(p.to, x.to); p.n += x.n; } else out.push({ ...x }); return out; }, []);
+  /** 送掉的单接回去。同一个规划号中间空的，就是他的；两个人交界处空几单，先算给前一个，edge 记着有几单说不准；空了一大段，是有人整段送完了，写 ? */
+  const heal = (rows, size) => {
+    const src = [...rows], out = [], end = src[src.length - 1]?.to || 0; if (size - end > 20) src.push({ id: '', name: '', from: end + 1, to: size, n: size - end }); let gone = 0;
+    for (let i = 0; i < src.length; i++) {
+      const x = src[i], p = out[out.length - 1], q = src[i + 1]; if (x.id) { out.push({ ...x }); continue; }
+      gone += x.n;
+      if (p && q && p.id === q.id && p.plan === q.plan) { p.to = q.to; p.n = p.to - p.from + 1; i++; }
+      else if (x.n <= 5 && p && p.id !== '?') { p.to = x.to; p.n += x.n; p.edge = x.n; }
+      else if (x.n <= 5 && !p && q) src[i + 1] = { ...q, from: x.from, n: q.n + x.n };
+      else out.push({ ...x, id: '?' });
+    }
+    return { rows: out, gone };
+  };
+  /** 记下的切点和 NB 里真派的合不合：一个区和一段派单，要么一个包住另一个，要么不挨着。交叉了，说明圈完又重排过 */
+  const cutsClash = (cuts, rows) => rows.some(r => r.id && cuts.some(c => c[0] <= r.to && r.from <= c[1] && !(c[0] >= r.from && c[1] <= r.to) && !(r.from >= c[0] && r.to <= c[1])));
 
   const inRing = (x, y, r) => {
     let c = false;
@@ -115,14 +134,14 @@ const NBCore = (() => {
     }
     return null;
   };
-  /** 派单结果。号段前有 + 的是飞单，号自己从 1 起；写 ~ 的，号段接不上。= 是这条线在 NB 里的总单数 */
+  /** 派单结果。号段前有 + 的是飞单，号自己从 1 起；写 ~ 的，号段接不上；司机号写 ? 的，送完了，看不出是谁。名字后面多一个数的，是最后那几单送掉了，说不准是这个人的还是下一个人的。= 是这条线在 NB 里的总单数，后面写 full 的是整条派完了 */
   const boardText = (batch, lines, totals, ver) => [`NB派线\t${batch}\t书签 ${ver}`, '线\t号段\t单量\t司机号\t名字',
-    ...lines.flatMap(l => [...l.rows.map(r => [l.no, l.loose ? '~' : `${r.from}-${r.to}`, r.n, r.id, r.name]), ...l.extra.map(r => [l.no, `+${r.from}-${r.to}`, r.n, r.id, r.name])].map(r => r.join('\t'))),
-    ...totals.map(t => `${t.no}\t=\t${t.total}`)].join('\n');
+    ...lines.flatMap(l => [...l.rows.map(r => [l.no, l.loose ? '~' : `${r.from}-${r.to}`, r.n, r.id, r.name, ...(r.edge ? [r.edge] : [])]), ...l.extra.map(r => [l.no, `+${r.from}-${r.to}`, r.n, r.id, r.name])].map(r => r.join('\t'))),
+    ...totals.map(t => `${t.no}\t=\t${t.total}${t.full ? '\tfull' : ''}`)].join('\n');
   /** 网站复制来的派单表：线 号段 司机号 名字 从哪个大号转（空着就是第一次派） */
   const parseJobs = text => {
     const ls = String(text).replace(/\r/g, '').split('\n').map(l => l.split('\t')), head = ls.find(l => l[0].trim() === 'NB派单'); if (!head) return null;
     return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), main: /^\d{5}$/.test((l[4] || '').trim()) ? l[4].trim() : '', state: '' }] : []; }) };
   };
-  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, planOf, totalsText, rangesText, boardText, parseJobs };
+  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, cutsClash, planOf, totalsText, rangesText, boardText, parseJobs };
 })();

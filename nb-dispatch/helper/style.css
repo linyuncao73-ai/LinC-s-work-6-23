@@ -1,6 +1,6 @@
 .box{position:fixed;left:12px;bottom:12px;width:460px;max-width:calc(100vw - 24px);max-height:78vh;display:flex;flex-direction:column;z-index:2147483000;background:#fff;color:#1b2430;border:1px solid #b9c2cc;border-radius:8px;box-shadow:0 6px 24px rgba(20,30,45,.22);font:14px/1.45 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
 .mini-box{width:auto}
-header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #dfe4e9}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #dfe4e9;cursor:move;touch-action:none;user-select:none}
 header b{font-size:15px}header .dim{margin-right:auto}
 .body{overflow:auto;padding:4px 12px 12px}
 button{font:inherit;font-size:13px;color:#1b2430;background:#fff;border:1px solid #aab4bf;border-radius:5px;padding:4px 10px;cursor:pointer}

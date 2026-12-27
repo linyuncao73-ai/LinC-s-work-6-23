@@ -43,6 +43,23 @@ describe('书签：读派单结果', () => {
     expect(C.planOf(nb, '90001', '33022', 83, 160).customerOrders).toHaveLength(78);
     expect([C.planOf(nb, '90001', '33022', 1, 160), C.planOf(nb, '90001', '33022', 83, 159), C.planOf(nb, '90002', '33022', 83, 160), C.planOf(nb, '90007', '33030', 1, 35)]).toEqual([null, null, null, null]);
   });
+  it('司机开始送了：整条派完的线，中间空的是送掉的，接回去；没派完的线照旧空着', () => {
+    const split = (no: string, ...r: [number, number][]) => ({ planName: 'RP', customerOrders: r.flatMap(([a, b]) => plan(no, a, b).customerOrders) });
+    // 2026-12-27 真 NB：33017 的 86-155 有 10 单送掉了
+    const live = [who('90004', 'A', plan('33017', 1, 85)), who('90009', 'N', split('33017', [88, 89], [94, 111], [116, 155])), who('90005', 'T', split('33017', [1, 2], [4, 5]))];
+    const [l] = C.boardOf(live, new Map([['33017', 160]]));
+    expect(l.rows.map((r: any) => [r.id, r.from, r.to, r.n])).toEqual([['90004', 1, 87, 87], ['90009', 88, 155, 68]]); expect(l.gone).toBe(10); expect(l.extra.map((r: any) => [r.from, r.to, r.n])).toEqual([[1, 5, 4]]);
+    expect(C.boardOf(live)[0].rows).toHaveLength(7);
+    // 整段送完的人不在面板里：写 ?，网站留着原来的人，不算没派
+    const [m] = C.boardOf([who('90007', 'L', plan('33020', 1, 70)), who('90009', 'B', plan('33020', 150, 200))], new Map([['33020', 203]])); expect(m.rows[1]).toMatchObject({ id: '?', from: 71, to: 149 });
+    const before = applyNbBoard([], parseNbBoard(C.boardText('', C.boardOf([who('90007', 'L', plan('33020', 1, 70)), who('90008', 'B', plan('33020', 71, 149)), who('90009', 'B', plan('33020', 150, 200))]), [{ no: '33020', total: 200 }], 'x'))!, reg, '12/25/2026').routes;
+    const out = applyNbBoard(before, parseNbBoard(C.boardText('', [m], [{ no: '33020', total: 203, full: true }], 'x'))!, reg, '12/25/2026');
+    expect(out.routes.map(r => r.driverId)).toEqual(before.map(r => r.driverId)); expect(assignState(out.routes[1], reg)).toBe('unsure'); expect([out.left, out.sent]).toEqual([[], [{ base: '33020', n: 3 }]]);
+  });
+  it('记下的切点和真派的交叉了，说明重排过，不能再用', () => {
+    const rows = [{ id: '90026', from: 1, to: 116 }, { id: '90010', from: 117, to: 237 }];
+    expect([C.cutsClash([[1, 113], [114, 237]], rows), C.cutsClash([[1, 116], [117, 237]], rows), C.cutsClash([[1, 60], [61, 116], [117, 237]], rows), C.cutsClash([[1, 237]], rows)]).toEqual([true, false, false, false]);
+  });
   it('号读不出来的不当真', () => expect(C.boardOf([{ driverNum: '90007', name: 'L', driverRoutePlans: [{ customerOrders: [{ routeNumber: '33020' }] }] }])[0].loose).toBe(true));
 });
 

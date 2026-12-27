@@ -45,6 +45,18 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   await nb.getByRole('button', { name: '转单' }).click(); await nb.getByPlaceholder('请选择司机号').fill('90002001'); await nb.locator('.el-dialog').getByRole('button', { name: '确定' }).click(); await ctx.clock.runFor(6000);
   A.equal(await nb.evaluate(() => __nbHelper.state.jobs[0].state), 'ok'); A.match(await panel(), /✓ 派好了/);
   await read('重读'); await click('复制派单结果'); await site.bringToFront(); const t2 = await site.evaluate(() => navigator.clipboard.readText()); A.match(t2, /33018\t1-143\t143\t90002001\t/); await site.locator('header nav').getByRole('button', { name: '1 排司机', exact: true }).click(); await paste(t2); await site.getByRole('button', { name: '照 NB 填' }).click(); A.equal(await who('33018-1NB'), '90002001');
+  // 司机开始送了：送掉的单不在「司机」面板里。整条派完的线接得回去，不碎成几段，也不说成没派
+  await nb.evaluate(() => { nb.assign('33020', 71, 136, '90002'); nb.deliver('33014', 90, 95); nb.deliver('33014', 100, 100); nb.deliver('33018', 144, 145); nb.deliver('33020', 71, 136); });
+  await read('重读'); A.match(await panel(), /已派 787 \/ 787 单，其中 75 单已经不在司机名下/); await shot(nb, 'b8-sent');
+  await click('复制派单结果'); const t3 = await site.evaluate(() => navigator.clipboard.readText()); A.match(t3, /33014\t1-116\t116\t90026\t/); A.match(t3, /33018\t1-145\t145\t90002001\t.*\t2\n/); A.match(t3, /33020\t71-136\t66\t\?\t/); A.match(t3, /33014\t=\t349\tfull/);
+  // 在网站哪里按 Ctrl + V 都认，不用先点「粘贴单量」
+  await site.bringToFront(); await site.locator('body').click({ position: { x: 5, y: 5 } }); await site.keyboard.press('Control+V'); await site.waitForTimeout(200); A.deepEqual([await who('33014-1NB'), await num('33014-1NB'), await num('33020-2NB'), await num('33018-1NB'), await num('33018-2NB')], ['3261', '116', '66', '143', '159']); A.doesNotMatch(await text(), /还没派的没放进来/);
+  // 整批派完再点「读号段」：直接给派单结果，不拿旧切点
+  await read('读号段'); A.match(await panel(), /复制派单结果/); A.equal(await nb.evaluate(() => Object.keys(__nbHelper.state.lines).length), 0);
+  // 换批次：面板跟着换。单子没换过来以前不给复制上一批的数
+  await nb.evaluate(() => { nb.s.tab = '区域'; }); await ctx.clock.runFor(3000); await nb.evaluate(() => nb.swap('THIRD202612241200', 'YOWSBT20261224009', '33020')); await ctx.clock.runFor(2600); A.match(await panel(), /换了批次，等 NB 加载完/); A.ok(await ui('button:text-is("复制单量")').isDisabled());
+  await ctx.clock.runFor(6000); A.match(await panel(), /2 条线，651 单，THIRD202612241200/); A.doesNotMatch(await panel(), /换了批次|复制派单结果/); await click('复制单量'); A.match(await site.evaluate(() => navigator.clipboard.readText()), /THIRD202612241200[^]*33014\t349\n33018\t302$/);
+  await nb.evaluate(() => nb.swap('THIRD202612251200', '')); await ctx.clock.runFor(8000); A.match(await panel(), /没有渥太华（YOW）的单/); A.ok(await ui('button:text-is("复制单量")').isDisabled());
   if (real) {
     await paste(fs.readFileSync(real, 'utf8')); await site.getByRole('button', { name: '照 NB 填' }).click(); t = await text(); A.match(t, /2003 单/); A.match(t, /33017 飞单/); A.doesNotMatch(t, /≈\d/);
     await shot(site, 'b3-today', { fullPage: true });

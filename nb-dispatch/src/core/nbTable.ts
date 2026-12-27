@@ -155,19 +155,21 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
 }
 
 /* ---- 书签「复制派单结果」：把 NB 里真实的派法整张搬过来 ---- */
-export interface BoardRow { from: number; to: number; n: number; id: string; name: string; extra: boolean; loose: boolean }
-export interface NbBoard { batchId: string; date: string; lines: { base: string; total: number; rows: BoardRow[] }[] }
+export interface BoardRow { from: number; to: number; n: number; id: string; name: string; extra: boolean; loose: boolean; /** 最后这几单送掉了，说不准是他的还是下一个人的 */ edge?: number }
+export interface NbBoard { batchId: string; date: string; lines: { base: string; total: number; /** NB 写着整条派完了 */ full: boolean; rows: BoardRow[] }[] }
+/** 书签「复制单量」的表 */
+export const isNbTotals = (text: string) => /(^|\n)NB单量\t/.test(text);
 export const isNbBoard = (text: string) => /(^|\n)NB派线\t/.test(text);
 
 export function parseNbBoard(text: string): NbBoard | null {
   if (!isNbBoard(text)) return null;
-  const lines = new Map<string, NbBoard['lines'][number]>(), of = (base: string) => { const l = lines.get(base) ?? { base, total: 0, rows: [] }; lines.set(base, l); return l; };
+  const lines = new Map<string, NbBoard['lines'][number]>(), of = (base: string) => { const l = lines.get(base) ?? { base, total: 0, full: false, rows: [] }; lines.set(base, l); return l; };
   for (const raw of text.replace(/\r/g, '').split('\n')) {
     const c = raw.split('\t').map(x => x.trim());
     if (!/^33\d{3}$/.test(c[0]) || !(+c[2] > 0)) continue;
-    if (c[1] === '=') { of(c[0]).total = +c[2]; continue; }
+    if (c[1] === '=') { Object.assign(of(c[0]), { total: +c[2], full: c[3] === 'full' }); continue; }
     const r = c[1].match(/^(\+?)(\d+)-(\d+)$/);
-    if (r || c[1] === '~') of(c[0]).rows.push({ from: r ? +r[2] : 0, to: r ? +r[3] : 0, n: +c[2], id: c[3] ?? '', name: c[4] ?? '', extra: r?.[1] === '+', loose: !r });
+    if (r || c[1] === '~') of(c[0]).rows.push({ from: r ? +r[2] : 0, to: r ? +r[3] : 0, n: +c[2], id: c[3] ?? '', name: c[4] ?? '', extra: r?.[1] === '+', loose: !r, ...(+c[5] > 0 ? { edge: +c[5] } : {}) });
   }
   const batch = findBatch(text);
   return { batchId: batch?.batchId ?? '', date: batch?.date ?? '', lines: [...lines.values()].filter(l => l.rows.length) };
@@ -175,26 +177,29 @@ export function parseNbBoard(text: string): NbBoard | null {
 
 /**
  * 表里有的线，人、单数、号段都照 NB 换掉；没有的线不动。
- * 只有一处留着网站的：NB 里还挂在中介大号上，而这一段已经填了他家报的司机，那是等着转单的。
+ * 留着网站的有两种：NB 里还挂在中介大号上，而这一段已经填了他家报的司机，那是等着转单的；整段送完了、NB 里看不到是谁的（号写 ?）。
+ * sent：整条派完了，可是少了几单，是已经送掉、不在司机名下的，不是没派。
  */
-export function applyNbBoard(routes: RouteData[], table: NbBoard, reg: DriverRegistry, date: string): { routes: RouteData[]; left: { base: string; n: number }[]; loose: string[] } {
-  const has = new Set(table.lines.map(l => l.base)), out = routes.filter(r => !has.has(baseOf(r.routeNum))), left: { base: string; n: number }[] = [], loose: string[] = [];
+export function applyNbBoard(routes: RouteData[], table: NbBoard, reg: DriverRegistry, date: string): { routes: RouteData[]; left: { base: string; n: number }[]; sent: { base: string; n: number }[]; loose: string[] } {
+  const has = new Set(table.lines.map(l => l.base)), out = routes.filter(r => !has.has(baseOf(r.routeNum))), left: { base: string; n: number }[] = [], sent: typeof left = [], loose: string[] = [];
   const was = buildLines(routes);
-  for (const { base, total, rows } of table.lines) {
-    const main = rows.filter(r => !r.extra), extra = rows.filter(r => r.extra), k = main.length || 1, old = was.find(l => l.base === base);
+  for (const { base, total, full, rows } of table.lines) {
+    const main = rows.filter(r => !r.extra).map(r => ({ ...r })), extra = rows.filter(r => r.extra), k = main.length || 1, old = was.find(l => l.base === base);
+    // 交界那几单送掉了、说不准是谁的：网站上核对过的切点落在里面，就照网站的切
+    main.forEach((r, i) => { const q = main[i + 1], cut = r.edge && q && old && isChecked(old) ? old.rows.find(o => !isExtra(o.row) && o.end >= r.to - r.edge! && o.end < r.to)?.end : 0; if (cut) { q.n += r.to - cut; r.n -= r.to - cut; r.to = cut; q.from = cut + 1; } });
     const make = (r: BoardRow, routeNum: string, routeLocation: string): RouteData => {
       const range = `${r.from}-${r.to}`, before = old?.rows.find(o => isExtra(o.row) === r.extra && o.start === r.from && o.end === r.to)?.row;
-      const keep = before && isTeamMain(r.id) && before.driverGroup === teamOfNbId(r.id) ? { driverId: before.driverId, driverName: before.driverName, driverGroup: before.driverGroup, driver: before.driver } : null;
-      const f = keep ?? driverFields(r.id, reg), stranger = !!r.id && !keep && f.driverGroup === 'Unassigned', name = stranger && r.name ? r.name : f.driverName;
+      const keep = before?.driverId && (r.id === '?' || (isTeamMain(r.id) && before.driverGroup === teamOfNbId(r.id))) ? { driverId: before.driverId, driverName: before.driverName, driverGroup: before.driverGroup, driver: before.driver } : null;
+      const f = keep ?? driverFields(r.id === '?' ? '' : r.id, reg), stranger = !!r.id && r.id !== '?' && !keep && f.driverGroup === 'Unassigned', name = stranger && r.name ? r.name : f.driverName;
       return { id: `NB-${routeNum}`, routeNum, orderVolume: r.n, ...f, driverName: name, driver: name!, ...(stranger ? { driverGroup: 'Company' } : {}), routeLocation, timeSlot: before?.timeSlot || getDefaultTimeSlot(base, date), scanId: SCAN_ID_MAP[base] || '', ...(r.loose || r.extra ? {} : { nbRange: range }), nbAssigned: r.id };
     };
     main.forEach((r, i) => out.push(make(r, `${base}-${k}-${i + 1}`, placeOf(base, k, i + 1))));
     extra.forEach((r, i) => out.push(make(r, `${base}-${k}-0${i ? `.${i}` : ''}`, t('飞单', 'Stray orders'))));
     const n = total - rows.reduce((s, r) => s + r.n, 0);
-    if (n > 0) left.push({ base, n });
+    if (n > 0) (full ? sent : left).push({ base, n });
     if (rows.some(r => r.loose)) loose.push(base);
   }
-  return { routes: out.sort((a, b) => baseOf(a.routeNum).localeCompare(baseOf(b.routeNum))), left, loose };
+  return { routes: out.sort((a, b) => baseOf(a.routeNum).localeCompare(baseOf(b.routeNum))), left, sent, loose };
 }
 
 /** NB 里派的和网站上写的是不是一回事。unsure：派掉了，看不出是谁。parked：挂在他家大号上，等报了司机再转单 */
