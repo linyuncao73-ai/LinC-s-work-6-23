@@ -206,7 +206,7 @@
   };
   /** 人在 NB 换了批次，面板跟着换。不然「复制单量」带走的是上一批的数 */
   const follow = () => {
-    if (st.busy) return; const b = batchNo(), key = () => JSON.stringify([st.batch, st.totals, st.note]), was = key();
+    if (st.busy) return; const b = batchNo(), key = () => JSON.stringify([st.batch, st.totals, st.note, orderPanel() && goneLines().size]), was = st.key ?? key();
     if (b && st.batch && b !== st.batch) {
       st.old = { batch: st.batch, sub: st.sub || st.old?.sub }; st.jobs.forEach(j => { if (j.state === 'picked') j.state = ''; });
       Object.assign(st, { batch: b, sub: '', totals: [], lines: {}, board: null, saw: '', job: null }); st.sys = st.note = T('换了批次，等 NB 加载完', 'Batch changed. Waiting for NB to load');
@@ -217,7 +217,7 @@
       const had = st.totals, keep = st.note === st.sys ? '' : st.note; if (!look() && !keep) st.sys = st.note; else st.note = keep;
       if (!st.totals.length && had.length) { st.totals = had; st.note = keep; } // NB 正在刷新，数字一会儿就回来
     }
-    if (key() !== was) draw();
+    st.key = key(); if (st.key !== was) draw();
   };
   const look = () => { try { const s = sub(); if (s.subBatchNo !== st.sub) { st.lines = {}; st.board = null; st.sub = s.subBatchNo; } st.batch = batchNo() || s.subBatchNo; st.totals = s.routes.filter(r => r.orderCount).map(r => ({ no: String(r.routeNo), total: r.orderCount })).sort((a, b) => a.no - b.no); return true; } catch (e) { st.totals = []; st.note = e.message; return false; } };
   /** NB 里勾着的正好是书签刚勾的那一段，可以放心收掉 */
@@ -399,7 +399,7 @@
   const gotId = j => (st.copied ? T('号已复制', 'the ID is copied') : T(`号没复制上，自己打 ${j.id}`, `the ID could not be copied, type ${j.id}`));
   const jobBox = () => {
     const go = st.jobs.filter(j => j.state !== 'ok').length;
-    return el('section', {}, el('h3', {}, T('派司机', 'Assign drivers'), st.jobs.length > 0 && el('span', { className: 'dim' }, go ? T(`还有 ${go} 段`, `${go} left`) : T('都派完了，再「读号段」核对一遍', 'All done. Read the ranges once more to check'))),
+    return el('section', {}, el('h3', {}, T('派司机', 'Assign drivers'), st.jobs.length > 0 && el('span', { className: 'dim' }, go ? T(`还有 ${go} 段`, `${go} left`) : T('都派完了，再「读派单结果」核对一遍', 'All done. Read the assignments to check'))),
       el('input', { className: 'wide', value: '', placeholder: T('网站上点「复制派单表」，点这里 Ctrl + V', 'Press "Copy assign list" on the site, click here, Ctrl + V'), 'aria-label': T('粘贴派单表', 'Paste the assign list'),
         onpaste: e => { e.preventDefault(); const p = C.parseJobs(e.clipboardData.getData('text')); st.note = p && p.jobs.length ? '' : T('这不是派单表。在网站「2 NB 排单」点「复制派单表」', 'This is not the assign list. Press "Copy assign list" on the site'); if (p && p.jobs.length) { st.jobs = p.jobs; st.jobBatch = p.batch; } draw(); } }),
       st.jobs.map(j => el('div', { className: `job ${j.state}` }, el('span', {}, el('b', {}, `${j.no} ${j.from}-${j.to}`), ` ${j.to - j.from + 1}`), el('span', {}, j.main ? T('转单 → ', 'transfer → ') : '', el('b', {}, j.id), ` ${j.name}`),
@@ -422,7 +422,7 @@
   };
   if (Array.isArray(store().pos)) place(store().pos);
   function draw() {
-    const y = box.querySelector('.body')?.scrollTop || 0, v = views(), sum = st.totals.reduce((a, l) => a + l.total, 0), bad = v.filter(l => !l.rows.length).length, over = st.totals.length > 0 && !st.busy && goneLines().size === st.totals.length;
+    const y = box.querySelector('.body')?.scrollTop || 0, v = views(), sum = st.totals.reduce((a, l) => a + l.total, 0), bad = v.filter(l => !l.rows.length).length, over = st.totals.length > 0 && !st.busy && (orderPanel() ? goneLines().size === st.totals.length : !!st.board && st.board.lines.length > 0 && st.board.done === st.board.all);
     box.classList.toggle('mini-box', mini);
     box.replaceChildren(el('header', { title: T('按住能拖开', 'Drag to move'), onpointerdown: drag }, el('b', {}, T('NB 排线助手', 'NB helper')), el('span', { className: 'dim' }, VER),
       el('button', { onclick: () => { en = !en; save(); draw(); } }, en ? '中文' : 'EN'), el('button', { onclick: () => { mini = !mini; draw(); } }, mini ? T('展开', 'Open') : T('收起', 'Hide'))),
@@ -436,7 +436,7 @@
           el('button', { className: over && !st.board ? 'main' : '', disabled: !!st.busy || !st.totals.length, onclick: () => readBoard() }, st.board ? T('重读', 'Read again') : T('读派单结果', 'Read assignments')),
           el('span', { className: 'dim' }, st.board ? T(`${st.board.lines.length} 条线，已派 ${st.board.done} / ${st.board.all} 单${st.board.sent ? `，其中 ${st.board.sent} 单已经不在司机名下，多半送掉了` : ''}`, `${st.board.lines.length} lines, ${st.board.done} of ${st.board.all} orders assigned${st.board.sent ? `. ${st.board.sent} are no longer on any driver, probably delivered` : ''}`) : T('派完再读，谁跑哪段、多少单一次带走', 'After assigning. Takes every driver, range and count'))),
         st.saw && !v.length ? el('p', { className: 'dim' }, T(`已记下 ${Object.keys(st.cuts[st.sub] || {}).join('、')} 的分区`, `Zones saved for ${Object.keys(st.cuts[st.sub] || {}).join(', ')}`)) : null,
-        !v.length && !st.busy ? el('p', { className: 'hint' }, T('圈区、改名时让这个面板一直开着，它会记下每个区的号段。别刷新 NB。', 'Keep this panel open while you draw and rename zones. It saves each range. Do not refresh NB.')) : null,
+        !v.length && !st.busy && !over && !st.board ? el('p', { className: 'hint' }, T('圈区、改名时让这个面板一直开着，它会记下每个区的号段。别刷新 NB。', 'Keep this panel open while you draw and rename zones. It saves each range. Do not refresh NB.')) : null,
         /*AUTO_BOX*/jobBox(), v.map(lineBox))]), footEl);
     foot(); const b = box.querySelector('.body'); if (b) b.scrollTop = y;
   }
