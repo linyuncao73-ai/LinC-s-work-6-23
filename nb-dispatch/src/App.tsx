@@ -2253,14 +2253,14 @@ const App: React.FC = () => {
                 title={t('存到云端，同事在别的电脑能打开', 'Save to the cloud for colleagues')} aria-label={t('存到云端', 'Save to the cloud')}
                 className="h-10 min-w-10 px-3 rounded-xl flex items-center justify-center gap-2 whitespace-nowrap bg-blue-50 text-[13px] font-bold text-blue-700 hover:bg-blue-100 transition-all"
               >
-                <i className="fa-solid fa-cloud-arrow-up text-sm"></i><span className="hidden xl:inline">{t('存到云端', 'Save to the cloud')}</span>
+                <i className="fa-solid fa-cloud-arrow-up text-sm"></i><span className="hidden sm:inline">{t('存到云端', 'Save to the cloud')}</span>
               </button>
               <button
                 onClick={handleCloudLoad}
                 title={t('打开云端的', 'Open the cloud copy')} aria-label={t('打开云端的', 'Open the cloud copy')}
                 className="h-10 min-w-10 px-3 rounded-xl flex items-center justify-center gap-2 whitespace-nowrap bg-blue-50 text-[13px] font-bold text-blue-700 hover:bg-blue-100 transition-all"
               >
-                <i className="fa-solid fa-cloud-arrow-down text-sm"></i><span className="hidden xl:inline">{t('打开云端的', 'Open the cloud copy')}</span>
+                <i className="fa-solid fa-cloud-arrow-down text-sm"></i><span className="hidden sm:inline">{t('打开云端的', 'Open the cloud copy')}</span>
               </button>
               <button
                 onClick={() => setShowHistoryModal(true)}
