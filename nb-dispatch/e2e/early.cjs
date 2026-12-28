@@ -41,11 +41,11 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
       await x.nb.evaluate(() => { nb.schedule('33017'); nb.draw('33017'); }); await x.ctx.clock.runFor(2600); await x.nb.getByRole('button', { name: '确认并入库' }).click();
       await x.press('33017'); p = await x.panel(); A.match(p, /读好 1 条，4 条还没排/); A.match(p, /33017\s*199 单，2 段/); A.doesNotMatch(p, /这个批次在 NB 里还没排/); await x.press('33018'); A.match(await x.panel(), /33018在 NB 里还没排|33018 在 NB 里还没排/); await x.shot(x.nb, 'one');
       const t = await x.table(''); A.match(t, /33017\t33017-1NB\t1-98\t/); A.match(t, /33014\t!\t还没排/); const before = await x.bases(); await x.drop(t); const r = await x.report(); await x.shot(x.site, 'site');
-      A.match(r, /^1 条线的号段填好了。[^]*还有 4 条在 NB 里没排：33014、33018、33019、33025。在 NB 一条一条排好、圈好区/); A.deepEqual((await x.bases()).filter(b => !b[0].startsWith('33017')), before.filter(b => !b[0].startsWith('33017'))); A.deepEqual(x.said, []);
+      A.match(r, /^1 条线的号段填好了。[^]*还有 4 条在 NB 里没排：33014、33018、33019、33025。\s+在 NB 一条一条排好、圈好区/); A.deepEqual((await x.bases()).filter(b => !b[0].startsWith('33017')), before.filter(b => !b[0].startsWith('33017'))); A.deepEqual(x.said, []);
       // 开着过夜：早上 6 点以后，昨晚的结果收掉，只剩「该排下一班了」
       await x.ctx.clock.setFixedTime(new Date('2026-12-28T17:50:00Z')); await x.ctx.clock.runFor(61000); await x.site.waitForTimeout(100); const later = await x.text(); A.match(later, /这张表是 12\/28\/2026 的班，现在该排 12\/29\/2026 的了/); A.doesNotMatch(later, /在 NB 里没排：|号段填好了/);
       // 中午又贴了一次，NB 里还选着昨晚那个批次：先叫人看批次
-      await x.drop(t); A.match(await x.report(), /^1 条线的号段填好了。[^]*书签读的是 THIRD202612271200，12\/28\/2026 的班，现在该排的是 12\/29\/2026。回 NB 看看批次选对了没有。还有 4 条在 NB 里没排：[^]*还在排这一班的话，在 NB 一条一条排好/); await x.shot(x.site, 'noon');
+      await x.drop(t); A.match(await x.report(), /^1 条线的号段填好了。[^]*书签读的是 THIRD202612271200，12\/28\/2026 的班，现在该排的是 12\/29\/2026。回 NB 看看批次选对了没有。\s+还有 4 条在 NB 里没排：[^]*还在排这一班的话，在 NB 一条一条排好/); await x.shot(x.site, 'noon');
       // 放假顺延到 29 号的，还是这一班，不说批次选错
       await x.site.locator('header nav').getByRole('button', { name: '3 发群', exact: true }).click(); await x.site.getByLabel('哪天的班').fill('12/29/2026'); await x.site.locator('header nav').getByRole('button', { name: '2 NB 排单', exact: true }).click(); await x.drop(t); const kept = await x.report(); A.match(kept, /还有 4 条在 NB 里没排/); A.doesNotMatch(kept, /现在该排|批次选对/); A.doesNotMatch(await x.text(), /现在该排/); await x.close(); log('一条都没排');
     },
@@ -53,7 +53,7 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
     async () => {
       const x = await night('whole', { off: ONLY14, english: true, set: () => { nb.assign('33014', 1, 116, '90026'); nb.assign('33014', 117, 233, '90004'); nb.assign('33014', 234, 349, '90004'); nb.reopen(); } });
       const t = await x.table('Read ranges', 'Copy ranges'), p = await x.panel(); await x.shot(x.nb, 'panel'); A.match(p, /1 line ready, 4 not scheduled yet/); A.match(p, /1-116 90026\s*117-233 90004\s*234-349 90004/); A.match(t, /33014\t-\t117-233\t117\t90004\t\t2\n33014\t-\t234-349\t116\t90004\t\t3/); await calm(x);
-      await x.drop(t); const r = await x.report(); await x.shot(x.site, 'site'); A.match(r, /^Ranges filled in for 1 line\./); A.match(r, /4 lines are not scheduled in NB yet: 33017, 33018, 33019, 33025\. In NB schedule each line/);
+      await x.drop(t); const r = await x.report(); await x.shot(x.site, 'site'); A.match(r, /^Ranges filled in for 1 line\./); A.match(r, /4 lines are not scheduled in NB yet: 33017, 33018, 33019, 33025\.\s+Schedule each line in NB, draw its zones/);
       A.deepEqual((await x.bases()).filter(b => b[0].startsWith('33014')), [['33014-3-1', 116, '90026', '1-116'], ['33014-3-2', 117, '90004', '117-233'], ['33014-3-3', 116, '90004', '234-349']]); A.deepEqual((await x.text()).replace(/「[^」]*」/g, '').match(/[\u4e00-\u9fff]+/g)?.filter(w => w !== '中文') ?? [], []); await x.close(); log('整条派完');
     },
     // ---- 只派了第一段：剩下两段按位置推，提醒看一眼。网站上已经照 NB 核对过的，不拿推的去换
@@ -80,8 +80,8 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
     // ---- 网站上是昨天的表，或者还没有表：贴了没排的号段表，表不动，不问要不要换，叫人先拿单量
     async () => {
       const x = await night('other', { off: NOS, board: 'THIRD202612261200' }), was = await x.bases(); await x.drop(`NB号段\tTHIRD202612271200\t书签 12-28\n${NOS.map(no => `${no}\t!\t还没排`).join('\n')}`); const r = await x.report(); await x.shot(x.site, 'site');
-      A.match(r, /NB 里这批线还没排，没有号段可填。\s*书签读的是 THIRD202612271200，12\/28\/2026 的班。网站上这张 12\/27\/2026 的表没动。先排司机：在书签点「复制单量」/); A.deepEqual(x.said, []); A.deepEqual(await x.bases(), was); await x.close();
-      const y = await night('empty', { off: NOS, board: '' }); await y.drop(`NB号段\tTHIRD202612271200\t书签 12-28\n${NOS.map(no => `${no}\t!\t还没排`).join('\n')}`); A.match(await y.text(), /NB 里这批线还没排，没有号段可填。书签读的是 THIRD202612271200，12\/28\/2026 的班。先排司机：在书签点「复制单量」/); A.deepEqual(await y.bases(), []); await y.shot(y.site, 'site'); await y.close(); log('别的日子的表不动');
+      A.match(r, /NB 里这批线还没排，没有号段可填。\s*书签读的是 THIRD202612271200，12\/28\/2026 的班。\s+网站上这张 12\/27\/2026 的表没动。\s+先排司机：在书签点「复制单量」/); A.deepEqual(x.said, []); A.deepEqual(await x.bases(), was); await x.close();
+      const y = await night('empty', { off: NOS, board: '' }); await y.drop(`NB号段\tTHIRD202612271200\t书签 12-28\n${NOS.map(no => `${no}\t!\t还没排`).join('\n')}`); A.match(await y.text(), /NB 里这批线还没排，没有号段可填。书签读的是 THIRD202612271200，12\/28\/2026 的班。\s+先排司机：在书签点「复制单量」/); A.deepEqual(await y.bases(), []); await y.shot(y.site, 'site'); await y.close(); log('别的日子的表不动');
     },
   ];
   const work = async () => { while (all.length) await all.shift()(); }; await Promise.all([work(), work(), work()]);

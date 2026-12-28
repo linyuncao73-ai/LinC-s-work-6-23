@@ -115,7 +115,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
           <p className={`font-bold ${report.good ? 'text-teal-800' : 'text-amber-900'}`}>{report.title}{report.good > 0 && count('ok') + count('wrong') + count('unsure') + count('parked') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('parked') ? `，挂在中介大号上 ${count('parked')} 段` : ''}${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, ` In NB: ${count('ok')} assigned right${count('parked') ? `, ${count('parked')} parked on a broker main ID` : ''}${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
           {report.filled > 0 && <p className="mt-1">{t(`${report.filled} 段的司机照侧边栏 Claude 分的填了。`, `${report.filled} ranges use the drivers Claude in the side panel planned.`)}</p>}
           {report.notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
-          {report.next && <p className="mt-1">{report.next}</p>}
+          {report.next && <p className="mt-1 whitespace-pre-line leading-relaxed">{report.next}</p>}
         </div>
       )}
     </section>

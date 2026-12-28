@@ -172,7 +172,7 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
   return { routes: next, results };
 }
 
-/** 贴完号段表要说的话：title 一句结果，notes 是要单独看的线，next 是接下来做什么 */
+/** 贴完号段表要说的话：title 一句结果，notes 是要单独看的线，next 是接下来做什么，一件事一行 */
 export interface TableSay { good: number; filled: number; title: string; notes: LineResult[]; next: string }
 /**
  * 还没排的线并成一行说，不一条一条列。一条都没填上的，写明书签读的是哪个批次，人看得出是不是选错了。
@@ -186,12 +186,12 @@ export function sayTable(results: LineResult[], { batchId, date, due = '' }: { b
     !good && kept && t(`网站上这张 ${kept} 的表没动。`, `The ${kept} board on this site was not changed.`),
     n > 0 && !all && t(`还有 ${n} 条在 NB 里没排：${bases.join('、')}。`, `${n} line${n > 1 ? 's are' : ' is'} not scheduled in NB yet: ${bases.join(', ')}.`),
     n > 0 && (lost ? !due && t('先排司机：在书签点「复制单量」，回来按 Ctrl + V。', 'Plan the drivers first: press "Copy volumes" in the bookmark, come back here and press Ctrl + V.')
-      : (due ? t('还在排这一班的话，', 'If you are still on this shift: ') : '') + t('在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。', 'In NB schedule each line, draw its zones and press 「确认并入库」 (save). After it says 「已入库」 (saved), read the ranges again.')),
+      : (due ? t('还在排这一班的话，在 NB 一条一条排好', 'If you are still on this shift, schedule each line in NB') : t('在 NB 一条一条排好', 'Schedule each line in NB')) + t('、圈好区，点「确认并入库」，看到「已入库」再读一次。', ', draw its zones and press 「确认并入库」 (save). After it says 「已入库」 (saved), read the ranges again.')),
     all && !lost && !due && t('已经排过的话，看看 NB 里选的是不是这个批次。', 'If you did schedule them, check that NB is on this batch.'),
   ];
   return {
-    good, filled: results.reduce((s, r) => s + (r.filled ?? 0), 0), notes: results.filter(r => r.note), next: next.filter(Boolean).join(t('', ' ')),
-    title: good ? t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} line${good > 1 ? 's' : ''}.`) : all ? t('NB 里这批线还没排，没有号段可填。', 'Nothing in this batch is scheduled in NB yet, so there are no ranges to fill in.') : t('号段没填上。', 'No ranges were filled in.'),
+    good, filled: results.reduce((s, r) => s + (r.filled ?? 0), 0), notes: results.filter(r => r.note), next: next.filter(Boolean).join('\n'),
+    title: good ? t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} line${good > 1 ? 's' : ''}.`) : all ? (todo.some(r => r.note) ? t('NB 里这批线还没排完，没有号段可填。', 'This batch is not fully scheduled in NB yet, so there are no ranges to fill in.') : t('NB 里这批线还没排，没有号段可填。', 'Nothing in this batch is scheduled in NB yet, so there are no ranges to fill in.')) : t('号段没填上。', 'No ranges were filled in.'),
   };
 }
 

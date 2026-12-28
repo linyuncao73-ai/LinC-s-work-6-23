@@ -78,22 +78,23 @@ describe('NB 里还没排的线', () => {
   });
   it('有几条填好了：没排的并成一句，写下一步', () => {
     const { say: s } = say(start(N), '33014\t33014-1NB\t1-116\t116\t\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t\n33017\t!\t还没排\n33018\t!\t还没排');
-    expect(s).toMatchObject({ good: 1, title: '1 条线的号段填好了。', notes: [] }); expect(s.next).toMatch(/^还有 2 条在 NB 里没排：33017、33018。在 NB 一条一条排好/); expect(s.next).not.toMatch(/书签读的是/);
+    expect(s).toMatchObject({ good: 1, title: '1 条线的号段填好了。', notes: [] }); expect(s.next).toBe('还有 2 条在 NB 里没排：33017、33018。\n在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。');
+    const few = say(start(N), '33014\t-\t1-2\t2\t90005\t\n33014\t!\t还有 347 单没排\n33017\t!\t还没排').say; expect(few).toMatchObject({ good: 0, title: 'NB 里这批线还没排完，没有号段可填。' }); expect(few.notes.map(x => `${x.base} ${x.note}`)).toEqual(['33014 只排了 2 单，剩下 347 单还没排']);
   });
   it('一条都没排：写明读的是哪个批次。网站上没有这几条线，先叫人去拿单量', () => {
     const rows = '33014\t!\t还没排\n33017\t!\t还没排', here = say(start(N), rows).say, none = say([], rows, '12/23/2026').say;
-    expect(here).toMatchObject({ good: 0, title: 'NB 里这批线还没排，没有号段可填。', notes: [] }); expect(here.next).toBe('书签读的是 THIRD202612231200，12/24/2026 的班。在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。已经排过的话，看看 NB 里选的是不是这个批次。');
-    expect(none.next).toBe('书签读的是 THIRD202612231200，12/24/2026 的班。网站上这张 12/23/2026 的表没动。先排司机：在书签点「复制单量」，回来按 Ctrl + V。');
+    expect(here).toMatchObject({ good: 0, title: 'NB 里这批线还没排，没有号段可填。', notes: [] }); expect(here.next).toBe('书签读的是 THIRD202612231200，12/24/2026 的班。\n在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。\n已经排过的话，看看 NB 里选的是不是这个批次。');
+    expect(none.next).toBe('书签读的是 THIRD202612231200，12/24/2026 的班。\n网站上这张 12/23/2026 的表没动。\n先排司机：在书签点「复制单量」，回来按 Ctrl + V。');
   });
   it('书签读的不是该排的那天：先叫人看批次，不催着去排', () => {
     const old = { ...who, due: '12/25/2026' }, on = () => true, off = () => false, todo = apply(start(N), '33014\t!\t还没排\n33017\t!\t还没排').results, one = apply(start(N), '33014\t-\t1-116\t116\t90026\t\n33014\t-\t117-233\t117\t90004\t\n33014\t-\t234-349\t116\t90020\t\n33017\t!\t还没排').results, head = '书签读的是 THIRD202612231200，12/24/2026 的班，现在该排的是 12/25/2026。回 NB 看看批次选对了没有。';
-    expect(sayTable(todo, old, on).next).toBe(`${head}还在排这一班的话，在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。`);
-    expect(sayTable(todo, old, off, '12/25/2026').next).toBe(`${head}网站上这张 12/25/2026 的表没动。`);
+    expect(sayTable(todo, old, on).next).toBe(`${head}\n还在排这一班的话，在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。`);
+    expect(sayTable(todo, old, off, '12/25/2026').next).toBe(`${head}\n网站上这张 12/25/2026 的表没动。`);
     // 填好了几条也要说；都填好了，没有没排的，就不说了
-    expect(sayTable(one, old, on)).toMatchObject({ good: 1, title: '1 条线的号段填好了。', next: `${head}还有 1 条在 NB 里没排：33017。还在排这一班的话，在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。` }); expect(sayTable(one.slice(0, 1), old, on).next).toBe('');
+    expect(sayTable(one, old, on)).toMatchObject({ good: 1, title: '1 条线的号段填好了。', next: `${head}\n还有 1 条在 NB 里没排：33017。\n还在排这一班的话，在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。` }); expect(sayTable(one.slice(0, 1), old, on).next).toBe('');
   });
   it('一条都没填上，可也不全是没排的：有问题的单独一行', () => {
-    const { say: s } = say(start(N), '33014\t-\t1-116\t116\t90026\t\n33014\t-\t117-349\t233\t\t\n33017\t!\t还没排'); expect(s.title).toBe('号段没填上。'); expect(s.notes.map(x => x.base)).toEqual(['33014']); expect(s.next).toMatch(/^书签读的是 THIRD202612231200，12\/24\/2026 的班。还有 1 条在 NB 里没排：33017。/);
+    const { say: s } = say(start(N), '33014\t-\t1-116\t116\t90026\t\n33014\t-\t117-349\t233\t\t\n33017\t!\t还没排'); expect(s.title).toBe('号段没填上。'); expect(s.notes.map(x => x.base)).toEqual(['33014']); expect(s.next).toMatch(/^书签读的是 THIRD202612231200，12\/24\/2026 的班。\n还有 1 条在 NB 里没排：33017。\n/);
   });
 });
 
