@@ -3,7 +3,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import ImportModal, { type Prefill } from './views/ImportModal';
 import NbView from './views/NbView';
 import MessagesView from './views/MessagesView';
-import InstallCard, { NightSteps } from './views/InstallCard';
+import InstallCard, { DaySteps, NightSteps } from './views/InstallCard';
 import BookmarkCheck from './views/BookmarkCheck';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
@@ -909,6 +909,7 @@ const BookmarksView: React.FC = () => {
   return (
     <div className="space-y-6">
     <NightSteps />
+    <DaySteps />
     <InstallCard open />
     <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-6">
       {bookmarks.map((b, i) => (

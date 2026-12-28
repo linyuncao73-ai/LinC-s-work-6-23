@@ -1,5 +1,6 @@
 /* 书签「NB 排线助手」的计算部分：不碰页面，能单独测。由 src/bookmarklet.ts 拼进书签 */
 const NBCore = (() => {
+  const plansOf = d => [].concat(d.driverRoutePlans || []), isYow = o => /^33\d{3}$/.test(o.routeNumber), num = o => +o.deliveryOrderSortNo;
   const cutsFit = (c, n) => !!c && c.length > 0 && c[0][0] === 1 && c[c.length - 1][1] === n && c.every((r, i) => r[1] >= r[0] && (!i || r[0] === c[i - 1][1] + 1));
   /** "1-116, 117-233" → [[1,116],[117,233]]，必须从 1 接到 n */
   const parseCuts = (text, n) => {
@@ -31,7 +32,7 @@ const NBCore = (() => {
   /** 「司机」面板 → 每条线谁拿了几单 */
   const tallyDrivers = list => {
     const m = new Map();
-    for (const d of list) for (const p of [].concat(d.driverRoutePlans || [])) for (const o of p.customerOrders || []) if (/^33\d{3}$/.test(o.routeNumber)) { const k = `${o.routeNumber} ${d.driverNum}`; m.set(k, (m.get(k) || 0) + 1); }
+    for (const d of list) for (const p of plansOf(d)) for (const o of p.customerOrders || []) if (isYow(o)) { const k = `${o.routeNumber} ${d.driverNum}`; m.set(k, (m.get(k) || 0) + 1); }
     return [...m].map(([k, n]) => ({ no: k.slice(0, 5), id: k.slice(6), n })).sort((a, b) => a.no - b.no || a.id - b.id);
   };
 
@@ -44,9 +45,9 @@ const NBCore = (() => {
    */
   const boardOf = (list, full = new Map()) => {
     const lines = new Map();
-    for (const d of list) for (const p of [].concat(d.driverRoutePlans || [])) {
+    for (const d of list) for (const p of plansOf(d)) {
       const by = new Map();
-      for (const o of p.customerOrders || []) if (/^33\d{3}$/.test(o.routeNumber)) { if (!by.has(o.routeNumber)) by.set(o.routeNumber, []); by.get(o.routeNumber).push(+o.deliveryOrderSortNo); }
+      for (const o of p.customerOrders || []) if (isYow(o)) { if (!by.has(o.routeNumber)) by.set(o.routeNumber, []); by.get(o.routeNumber).push(num(o)); }
       for (const [no, v] of by) {
         if (!lines.has(no)) lines.set(no, []);
         const out = lines.get(no), who = { plan: p.planName, id: String(d.driverNum), name: String(d.name || '').replace(/[\u200b-\u2060\t\n]/g, ' ').trim() };
@@ -126,29 +127,62 @@ const NBCore = (() => {
   const totalsText = (batch, lines, ver) => [`NB单量\t${batch}\t书签 ${ver}`, ...lines.map(l => `${l.no}\t${l.total}`)].join('\n');
   const rangesText = (batch, lines, ver) => [`NB号段\t${batch}\t书签 ${ver}`, '线\t区\t号段\t单量\t已派司机\t邮编',
     ...lines.flatMap(l => [...l.rows.map(r => [l.no, r.zone, `${r.from}-${r.to}`, r.n, r.driver, r.fsa.join(' ')].join('\t')), ...(l.drivers || []).map(d => `${l.no}\t@\t${d.id}\t${d.n}`), ...(l.note ? [`${l.no}\t!\t${l.note}`] : [])])].join('\n');
-  /** 一段单在「司机」面板的哪个规划号里：人对、线对、号正好从 from 到 to，里面也没有别的单 */
-  const planOf = (list, id, no, from, to) => {
-    for (const d of list) if (String(d.driverNum) === id) for (const p of [].concat(d.driverRoutePlans || [])) {
-      const os = p.customerOrders || [], n = os.filter(o => o.routeNumber === no).map(o => +o.deliveryOrderSortNo).sort((a, b) => a - b);
-      if (os.length === to - from + 1 && n.length === os.length && n.every((x, i) => x === from + i)) return p;
-    }
-    return null;
-  };
-  /** 「30-50」。中文的「到」、长横、全角数字都认；只写一个数就是那一单 */
-  const parseSpan = text => { const m = String(text).normalize('NFKC').trim().match(/^#?(\d{1,4})(?:\s*(?:[-–—―−~到至]|to)+\s*#?(\d{1,4}))?$/i); if (!m) return null; const a = +m[1], b = +(m[2] || m[1]); return a >= 1 && b >= a ? [a, b] : null; };
-  /** 司机名下的 from-to 在哪个规划号里。parts 是他名下每个规划号的每条线，hits 是有这几号的。落在不止一处就让人看，不猜 */
-  const spanOf = (list, id, from, to) => {
-    const mine = list.filter(d => String(d.driverNum) === id), parts = mine.flatMap(d => [].concat(d.driverRoutePlans || [])).flatMap(p => {
-      const by = new Map(); for (const o of p.customerOrders || []) if (/^33\d{3}$/.test(o.routeNumber)) by.set(String(o.routeNumber), [...(by.get(String(o.routeNumber)) || []), o]);
-      return [...by].map(([no, os]) => { const ns = os.map(o => +o.deliveryOrderSortNo); return { plan: p.planName, all: p.customerOrders, no, lo: Math.min(...ns), hi: Math.max(...ns), want: os.filter(o => +o.deliveryOrderSortNo >= from && +o.deliveryOrderSortNo <= to) }; });
-    });
-    return { parts, hits: parts.filter(p => p.want.length) };
-  };
   /** 一串号写成段：31、32、40 → 31-32、40 */
-  const runs = ns => { const out = []; for (const n of [...ns].sort((a, b) => a - b)) { const q = out[out.length - 1]; if (q && q[1] === n - 1) q[1] = n; else out.push([n, n]); } return out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)); };
+  const runs = ns => { const out = []; for (const n of [...new Set(ns)].sort((a, b) => a - b)) { const q = out[out.length - 1]; if (q && q[1] === n - 1) q[1] = n; else out.push([n, n]); } return out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)); };
+  /**
+   * 「哪几号」那一格 → { no, spans, all }。30-50、30到50、「30-50，62」、「33017 30-50」（一个人有几条线时写明是哪条）、「全部」。
+   * 空着 spans 是 null，认不出来返回 null。「30 50」中间只有空格，不知道是一段还是两单，不认
+   */
+  const parseWant = text => {
+    let no = '', t = String(text).normalize('NFKC').trim().replace(/#?(?<!\d)(33\d{3})(?!\d)(?:-\d{1,2} ?NB)?/i, (_, n) => { no = n; return ''; }).replace(/^[\s:,的]+/, '').trim();
+    if (!t) return { no, spans: null }; if (/^(全部|全都|整条|整段|all)$/i.test(t)) return { no, spans: [[1, 9999]], all: true };
+    const spans = []; for (const p of t.split(/[,;、&+]|和|及|and/i)) {
+      const m = p.trim().match(/^#?(\d{1,4})\s*号?(?:\s*(?:[-–—―−~到至]|to)+\s*#?(\d{1,4}))?\s*[号单]?$/i), a = m && +m[1], b = m && +(m[2] || m[1]); if (!m || a < 1 || b < a) return null; spans.push([a, b]);
+    }
+    return { no, spans };
+  };
+  /** 一句话里的「从谁、哪几号、给谁」：90005 30-50 90003、从 90005 转 30-50 给 90003、30-50 from 90005 to 90003。三样里至少有两样才算，不然返回 null */
+  const parseMove = text => {
+    let t = String(text).normalize('NFKC'), no = ''; const ID = '(900\\d{2}(?:\\d{3})?|30880)(?!\\d)', take = re => { const m = t.match(re); if (!m) return ''; t = t.replace(m[0], ' '); return m[1]; };
+    no = take(/#?(?<!\d)(33\d{3})(?!\d)(?:-\d{1,2} ?NB)?/i);
+    let id = take(new RegExp(`(?:从|由|from)[^\\d]{0,24}?${ID}`, 'i')), to = take(new RegExp(`(?:给|到|to|>|→)[^\\d]{0,24}?${ID}`, 'i')); id ||= take(new RegExp(`(?<!\\d)${ID}`)); to ||= take(new RegExp(`(?<!\\d)${ID}`));
+    const one = '#?\\d{1,3}(?!\\d)', two = `${one}\\s*(?:[-–—―−~到至]|to)+\\s*${one}`, span = (t.match(new RegExp(`(?<!\\d)${two}(?:\\s*[,、和及&+]\\s*(?:${two}|${one}))*`, 'i')) || [''])[0].replace(/\s+/g, ' ').trim();
+    return (id && to) || (span && (id || to)) ? { id, to, span: [no, span].filter(Boolean).join(' ') } : null;
+  };
+  /** 司机名下的单，每个规划号的每条线一份。want 是要的那几单（不写 spans 就是全部），nums 写成段，dup 是一个号上有两单的 */
+  const spanOf = (list, id, { no = '', spans = null } = {}) => list.filter(d => String(d.driverNum) === id).flatMap(plansOf).flatMap(p => {
+    const by = {}; for (const o of p.customerOrders || []) if (isYow(o) && (!no || String(o.routeNumber) === no)) (by[o.routeNumber] ??= []).push(o);
+    return Object.entries(by).map(([k, os]) => {
+      const want = spans ? os.filter(o => spans.some(([a, b]) => num(o) >= a && num(o) <= b)) : os, got = want.map(num), ns = os.map(num).filter(x => x > 0);
+      return { plan: p.planName, no: k, all: p.customerOrders, n: os.length, lo: ns.length ? Math.min(...ns) : 0, hi: ns.length ? Math.max(...ns) : 0, want, nums: runs(got), dup: runs(got.filter((x, i) => got.indexOf(x) !== i)) };
+    });
+  }).sort((a, b) => a.no - b.no || a.lo - b.lo);
+  /**
+   * 从 id 名下挑出要转的几单。清楚的给 hit 和 miss（要了却不在他名下的号）；不清楚的给 ask，让人看，不猜：
+   * none 名下没单；miss 没有这几号；这两种和 count 的 kin 是同一家（前五位一样）里有这几号的，中介的单可能还在大号上，也可能已经转给他家的人；dup 一个号上有两单；
+   * whole 没写哪几号；all 整条都转，可他有好几段；lines 几条线都有；split 分在几个规划号里；count 说的可能是他自己的第几单。后面这五种带 opts，人点一个再来（带着 plan）
+   */
+  const chooseMove = (list, id, { no = '', spans = null, all = false, plan = '' }) => {
+    const parts = spanOf(list, id, { no, spans: all ? null : spans }), hits = parts.filter(p => p.want.length), opt = (p, more) => ({ no: p.no, plan: p.plan, spans: spans || [[1, 9999]], all: all || !spans, n: p.want.length, nums: p.nums, ...more });
+    const kin = () => list.map(d => String(d.driverNum)).filter(k => k !== id && k.slice(0, 5) === id.slice(0, 5) && spanOf(list, k, { no, spans: all ? null : spans }).some(p => p.want.length));
+    if (!parts.length) { const own = spanOf(list, id); return { ask: own.length ? 'miss' : 'none', parts: own, kin: kin() }; }
+    if (!spans) return { ask: 'whole', opts: parts.map(p => opt(p)) };
+    const [p] = parts, from = Math.min(...spans.map(s => s[0])), at = p.lo - 1;
+    // 他只有一段，前一号在别人名下（所以他那段从哪开始是准的），要的号却在他前面：多半是按自己的第几单数的
+    if (!plan && !all && parts.length === 1 && at > 0 && from <= at && list.some(d => String(d.driverNum) !== id && spanOf([d], String(d.driverNum), { no: p.no }).some(q => q.hi === at && q.n > 20))) {
+      const own = spans.map(([a, b]) => [a + at, b + at]), q = spanOf(list, id, { no: p.no, spans: own })[0];
+      if (q.want.length && own.every(s => s[1] <= p.hi)) return { ask: 'count', parts, kin: kin(), opts: [opt(q, { spans: own, own: true }), ...hits.map(h => opt(h))] };
+    }
+    if (!hits.length) return { ask: 'miss', parts, kin: kin() };
+    if (!plan && hits.length > 1) return { ask: all ? 'all' : hits.every(h => h.no === hits[0].no) ? 'split' : 'lines', opts: hits.map(h => opt(h)) };
+    const hit = plan ? hits.find(h => h.plan === plan) : hits[0]; if (!hit) return { ask: 'miss', parts, kin: [] };
+    if (hit.dup.length && !all) return { ask: 'dup', nums: hit.dup, parts };
+    const has = new Set(hits.filter(h => h.no === hit.no).flatMap(h => h.want.map(num))), miss = new Set(); if (!all) for (const [a, b] of spans) for (let n = a; n <= b; n++) if (!has.has(n)) miss.add(n);
+    return { hit, miss: [...miss] };
+  };
   /** 这几单现在在谁名下。有一单找不到就不说 */
-  const holders = (list, ids) => { const left = new Set(ids), who = new Set(); for (const d of list) for (const p of [].concat(d.driverRoutePlans || [])) for (const o of p.customerOrders || []) if (left.delete(o.entrustedOrderNumber)) who.add(String(d.driverNum)); return left.size ? [] : [...who]; };
-  const under = (list, id, ids) => { const w = new Set(ids); return list.filter(d => String(d.driverNum) === id).flatMap(d => [].concat(d.driverRoutePlans || [])).reduce((n, p) => n + (p.customerOrders || []).filter(o => w.has(o.entrustedOrderNumber)).length, 0); };
+  const holders = (list, ids) => { const left = new Set(ids), who = new Set(); for (const d of list) for (const p of plansOf(d)) for (const o of p.customerOrders || []) if (left.delete(o.entrustedOrderNumber)) who.add(String(d.driverNum)); return left.size ? [] : [...who]; };
+  const under = (list, id, ids) => { const w = new Set(ids); return list.filter(d => String(d.driverNum) === id).flatMap(plansOf).reduce((n, p) => n + (p.customerOrders || []).filter(o => w.has(o.entrustedOrderNumber)).length, 0); };
   /** 派单结果。号段前有 + 的是飞单，号自己从 1 起；写 ~ 的，号段接不上；司机号写 ? 的，送完了，看不出是谁。名字后面多一个数的，是最后那几单送掉了，说不准是这个人的还是下一个人的。= 是这条线在 NB 里的总单数，后面写 full 的是整条派完了 */
   const boardText = (batch, lines, totals, ver) => [`NB派线\t${batch}\t书签 ${ver}`, '线\t号段\t单量\t司机号\t名字',
     ...lines.flatMap(l => [...l.rows.map(r => [l.no, l.loose ? '~' : `${r.from}-${r.to}`, r.n, r.id, r.name, ...(r.edge ? [r.edge] : [])]), ...l.extra.map(r => [l.no, `+${r.from}-${r.to}`, r.n, r.id, r.name])].map(r => r.join('\t'))),
@@ -158,5 +192,5 @@ const NBCore = (() => {
     const ls = String(text).replace(/\r/g, '').split('\n').map(l => l.split('\t')), head = ls.find(l => l[0].trim() === 'NB派单'); if (!head) return null;
     return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), main: /^\d{5}$/.test((l[4] || '').trim()) ? l[4].trim() : '', state: '' }] : []; }) };
   };
-  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, cutsClash, planOf, parseSpan, spanOf, runs, holders, under, totalsText, rangesText, boardText, parseJobs };
+  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, cutsClash, plansOf, runs, parseWant, parseMove, spanOf, chooseMove, holders, under, totalsText, rangesText, boardText, parseJobs };
 })();

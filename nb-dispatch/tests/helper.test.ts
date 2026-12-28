@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import raw from '../helper/core.js?raw';
 import sideRaw from '../helper/side.js?raw';
+import { bookmarkSource } from '../helper/compose';
 import zones from '../src/data/zones.json';
+import news from '../src/data/bookmark.json';
 import { BOOKMARK_VERSION, TRIAL_VERSION, bookmarkCode, bookmarkHref, otherBookmark, whichBookmark } from '../src/bookmarklet';
 import { parseNbTable } from '../src/core/nbTable';
 import { parseLineTotals } from '../src/core/nb';
@@ -115,10 +117,12 @@ describe('书签读派单表', () => {
 });
 
 describe('书签本身', () => {
-  const code = bookmarkCode();
-  it('拼好的代码没有语法错，占位都填上了', () => { expect(() => new Function(code)).not.toThrow(); expect(code).not.toMatch(/__(VERSION|K|ZONES_URL|CSS)__/); });
+  // 成品是去掉空格的，查规矩看拼好的原样
+  const code = bookmarkSource(), out = bookmarkCode();
+  it('拼好的代码没有语法错，占位都填上了', () => { for (const c of [code, out]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|AUTO|SIDE)/); } });
+  it('成品只是去掉了空格：要紧的字都在，比原样小', () => { for (const w of ['NB 排线助手', '转几单给别人', '全选', '取消全选', news.v]) expect(out).toContain(w); expect(out.length).toBeLessThan(code.length); expect(out).not.toContain('\n'); });
   it('放进链接再取出来一字不差', () => {
-    const href = bookmarkHref(); expect(href.startsWith('javascript:')).toBe(true); expect(decodeURIComponent(href.slice('javascript:'.length))).toBe(code); expect(href.length).toBeLessThan(120_000);
+    const href = bookmarkHref(); expect(href.startsWith('javascript:')).toBe(true); expect(decodeURIComponent(href.slice('javascript:'.length))).toBe(out); expect(href.length).toBeLessThan(120_000);
   });
   it('不带司机名字和号码，不加载外面的代码，不点会改数据的按钮', () => {
     expect(code).not.toMatch(/9000[0-9]|Adam|Liban/); expect(code).not.toMatch(/createElement\(['"]script|\beval\(|import\(/);
@@ -129,15 +133,23 @@ describe('书签本身', () => {
 });
 
 it('装完点一下：认得出是哪个书签、是不是旧的', () => {
-  expect(whichBookmark(BOOKMARK_VERSION)).toEqual({ trial: false, old: false }); expect(whichBookmark(TRIAL_VERSION)).toEqual({ trial: true, old: false });
-  expect(whichBookmark('12-20')).toEqual({ trial: false, old: true }); expect(whichBookmark('12-24b-auto1')).toEqual({ trial: true, old: true });
+  const as = (trial: boolean, old: boolean, behind: boolean) => ({ trial, old, behind });
+  expect(whichBookmark(BOOKMARK_VERSION)).toEqual(as(false, false, false)); expect(whichBookmark(TRIAL_VERSION)).toEqual(as(true, false, false));
+  expect(whichBookmark('12-20')).toEqual(as(false, true, false)); expect(whichBookmark('12-24b-auto1')).toEqual(as(true, true, false));
+  // 上一版还能用：只说有新版，不催着换
+  expect(whichBookmark('12-27b')).toEqual(as(false, false, true)); expect(whichBookmark('12-27-auto5')).toEqual(as(true, false, true));
+  for (const v of ['12-27', '12-27b', '12-27-auto5']) expect(otherBookmark(`NB派线\tTHIRD202612241200\t书签 ${v}`), v).toBe(false);
+});
+
+it('有新版时书签面板上说一句：文件里的字不长，号是整数', () => {
+  expect([news.n, news.min].every(Number.isInteger)).toBe(true); expect(news.min).toBeLessThanOrEqual(news.n); expect(news.zh.length).toBeLessThanOrEqual(60); expect(news.en.length).toBeLessThanOrEqual(120); expect(news.v.length).toBeLessThanOrEqual(12); expect(bookmarkSource()).toContain(`BUILD = ${news.n},`);
 });
 
 describe('试用书签', () => {
-  const code = bookmarkCode(true), normal = bookmarkCode();
+  const code = bookmarkSource(true), normal = bookmarkSource();
   it('拼得起来，占位都填上了；放进链接再取出来一字不差', () => {
-    expect(() => new Function(code)).not.toThrow(); expect(code).not.toMatch(/__(VERSION|K|ZONES_URL|CSS)__|\/\*AUTO/);
-    expect(decodeURIComponent(bookmarkHref(true).slice('javascript:'.length))).toBe(code); expect(code).toContain(TRIAL_VERSION);
+    for (const c of [code, bookmarkCode(true)]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|AUTO|SIDE)/); expect(c).toContain(TRIAL_VERSION); }
+    expect(decodeURIComponent(bookmarkHref(true).slice('javascript:'.length))).toBe(bookmarkCode(true));
   });
   it('普通书签里没有自动排线；试用的也不派司机、不点「重置」', () => {
     for (const w of ['应用此结果', '自动排线', 'NBPlan', '清除排单\'', 'NBSide', 'yowT', 'Claude', '/*SIDE']) expect(normal, w).not.toContain(w);
@@ -168,6 +180,8 @@ describe('侧边栏的 Claude 排过的线', () => {
 });
 
 it('普通书签的内容变了，版本号也要跟着变：员工装的是旧内容，不改版本网站认不出来', () => {
-  // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：BOOKMARK_VERSION 换新的，再把下面的指纹换成报错里的
-  expect([BOOKMARK_VERSION, createHash('sha256').update(bookmarkCode()).digest('hex').slice(0, 12)]).toEqual(['12-27b', '22d60fbaea34']);
+  // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：src/data/bookmark.json 的 v 换新的、n 加 1、写一句多了什么，再把下面的指纹换成报错里的
+  // 指纹里不算「多了什么」那句话；只改注释、空格、版本号本身，也不算
+  const body = bookmarkSource().replace(`VER = ${JSON.stringify(news.v)}, BUILD = ${news.n}`, '');
+  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([1, '12-28', '2e6f6f4b22e7']);
 });

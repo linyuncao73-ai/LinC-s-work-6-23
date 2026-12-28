@@ -7,7 +7,9 @@
  * auto：另外仿造排单、地图选点、区域框选、清除排单、虚拟路线，给试用书签用。地图是假的，只有位置换算是真的（和真 Google 地图对过，差不到 1 像素）。
  * 页面上另有两张小地图，认错了就圈歪。 还有单没分进区时「确认并入库」是灰的。
  * 12/25 起的新界面：「排单」先弹「选择排单模式」；结果卡片写着算法名；存区要在弹窗里再确认一次，存完面板留着、写「已锁定」；「司机」面板能展开到规划号，「全选」「转单」。
- * 规划号展开后一单一张卡片，能单独勾；s.long、s.deaf 见 cards。真 NB 上单独勾一单的样子只看过截图，没点过。
+ * 规划号展开后一单一张卡片，能单独勾。真 NB 上单独勾一单的样子只看过截图，没点过，所以几种可能都仿：s.tap 是点哪里才算数
+ * （box 勾选框，input 里面的小方块，card 整张卡片，none 都没反应，pair 会多带上前一单），s.long 单子多时只画看得见的。
+ * 转单也只看过窗口：s.lazy 转完「司机」面板不变，要刷新才看得到；s.refuse 点了「确定」没转成；s.all 没勾的也一起转走；s.stay 转完勾还留着。s.names 给司机起名字。
  * s.slow 路网降级几次；s.skew 圈歪多少像素；s.flaky 前几次圈歪；s.mute：lost 点了确认没存上，quiet 存上了但没提示。
  * nb.deliver 送掉几单：从「司机」面板消失，线头不变（2026-12-27 真 NB 就是这样）。nb.swap 换批次：批次号先变，单子 3 秒后才换；second 传 false，新批次没有 YOW。
  * window.nb 给测试用：圈区、派司机、改号。
@@ -29,7 +31,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false 
   });
   const lineOf = no => all.find(l => l.no === no), stored = new Set(all.flatMap(l => l.list.filter(o => !l.off.has(o.id)).map(o => o.id)));
   const real = new Map(), drivers = new Map(); let seen = new Map(); // real：服务器上谁拿了哪单；drivers：页面上刚派的；seen：上次刷新时页面看到的
-  const s = reactive({ on: {}, top: { YUL: true, YOW: true }, checked: [], session: false, who: '', dialog: '', region: null, tab: '司机', loading: false, dup: false, spot: -1, from: ['', ''], cards: null, mode: false, open: {}, picks: [], long: false, roll: {}, deaf: false, plan: null, to: '', draw: null, msg: '', ask: '', slow: 0, skew: 0, flaky: 0, mute: '', batch: 'THIRD202612231200', sub: 'YOWSBT20261223003' }), sent = new Set();
+  const s = reactive({ on: {}, top: { YUL: true, YOW: true }, checked: [], session: false, who: '', dialog: '', region: null, tab: '司机', loading: false, dup: false, spot: -1, from: ['', ''], cards: null, mode: false, open: {}, picks: [], long: false, roll: {}, tap: 'box', lazy: false, refuse: false, all: false, stay: false, names: {}, plan: null, to: '', draw: null, msg: '', ask: '', slow: 0, skew: 0, flaky: 0, mute: '', batch: 'THIRD202612231200', sub: 'YOWSBT20261223003' }), sent = new Set();
   const x = shallowReactive({ v: 0, map: new Map(), panel: [], routes: all.map(l => ({ routeNo: l.no, orderCount: l.list.length, orders: [], virtualRoutes: Array(l.virtual).fill({}) })) });
   const listed = l => l.list.filter(o => !seen.has(o.id)), numbered = l => listed(l).filter(o => !l.off.has(o.id));
   const wrap = id => (!id ? id : driverFormat === 'object' ? { driverId: 8123, driverNo: id, driverName: '某人' } : driverFormat === 'text' ? `某人(${id})` : driverFormat === 'internal' ? 8123 : Number(id));
@@ -40,7 +42,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false 
   /** 「司机」面板：每人的派送号都从 1 开始。分两批加载出来 */
   const openDrivers = () => {
     s.tab = '司机'; x.panel = []; const by = new Map([['20061', { driverNum: 20061, name: 'Montreal', driverRoutePlans: [{ customerOrders: [{ routeNumber: '55001', deliveryOrderSortNo: 1 }] }] }]]);
-    for (const l of all) for (const [i, id] of seen) if (!sent.has(i) && l.list.some(o => o.id === i)) { const d = by.get(id) ?? { driverNum: Number(id), name: `\u200b司机 ${id}`, driverRoutePlans: [] }, z = plans.get(i) || 'RP1', pl = d.driverRoutePlans.find(p => p.planName === z) || (d.driverRoutePlans.push({ planName: z, customerOrders: [] }), d.driverRoutePlans[d.driverRoutePlans.length - 1]), os = pl.customerOrders; os.push({ id: i, entrustedOrderNumber: i, routeNumber: l.no, deliveryOrderSortNo: s.whole ? l.list.find(o => o.id === i).stop + 1 : os.length + 1 }); by.set(id, d); } // s.whole：12/25 起真 NB 留着整条线的号
+    for (const l of all) for (const [i, id] of seen) if (!sent.has(i) && l.list.some(o => o.id === i)) { const d = by.get(id) ?? { driverNum: Number(id), name: s.names[id] || `\u200b司机 ${id}`, driverRoutePlans: [] }, z = plans.get(i) || 'RP1', pl = d.driverRoutePlans.find(p => p.planName === z) || (d.driverRoutePlans.push({ planName: z, customerOrders: [] }), d.driverRoutePlans[d.driverRoutePlans.length - 1]), os = pl.customerOrders; os.push({ id: i, entrustedOrderNumber: i, routeNumber: l.no, deliveryOrderSortNo: s.whole ? l.list.find(o => o.id === i).stop + 1 : os.length + 1 }); by.set(id, d); } // s.whole：12/25 起真 NB 留着整条线的号
     const list = [...by.values()]; setTimeout(() => { x.panel = list.slice(0, Math.ceil(list.length / 2)); }, 700); setTimeout(() => { x.panel = list; }, 1900);
   };
   const b = (t, f, off = false) => h('button', { disabled: off, onClick: () => { window.clicks.push(t); f?.(); } }, t);
@@ -54,9 +56,13 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false 
         () => (l && listed(l).length ? [b('清除排单', () => { s.ask = r.routeNo; }), ...(r.virtualRoutes || []).map(() => h('span', { onClick: () => { s.ask = 'v' + r.routeNo; } }, '撤销')), b('查看路线', () => { s.checked = numbered(l).map(o => o.id); s.session = true; setTimeout(() => { x.map = new Map(numbered(l).map(o => [o.id, o.stop])); x.v++; }, 350); })] : [])); })); }));
     },
   });
-  /** 一单一张卡片，勾选框在左边。s.long：单子多，只画看得见的（120 高一张）；s.deaf：点了没反应 */
+  /** 一单一张卡片，勾选框在左边，照 Element Plus 的样子写。单子多时只画看得见的（120 高一张） */
   const cards = (os, key) => {
-    const card = o => h('div', { class: 'order-card', key: o.id, style: 'height:120px;overflow:hidden' }, [h('label', { class: 'el-checkbox' }, [h('input', { type: 'checkbox', checked: s.picks.includes(o.entrustedOrderNumber), onChange: () => { const i = o.entrustedOrderNumber; window.clicks.push('勾 ' + i); if (!s.deaf) s.picks = s.picks.includes(i) ? s.picks.filter(q => q !== i) : [...s.picks, i]; } })]), h('div', [h('div', o.routeNumber), h('span', '系统单号'), h('span', o.entrustedOrderNumber), h('span', '客户单号'), h('span', 'JY26')]), h('b', String(o.deliveryOrderSortNo))]);
+    const flip = i => { window.clicks.push('勾 ' + i); s.picks = s.picks.includes(i) ? s.picks.filter(q => q !== i) : [...s.picks, i]; };
+    const card = o => { const i = o.entrustedOrderNumber, stop = e => { e.preventDefault(); e.stopPropagation(); };
+      return h('div', { class: 'order-card', key: o.id, style: 'height:120px;overflow:hidden', onClick: () => { if (s.tap === 'card') flip(i); } }, [
+        h('label', { class: ['el-checkbox', s.picks.includes(i) && 'is-checked'], onClick: e => { if (s.tap === 'none' || s.tap === 'card' || (s.tap === 'input' && e.target.tagName !== 'INPUT')) stop(e); else e.stopPropagation(); } }, [h('span', { class: 'el-checkbox__input' }, [h('input', { class: 'el-checkbox__original', type: 'checkbox', checked: s.picks.includes(i), onClick: e => { if (s.tap === 'input') { stop(e); flip(i); } }, onChange: () => { if (s.tap === 'box') flip(i); if (s.tap === 'pair') { flip(i); const j = os[os.findIndex(q => q.entrustedOrderNumber === i) - 1]?.entrustedOrderNumber; if (j && !s.picks.includes(j)) flip(j); } } }), h('span', { class: 'el-checkbox__inner' })])]),
+        h('div', [h('div', o.routeNumber), h('span', '系统单号'), h('span', i), h('span', '客户单号'), h('span', 'JY26')]), h('b', String(o.deliveryOrderSortNo))]); };
     if (!s.long) return h('div', os.map(card)); const at = Math.max(0, Math.floor((s.roll[key] || 0) / 120) - 1);
     return h('div', { class: 'virtual-scroller', style: 'height:400px;overflow-y:auto', onScroll: e => { s.roll[key] = e.target.scrollTop; } }, [h('div', { style: `height:${os.length * 120}px;padding-top:${at * 120}px;box-sizing:border-box` }, os.slice(at, at + 6).map(card))]);
   };
@@ -102,7 +108,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false 
     s.ask === 'save' ? h('div', { class: 'el-message-box' }, [`确认并入库 共 ${s.draw.zones.reduce((n, z) => n + z.ids.size, 0)} 单，整条路线保存`, b('再检查一下', () => { s.ask = ''; }), b('确认并入库', () => { s.ask = ''; saveZones(); })]) : s.ask ? h('div', { class: 'el-message-box' }, s.ask[0] === 'v' ? ['撤销这条虚拟路线？', b('取消', () => { s.ask = ''; }), b('确定撤销', () => { lineOf(s.ask.slice(1)).virtual--; s.ask = ''; say('已撤销虚拟路线'); })] : [`确定清除该路线的排单吗？${s.ask}`, b('取消', () => { s.ask = ''; }), b('确定', () => { const l = lineOf(s.ask); s.ask = ''; setTimeout(() => { l.list.forEach(o => { stored.delete(o.id); l.off.add(o.id); }); x.v++; }, 600); })]) : null,
     s.msg ? h('div', { class: 'el-message' }, s.msg) : null,
     s.dialog === '清空' ? h('div', { class: 'el-message-box' }, [b('确定清空', () => { s.dialog = ''; s.session = false; s.checked = []; s.draw = null; s.from = ['', '']; })]) : null,
-    s.dialog === '转单' ? h('div', { class: 'el-dialog' }, ['快速转单 选择司机号转移至此司机名下', h('input', { placeholder: '请选择司机号', value: s.to, onInput: e => { s.to = e.target.value; } }), b('取消', () => { s.dialog = ''; }), b('确定', () => { give(s.picks, s.to.trim()); s.picks = []; s.dialog = ''; sync(); openDrivers(); })]) : null,
+    s.dialog === '转单' ? h('div', { class: 'el-dialog' }, ['快速转单 选择司机号转移至此司机名下', h('input', { placeholder: '请选择司机号', value: s.to, onInput: e => { s.to = e.target.value; } }), b('取消', () => { s.dialog = ''; }), b('确定', () => { const ids = s.all ? [...plans].filter(([, z]) => z === plans.get(s.picks[0])).map(([i]) => i) : s.picks; if (!s.refuse) give(ids, s.to.trim()); if (!s.stay) s.picks = []; s.dialog = ''; if (!s.lazy && !s.refuse) { sync(); openDrivers(); } })]) : null,
     s.dialog === '派单' ? h('div', { class: 'el-dialog' }, [`本次分配 ${s.checked.length} 单 #1 – #${s.checked.length}`, h('input', { placeholder: '司机号', value: s.who, onInput: e => { s.who = e.target.value; } }), b('确认派单', () => { if (s.dup) { s.dup = false; return; } const ids = s.checked; s.dialog = ''; s.checked = []; give(ids, s.who.trim()); s.who = ''; })]) : null,
   ]) }).mount('#app');
   window.nb = {

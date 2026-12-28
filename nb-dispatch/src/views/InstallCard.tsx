@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BOOKMARK_VERSION, TRIAL_VERSION, bookmarkHref } from '../bookmarklet';
+import { BOOKMARK_NEWS, BOOKMARK_VERSION, TRIAL_VERSION, bookmarkHref } from '../bookmarklet';
 import { markTried } from './BookmarkCheck';
 import { t } from '../i18n';
 
@@ -27,7 +27,7 @@ export function NightSteps() {
     ['先挑出飞单', 'Stray orders', '地址是 test 001 的、位置离这条线很远的，排线时别勾。线派完以后，再单独勾它们，起点终点随便点两处，「排单」→「深度优先」→「应用路径」，派给 Lin（90005），告诉他有几单。', 'Do not tick orders with the address "test 001" or far away from the line. After the line is assigned, tick just those, set any start and end, 「排单」 → 「深度优先」 → 「应用路径」, assign them to Lin (90005) and tell him how many.'],
     ['排线、圈区', 'Schedule', '照「2 NB 排单」一条一条做，算法都用「深度优先」。或者用「NB 自动排线（试用）」：它自己排、自己圈，第一条圈好会停下来等你看。NB 的「批量排单」别用，那是照模板直接派给固定司机的，没有渥太华。', 'Follow "2 NB scheduling" line by line, always with 「深度优先」. Or use the "NB auto schedule (trial)" bookmark: it schedules and draws by itself, and stops after the first line for you to check. Do not use 「批量排单」 in NB: it assigns by templates and has none for Ottawa.'],
     ['号段贴回来', 'Ranges', '书签 →「读号段」→「复制号段表」，贴进「2 NB 排单」。', 'Bookmark → "Read ranges" → "Copy ranges". Paste on "2 NB scheduling".'],
-    ['派单', 'Assign', '「复制派单表」贴进书签，一段一段点「选中」，在 NB 点「分配司机」「确认派单」。个人司机直接派给本人，中介先派到他家大号。', 'Press "Copy assign list", paste it in the bookmark panel and press "Tick" one by one, then 「分配司机」 and 「确认派单」 in NB. Own drivers get theirs directly. Brokers go to their main ID first.'],
+    ['派单', 'Assign', '「复制派单表」贴进书签，一段一段点「选中」，在 NB 点「分配司机」「确认派单」。勾上「派好一段，自动勾下一段」，就不用每段都点「选中」。个人司机直接派给本人，中介先派到他家大号。', 'Press "Copy assign list", paste it in the bookmark panel and press "Tick" one by one, then 「分配司机」 and 「确认派单」 in NB. With "After each one, tick the next by itself" on, you do not have to press "Tick" every time. Own drivers get theirs directly. Brokers go to their main ID first.'],
     ['发中介', 'Messages', '「3 发群」先看日期对不对，再一家一家「复制并打开群」，粘贴发出。', 'On "3 Messages" check the date first, then "Copy and open group" for each broker and paste.'],
     ['中介回了司机号', 'Broker replies', '「1 排司机」点「粘贴中介回复」。再「复制派单表」贴进书签，这次是转单：点「选中」，在 NB 点「转单」，贴号，看清名字再点「确定」。旁边的「撤销」别点，点了这段就没人派了。', 'Press "Paste broker reply" on "1 Drivers". Copy the assign list again and paste it in the bookmark. These are transfers now: press "Tick", then 「转单」 in NB, paste the ID, check the name and press 「确定」. Do not press 「撤销」 next to it: that takes the orders away.'],
     ['最后核对', 'Final check', '书签 →「读派单结果」→「复制派单结果」，回网站按 Ctrl + V，照 NB 换掉。白天司机已经在送了也能读。单数和 NB 一样、没有「等报司机」就做完了。', 'Bookmark → "Read assignments" → "Copy assignments". Press Ctrl + V on this site to take over what is in NB. It also works while drivers are delivering. You are done when the total matches NB and nothing says "waiting".'],
@@ -37,6 +37,24 @@ export function NightSteps() {
       <summary className="cursor-pointer font-bold text-slate-900">{t('整晚怎么走：从排线到发中介', 'The whole night: from scheduling to messaging brokers')}</summary>
       <ol className="mt-3 list-decimal space-y-2.5 pl-5 text-sm leading-relaxed text-slate-700">{steps.map(([a, b, zh, e]) => <li key={a}><b className="text-slate-900">{t(a, b)}</b><span className="block">{t(zh, e)}</span></li>)}</ol>
       <p className="mt-3 text-sm text-slate-700">{t('线是侧边栏的 Claude 排好、派好的，直接从第 6 步开始：先做第 8 步，把 NB 里真实的派法搬过来，再发中介。', 'If Claude in the side panel already scheduled and assigned everything, do step 8 first to bring in what is really in NB, then start from step 6.')}</p>
+    </details>
+  );
+}
+
+/** 白天司机要把几单给别人。真 NB 上还没点过，写明先拿两三单试 */
+export function DaySteps() {
+  const steps: [string, string, string, string][] = [
+    ['打开正在送的批次', 'Open the batch being delivered', '在 NB「路径规划」选今天在送的批次，点书签。批次号里的日期是前一天的。', 'In NB 「路径规划」, pick the batch being delivered today and click the bookmark. The date in the batch number is the day before.'],
+    ['填三格', 'Fill in three boxes', '「转几单给别人」里填从谁、哪几号（30-50）、转给谁。也可以把「90005 30-50 90003」这样一句话贴进任意一格。整条都转，「哪几号」写「全部」。', 'Under "Move some orders" enter who gives them, the numbers (30-50) and who takes them. Or paste one line like "90005 30-50 90003" into any box. For the whole route, write "all" as the numbers.'],
+    ['点「勾上」', 'Press "Tick"', '书签在「司机」里把这几单勾好。他有几条线都有这几号，或者司机说的是他自己的第几单，书签会先问。', 'The bookmark ticks those orders under the driver. If the numbers are on more than one of their lines, or the driver counted on their own list, it asks first.'],
+    ['自己点「转单」', 'Press 「转单」 yourself', '点这个规划号上面的「转单」，粘贴司机号，看清名字和单数再点「确定」。旁边的「撤销」别点，点了这段就没人派了。', 'Press 「转单」 above that plan, paste the driver ID, check the name and the count, then press 「确定」. Do not press 「撤销」 next to it: that takes the orders away from everyone.'],
+    ['看到 ✓ 才算转好', 'Done when you see ✓', '书签会写这几单已经在谁名下。过几秒还没打勾，就点「核对」。', 'The bookmark says who has the orders now. If there is no ✓ after a few seconds, press "Check".'],
+  ];
+  return (
+    <details className="bg-white rounded-2xl border border-slate-200 p-5 text-left">
+      <summary className="cursor-pointer font-bold text-slate-900">{t('白天：司机要把几单转给别人', 'Daytime: a driver gives some orders to someone else')}</summary>
+      <ol className="mt-3 list-decimal space-y-2.5 pl-5 text-sm leading-relaxed text-slate-700">{steps.map(([a, b, zh, e]) => <li key={a}><b className="text-slate-900">{t(a, b)}</b><span className="block">{t(zh, e)}</span></li>)}</ol>
+      <p className="mt-3 text-sm text-slate-700">{t('「哪几号」是 NB 里单子右边的那个号。这一块还没在真的 NB 上用过，第一次先拿两三单试，转完去「司机」里看一眼。', 'The numbers are the ones on the right side of each order in NB. This part has not been used on the real NB yet, so try two or three orders first and look at the 「司机」 panel afterwards.')}</p>
     </details>
   );
 }
@@ -56,7 +74,7 @@ export default function InstallCard({ open = false }: { open?: boolean }) {
       </ol>
       <a ref={link} onClick={click} onDragStart={markTried}
         className="mt-4 inline-block cursor-grab rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-teal-800">{t('NB 排线助手', 'NB helper')}</a>
-      <p className="mt-3 text-xs text-slate-600">{t(`版本 ${BOOKMARK_VERSION}。它在 NB 页面里读单量和号段、帮忙勾单。排单和「确认派单」都是你自己点。`, `Version ${BOOKMARK_VERSION}. It reads volumes and ranges in NB and ticks orders for you. You press schedule and confirm yourself.`)}</p>
+      <p className="mt-3 text-xs text-slate-600">{t(`版本 ${BOOKMARK_VERSION}。它在 NB 页面里读单量和号段、帮忙勾单。排单和「确认派单」都是你自己点。`, `Version ${BOOKMARK_VERSION}. It reads volumes and ranges in NB and ticks orders for you. You press schedule and confirm yourself.`)}<span className="block">{t(`这版多了：${BOOKMARK_NEWS.zh}。`, `New in this version: ${BOOKMARK_NEWS.en}.`)}</span></p>
       <ByHand />
       {(
         <div className="mt-5 border-t border-slate-200 pt-4">
