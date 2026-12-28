@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { asCorrection, groupMessages } from '../src/core/message';
-import { applyNbTable, assignedIn, assignList, assignState, isNbTable, parseNbTable, placeDrivers, planDiffs, takePlan } from '../src/core/nbTable';
-import { buildFromTotals, buildLines, isChecked, driverFields } from '../src/core/nb';
+import { applyNbTable, assignedIn, assignList, assignState, isNbTable, parseNbTable, placeDrivers, planDiffs, sayTable, takePlan } from '../src/core/nbTable';
+import { baseOf, buildFromTotals, buildLines, isChecked, driverFields } from '../src/core/nb';
 import { INITIAL_DRIVER_REGISTRY as reg, PLACEHOLDER_MAPPING, type RouteData } from '../src/types';
 
 const day = '12/24/2026', info = { date: day, batchId: 'THIRD202612231200' };
@@ -62,6 +62,38 @@ Tomorrow's NB routes, thanks`);
     const [m] = groupMessages(start({ '33018': { total: 302, k: 2 } }), reg, { date: day, batchId: 'NB-12242026' });
     expect(m.text.split('\n')[0]).toBe('*ALAWI* | 12/24/2026');
     expect(asCorrection(m.text).split('\n').slice(0, 3)).toEqual(['*ALAWI* | 12/24/2026', 'Please use this version, it replaces the earlier one', '']);
+  });
+});
+
+describe('NB 里还没排的线', () => {
+  const N = { '33014': { total: 349, k: 3 }, '33017': { total: 199, k: 2 }, '33018': { total: 302, k: 2 } }, who = { batchId: 'THIRD202612231200', date: day };
+  const say = (routes: RouteData[], rows: string, kept = '') => { const out = apply(routes, rows), on = new Set(out.routes.map(r => baseOf(r.routeNum))); return { ...out, say: sayTable(out.results, who, b => on.has(b), kept) }; };
+  it('不算读错，表不动；中英文书签、飞单先派掉几单的都认得', () => {
+    const board = start(N);
+    for (const note of ['还没排', 'Not scheduled yet']) expect(apply(board, `33017\t!\t${note}`)).toEqual({ routes: board, results: [{ base: '33017', kind: 'todo', note: '' }] });
+    for (const [note, left] of [['有 1 条虚拟路线，先在 NB 撤掉；还没排', '有 1 条虚拟路线，先在 NB 撤掉'], ['1 virtual routes. Revoke them in NB first; Not scheduled yet', '1 virtual routes. Revoke them in NB first']]) expect(apply(board, `33017\t!\t${note}`).results).toEqual([{ base: '33017', kind: 'todo', note: left }]);
+    for (const note of ['还有 197 单没排', '197 orders not scheduled']) expect(apply(board, `33017\t-\t1-2\t2\t90005\t\n33017\t!\t${note}`)).toEqual({ routes: board, results: [{ base: '33017', kind: 'todo', note: '只排了 2 单，剩下 197 单还没排' }] });
+    // 真读错的还是读错
+    expect(apply(board, '33017\t!\t号码不连续，缺 5').results[0].kind).toBe('bad'); expect(apply(board, '33017\t!\t单子没加载出来，再读一次这条线').results[0].kind).toBe('bad');
+  });
+  it('有几条填好了：没排的并成一句，写下一步', () => {
+    const { say: s } = say(start(N), '33014\t33014-1NB\t1-116\t116\t\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t\n33017\t!\t还没排\n33018\t!\t还没排');
+    expect(s).toMatchObject({ good: 1, title: '1 条线的号段填好了。', notes: [] }); expect(s.next).toMatch(/^还有 2 条在 NB 里没排：33017、33018。在 NB 一条一条排好/); expect(s.next).not.toMatch(/书签读的是/);
+  });
+  it('一条都没排：写明读的是哪个批次。网站上没有这几条线，先叫人去拿单量', () => {
+    const rows = '33014\t!\t还没排\n33017\t!\t还没排', here = say(start(N), rows).say, none = say([], rows, '12/23/2026').say;
+    expect(here).toMatchObject({ good: 0, title: 'NB 里这批线还没排，没有号段可填。', notes: [] }); expect(here.next).toBe('书签读的是 THIRD202612231200，12/24/2026 的班。在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。已经排过的话，看看 NB 里选的是不是这个批次。');
+    expect(none.next).toBe('书签读的是 THIRD202612231200，12/24/2026 的班。网站上这张 12/23/2026 的表没动。先排司机：在书签点「复制单量」，回来按 Ctrl + V。');
+  });
+  it('书签读的不是该排的那天：先叫人看批次，不催着去排', () => {
+    const old = { ...who, due: '12/25/2026' }, on = () => true, off = () => false, todo = apply(start(N), '33014\t!\t还没排\n33017\t!\t还没排').results, one = apply(start(N), '33014\t-\t1-116\t116\t90026\t\n33014\t-\t117-233\t117\t90004\t\n33014\t-\t234-349\t116\t90020\t\n33017\t!\t还没排').results, head = '书签读的是 THIRD202612231200，12/24/2026 的班，现在该排的是 12/25/2026。回 NB 看看批次选对了没有。';
+    expect(sayTable(todo, old, on).next).toBe(`${head}还在排这一班的话，在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。`);
+    expect(sayTable(todo, old, off, '12/25/2026').next).toBe(`${head}网站上这张 12/25/2026 的表没动。`);
+    // 填好了几条也要说；都填好了，没有没排的，就不说了
+    expect(sayTable(one, old, on)).toMatchObject({ good: 1, title: '1 条线的号段填好了。', next: `${head}还有 1 条在 NB 里没排：33017。还在排这一班的话，在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。` }); expect(sayTable(one.slice(0, 1), old, on).next).toBe('');
+  });
+  it('一条都没填上，可也不全是没排的：有问题的单独一行', () => {
+    const { say: s } = say(start(N), '33014\t-\t1-116\t116\t90026\t\n33014\t-\t117-349\t233\t\t\n33017\t!\t还没排'); expect(s.title).toBe('号段没填上。'); expect(s.notes.map(x => x.base)).toEqual(['33014']); expect(s.next).toMatch(/^书签读的是 THIRD202612231200，12\/24\/2026 的班。还有 1 条在 NB 里没排：33017。/);
   });
 });
 
@@ -157,12 +189,31 @@ describe('派掉的单只有「司机」面板的单数时', () => {
   });
   it('网站没有核对过的号段，或总数变了：不套，说明原因', () => {
     const gone = '33018\t-\t1-302\t302\t?\t\n33018\t@\t90002001\t302', fresh = start({ '33018': { total: 302, k: 2 } });
-    for (const [routes, why] of [[fresh, /不知道每个区的号段/], [[], /不知道每个区的号段/], [apply(fresh, T18.replace('144-302\t159', '144-300\t157')).routes, /NB 里排了 302 单，网站上的号段一共 300 单/]] as const) {
+    for (const [routes, why] of [[fresh, /看不出从哪切[^]*读派单结果/], [[], /看不出从哪切[^]*读派单结果/], [apply(fresh, T18.replace('144-302\t159', '144-300\t157')).routes, /NB 里排了 302 单，网站上的号段一共 300 单/]] as const) {
       const r = apply(routes as RouteData[], gone); expect(r.results[0]).toMatchObject({ kind: 'bad' }); expect(r.results[0].note).toMatch(why); expect(r.routes).toEqual(routes);
     }
     // 只有一个人跑的线不用圈区，总数照 NB 的
     const one = apply(start({ '33017': { total: 120, k: 1 } }), '33017\t-\t1-121\t121\t?\t\n33017\t@\t90004002\t121');
     expect(one.routes.map(r => [r.orderVolume, r.nbAssigned])).toEqual([[121, '90004002']]);
+  });
+  it('没核对过的线整条派完：一个人一段，段数对得上就直接填', () => {
+    const three = '33014\t-\t1-116\t116\t90026\t\n33014\t-\t117-233\t117\t90004\t\n33014\t-\t234-349\t116\t90020\t', fresh = start({ '33014': { total: 349, k: 3 } });
+    for (const old of [fresh, []]) { const { routes, results } = apply(old, three); expect(results).toEqual([{ base: '33014', kind: old.length ? 'ranges' : 'new', note: '' }]); expect(routes.map(r => [r.orderVolume, r.nbAssigned])).toEqual([[116, '90026'], [117, '90004'], [116, '90020']]); expect(buildLines(routes).every(isChecked)).toBe(true); }
+    // 还剩 2 单飞单没派，一样算派完
+    expect(apply(fresh, `${three.replace('234-349\t116', '234-347\t114')}\n33014\t!\t还有 2 单没排`).results).toEqual([{ base: '33014', kind: 'ranges', note: '还有 2 单没排' }]);
+    // 剩得多的不算派完：只排、只派了前两段，段数碰巧一样也不套
+    const part = apply(start({ '33014': { total: 349, k: 2 } }), '33014\t-\t1-116\t116\t90026\t\n33014\t-\t117-233\t117\t90004\t\n33014\t!\t还有 116 单没排').results[0]; expect(part.kind).toBe('bad'); expect(part.note).toMatch(/派掉了 233 单，剩下的看不出从哪切[^]*还有 116 单没排$/);
+    // 段数不一样：有人连着拿了两段、一段分给了两个人，分不出是哪一种
+    for (const rows of ['33014\t-\t1-233\t233\t90026\t\n33014\t-\t234-349\t116\t90020\t', three.replace('234-349\t116', '234-300\t67') + '\n33014\t-\t301-349\t49\t90022\t', three.replace('90004', '?')]) { const r = apply(fresh, rows); expect(r.results[0].kind).toBe('bad'); expect(r.results[0].note).toMatch(/读派单结果/); expect(r.routes).toEqual(fresh); }
+  });
+  it('派了一部分：书签推了每区的号段就用；网站自己核对过的更准，优先', () => {
+    const rows = '33014\t-\t1-116\t116\t90026\t\t1\n33014\t-\t117-230\t114\t\tK2J\t2\n33014\t-\t231-349\t119\t\tK2G\t3', fresh = start({ '33014': { total: 349, k: 3 } });
+    const got = apply(fresh, rows); expect(got.results).toEqual([{ base: '33014', kind: 'ranges', note: '没派的几段，切点是书签按位置推的，看一眼 NB 地图' }]); expect(got.routes.map(r => [r.orderVolume, r.nbAssigned])).toEqual([[116, '90026'], [114, ''], [119, '']]);
+    const own = apply(fresh, '33014\t33014-1NB\t1-116\t116\t\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t').routes, kept = apply(own, rows);
+    expect(kept.results).toEqual([{ base: '33014', kind: 'ranges', note: '' }]); expect(kept.routes.map(r => [r.orderVolume, r.nbAssigned])).toEqual([[116, '90026'], [117, ''], [116, '']]);
+    // 推的段数和这条线分的不一样、书签没推：不套，说清楚怎么办
+    const two = start({ '33014': { total: 349, k: 2 } }), bare = apply(fresh, '33014\t-\t1-116\t116\t90026\t\n33014\t-\t117-349\t233\t\tK2J'); expect(apply(two, rows).results[0].kind).toBe('bad');
+    expect(bare.results[0]).toMatchObject({ kind: 'bad' }); expect(bare.results[0].note).toMatch(/派掉了 116 单，剩下的看不出从哪切。把这条线派完/); expect(bare.routes).toEqual(fresh);
   });
   it('HOLD 的线被派掉了，照样报出来', () => {
     const board = apply(start({ '33018': { total: 302, k: 2 } }), T18).routes.map(r => (r.routeNum === '33018-2-1' ? { ...r, isHold: true } : r));

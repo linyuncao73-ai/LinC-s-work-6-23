@@ -1,8 +1,8 @@
 {
-  "n": 1,
+  "n": 2,
   "min": 1,
-  "v": "12-28",
-  "zh": "能帮忙勾几单转给别人，派好一段能自动勾下一段",
-  "en": "it can tick a few orders to move to another driver, and tick the next range by itself",
+  "v": "12-28b",
+  "zh": "没排的线说得清楚，派过一部分的线也能读出号段",
+  "en": "it says clearly which lines are not scheduled yet, and reads ranges on lines that are partly assigned",
   "auto": 5
 }

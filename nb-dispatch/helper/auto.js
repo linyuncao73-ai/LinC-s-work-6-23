@@ -85,13 +85,13 @@
   const fromClaude = L => {
     const l = claude()[L.no], n = L.items.length; if (!l || !n || L.bad) return;
     const cuts = l.map(r => r.cut), key = cutText(cuts), end = cuts[cuts.length - 1][1], mine = st.cuts[st.sub] ??= {}, own = mine[L.no];
-    if (end !== n) { L.warn.push(T(`Claude 存的号段到 ${end}，NB 里排到 ${n}，没用它的`, `Claude saved ranges up to ${end}, but NB goes up to ${n}, so they were not used`)); return; }
+    if (end > n || L.items.slice(end).some(i => !i.gone)) { L.warn.push(T(`Claude 存的号段到 ${end}，NB 里排到 ${n}，没用它的`, `Claude saved ranges up to ${end}, but NB goes up to ${n}, so they were not used`)); return; }
     if (seen()[L.no] !== key) {
       if (C.cutsFit(own, n) && cutText(own) !== key) L.warn.push(T(`书签以前记的是 ${cutText(own)}，Claude 存的是 ${key}，用了 Claude 的。看一眼 NB 地图，不对就改切点`, `The bookmark had ${cutText(own)}, Claude saved ${key}. Claude's ranges are used. Check the NB map and fix the cuts if they are wrong`));
       mine[L.no] = cuts; st.even[L.no] = false; save(); noted(L.no);
     }
     if (!mine[L.no] || cutText(mine[L.no]) !== key) return; // 人改过切点，照人的
-    L.side = l; L.items = L.items.map(i => (i.gone && i.driver === '?' ? { ...i, driver: l.find(r => i.n <= r.cut[1]).got || '?' } : i));
+    L.side = l; L.items = L.items.map(i => (i.gone && i.driver === '?' ? { ...i, driver: l.find(r => i.n <= r.cut[1])?.got || '?' } : i));
     if (redrawn(L, l)) L.warn.push(T('Claude 排完以后，这条线好像又改过圈。看一眼 NB 地图，不对就改切点', 'The zones of this line seem to have changed after Claude drew them. Check the NB map and fix the cuts if they are wrong'));
   };
   const sideNote = () => {

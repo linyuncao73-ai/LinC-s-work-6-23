@@ -7,11 +7,11 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
 (async () => {
   const { createServer } = await import('vite'), v = await createServer({ root, server: { middlewareMode: true, watch: null }, optimizeDeps: { noDiscovery: true }, appType: 'custom', logLevel: 'error' }), { bookmarkCode } = await v.ssrLoadModule('/src/bookmarklet.ts');
   const code = { false: bookmarkCode(false), true: bookmarkCode(true) }; await v.close();
-  const br = await chromium.launch(), errs = [];
+  const errs = [], all = [];
 
-  /** 开一个仿造的 NB。派好的：[线, 从, 到, 谁] */
+  /** 开一个仿造的 NB。派好的：[线, 从, 到, 谁]。各开各的浏览器：剪贴板是整个浏览器共用的，几样一起跑会互相盖掉 */
   const open = async (given, { trial = false, long = false, news = null, tab = '区域', format = 'number' } = {}) => {
-    const ctx = await br.newContext({ viewport: { width: 1360, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] }), nb = await ctx.newPage(); nb.on('pageerror', e => errs.push(e.message));
+    const br = await chromium.launch(), ctx = await br.newContext({ viewport: { width: 1360, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] }), nb = await ctx.newPage(); ctx.once('close', () => br.close()); nb.on('pageerror', e => errs.push(e.message));
     await ctx.route('https://nb.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset=utf-8><div id=app></div>' }));
     await ctx.route(/raw\.githubusercontent\.com/, r => (/bookmark\.json/.test(r.request().url()) && news ? r.fulfill({ json: news, headers: { 'access-control-allow-origin': '*' } }) : r.fulfill({ json: zones, headers: { 'access-control-allow-origin': '*' } })));
     await nb.clock.install({ time: new Date('2026-12-28T15:00:00Z') }); await nb.goto('https://nb.test/');
@@ -37,7 +37,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   const NEVER = /转单|确定|撤销|重置|派单|清除/;
 
   // ---- 一条线：填三格、勾、人转、看结果。单子少的、多到只画看得见的、试用书签，都走一遍
-  for (const [trial, long] of [[false, false], [false, true], [true, true]]) {
+  for (const [trial, long] of [[false, false], [false, true], [true, true]]) all.push(async () => {
     const x = await open([['33014', 1, 116, '90005'], ['33014', 117, 233, '90003'], ['33014', 234, 349, '90007']], { trial, long });
     for (const [a, re] of [[['', '30-50', '90003'], /「从谁」还没填/], [['90005', '30-50', ''], /「转给谁」还没填/], [['9000', '30-50', '90003'], /「从谁」写他的 NB 号/], [['90005', '50-30', '90003'], /写成 30-50 这样/], [['90005', '30-50', '90005'], /两个号一样/], [['90005', '130-150', '90003'], /90005 名下没有 130-150。他有的是 33014 1-116/], [['90009', '30-50', '90003'], /90009 名下没有渥太华的单/]]) { await x.go(...a); A.match(await x.panel(), re); A.deepEqual(await x.picks(), []); A.doesNotMatch(await x.panel(), /复制出错细节/); }
     await x.go('90005', '30-50', '90003'); A.deepEqual(await x.picks(), await x.ids('33014', 30, 50)); let p = await x.panel(); A.match(p, /勾好了 90005 名下 33014 的 30-50，21 单，号已复制/); A.match(p, /选 90003，名字是 Test Xpress Inc/); A.match(p, /不是 21，就点「取消」/); A.equal(await x.clip(), '90003'); await x.shot(`1-ticked${trial ? 't' : ''}${long ? 'L' : ''}`);
@@ -51,12 +51,11 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
     // 转单的窗口开着时又点「勾上」：说一声，前面勾好的还记着
     await x.nb.locator('#app').getByRole('button', { name: '转单' }).click(); await x.go(null, null, null); p = await x.panel(); A.match(p, /有弹窗开着/); A.match(p, /勾好了 90005/); await x.nb.locator('.el-dialog').getByRole('button', { name: '取消' }).click();
     await x.human('90003'); p = await x.panel(); A.match(p, /✓ 33014 的 30、33-39、41-50，18 单，已经在 90003 名下/); A.doesNotMatch(p, /有弹窗开着/); A.deepEqual(await x.owns('33014', 33, 39), ['90003']); A.deepEqual(await x.owns('33014', 51, 116), ['90005']); A.equal(await x.ui('.mv input').nth(1).inputValue(), ''); await x.shot(`3-done${trial ? 't' : ''}${long ? 'L' : ''}`);
-    await x.ctx.close();
-  }
-  log('转几单');
+    await x.ctx.close(); log(`转几单${trial ? '，试用书签' : ''}${long ? '，单子多' : ''}`);
+  });
 
   // ---- 几条线都有、分在两个规划号里、什么都不写、他自己的第几单
-  {
+  all.push(async () => {
     const x = await open([['33014', 1, 60, '90005'], ['33018', 1, 40, '90005'], ['33018', 41, 143, '90005'], ['33014', 61, 116, '90002'], ['33014', 117, 233, '90021']]); let p;
     await x.go('90005', '20-30', '90003'); p = await x.panel(); A.match(p, /90005 有几条线都有 20-30，转哪条？/); A.deepEqual(await x.picks(), []); await x.shot('4-lines'); await x.press('33018 的 20-30，11 单'); A.deepEqual(await x.picks(), await x.ids('33018', 20, 30)); A.doesNotMatch(await x.panel(), /转哪条/);
     await x.go('90005', '33014 20-30', '90003'); A.deepEqual(await x.picks(), await x.ids('33014', 20, 30)); await x.press('取消勾选');
@@ -71,11 +70,11 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
     // 他有的是 117-233，说 30-50
     await x.go('90021', '30-50', '90007'); p = await x.panel(); A.match(p, /90021 有的是 33014 117-233。司机说的 30-50 要是他自己的第几单，换算过来是 146-166/); await x.shot('6-count'); await x.press('33014 的 146-166，21 单'); A.deepEqual(await x.picks(), await x.ids('33014', 146, 166)); A.equal(await x.clip(), '90007'); await x.press('取消勾选');
     A.deepEqual((await x.did()).filter(c => NEVER.test(c) && !/^(转单|确定)$/.test(c)), []); await x.ctx.close();
-  }
-  log('挑哪条、哪段');
+    log('挑哪条、哪段');
+  });
 
   // ---- 少打字：一句话贴进来、写名字、从名单里选、面板重画时字和光标都在
-  {
+  all.push(async () => {
     const x = await open([['33014', 1, 116, '90005'], ['33018', 1, 143, '90002'], ['33020', 1, 70, '90007']]);
     const paste = (i, t) => x.nb.evaluate(([i, t]) => { const d = new DataTransfer(); d.setData('text/plain', t); document.querySelector('#nb-helper').shadowRoot.querySelectorAll('.mv input')[i].dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, [i, t]), boxes = () => x.nb.evaluate(() => [...document.querySelector('#nb-helper').shadowRoot.querySelectorAll('.mv input')].map(i => i.value));
     A.equal(await x.st(() => nb.s.tab), '区域'); await paste(1, '33014 的 30-50，从 90005 给 90003'); await x.run(4000); A.deepEqual(await boxes(), ['90005', '33014 30-50', '90003']);
@@ -92,11 +91,11 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
     await x.ui('.mv input').nth(1).fill('12-1'); await x.nb.evaluate(() => { const i = document.querySelector('#nb-helper').shadowRoot.querySelectorAll('.mv input')[1]; i.focus(); i.setSelectionRange(2, 2); }); await x.st(() => { nb.s.tab = '区域'; nb.swap('THIRD202612231200', 'YOWSBT20261223009', '33020'); }); await x.run(6000);
     A.match(await x.panel(), /2 条线/); A.deepEqual(await x.nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot, a = r.activeElement; return [a?.value, a?.selectionStart]; }), ['12-1', 2]); A.equal(await x.st(() => nb.s.tab), '区域'); // 重画不会自己去切「司机」
     await x.ctx.close();
-  }
-  log('少打字');
+    log('少打字');
+  });
 
   // ---- NB 上的数是旧的：先刷新再勾。转完 NB 不更新：点「核对」。没转成、没勾的也转走了，都看得出来
-  {
+  all.push(async () => {
     const x = await open([['33014', 1, 116, '90005'], ['33014', 117, 233, '90002']]); let p;
     await x.go('90005', '30-50', '90003'); A.ok(!(await x.did()).includes('刷新')); await x.press('取消勾选');
     await x.st(() => { nb.deliver('33014', 1, 34); }); await x.nb.clock.fastForward(20 * 60000); await x.st(() => { clicks.length = 0; }); await x.fill('90005', '30-50', '90003'); await x.ui('.mv button').click(); await x.run(1000); A.match(await x.panel(), /NB 上的数是 2\d 分钟前的，先刷新/); await x.wait(); A.ok((await x.did()).includes('刷新')); A.equal((await x.picks()).length, 16); A.match(await x.panel(), /少 5 单：30-34/);
@@ -105,31 +104,32 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
     // 转完勾还留着：下一次照样能勾
     await x.st(() => { nb.s.stay = true; }); await x.go('90005', '60-61', '90003'); await x.human('90003'); A.match(await x.panel(), /✓ 33014 的 60-61/); A.equal((await x.picks()).length, 2); await x.go('90005', '70-71', '90003'); A.deepEqual(await x.picks(), await x.ids('33014', 70, 71)); await x.st(() => { nb.s.stay = false; });
     await x.st(() => { nb.s.all = true; }); await x.human('90003'); p = await x.panel(); A.match(p, /没勾的也转过去了 \d+ 单，现在都在 90003 名下。告诉 Lin/); A.doesNotMatch(p, /✓ 33014 的 70/); await x.shot('9-over'); await x.ctx.close();
-  }
-  log('刷新和核对');
+    log('刷新和核对');
+  });
 
   // ---- 刚派的、刚转的，「司机」面板还没刷新：先刷新再说「没有」。在他家别人名下的，说在谁那里
-  {
+  all.push(async () => {
     const x = await open([['33014', 1, 116, '90005'], ['33018', 1, 143, '90002001']]); await x.go('90005', '5', '90003'); await x.press('取消勾选');
     await x.st(() => nb.assign('33020', 1, 70, '90021')); await x.nb.clock.fastForward(60000); await x.st(() => { clicks.length = 0; }); await x.go('90021', '30-50', '90003'); A.ok((await x.did()).includes('刷新')); A.deepEqual(await x.picks(), await x.ids('33020', 30, 50)); await x.press('取消勾选');
     await x.go('90002', '30-50', '90003'); A.match(await x.panel(), /90002 名下没有渥太华的单。他家的 90002001 司机 90002001 名下有/); await x.ctx.close();
-  }
-  log('没刷新的、在他家别人名下的');
+    log('没刷新的、在他家别人名下的');
+  });
 
   // ---- 勾选框点哪里才算，几种都试得出来；都不行就停下，给一份没有单号、人名的细节
-  for (const tap of ['input', 'card', 'none']) {
+  for (const tap of ['input', 'card', 'none']) all.push(async () => {
     const x = await open([['33014', 1, 116, '90005']], { long: tap === 'card' }); await x.nb.evaluate(t => { nb.s.tap = t; }, tap); await x.go('90005', '30-50', '90003');
-    if (tap !== 'none') { A.deepEqual(await x.picks(), await x.ids('33014', 30, 50), tap); await x.ctx.close(); continue; }
+    if (tap !== 'none') { A.deepEqual(await x.picks(), await x.ids('33014', 30, 50), tap); await x.ctx.close(); return log(`勾选框：${tap}`); }
     const p = await x.panel(); A.match(p, /点了 \d+ 号前面的勾选框，NB 没反应/); A.doesNotMatch(p, /勾好了/); await x.shot('10-details'); await x.ui('button:text-is("复制出错细节")').click(); await x.run(500); const d = await x.clip();
     A.match(d, /出错细节/); A.match(d, /checkedOrderIds/); A.match(d, /label\.el-checkbox/); A.doesNotMatch(d, /N26|JY26|Test|Main St/); console.log(d.split('\n').map(l => `   | ${l.slice(0, 200)}`).join('\n')); await x.ctx.close();
-  }
-  { // 多带了一单：不算勾好，全收掉
+    log(`勾选框：${tap}`);
+  });
+  all.push(async () => { // 多带了一单：不算勾好，全收掉
     const x = await open([['33014', 1, 116, '90005']]); await x.st(() => { nb.s.tap = 'pair'; }); await x.go('90005', '30-50', '90003'); const p = await x.panel(); A.match(p, /要勾 21 单，NB 里成了 \d+ 单，取消了/); A.doesNotMatch(p, /勾好了/); A.deepEqual(await x.picks(), []); await x.ctx.close();
-  }
-  log('点哪里才算');
+    log('多带了一单');
+  });
 
   // ---- 派单表：合在一起派的只勾这一段；派好自动勾下一段；浏览器不让复制时，等人点 NB 再补上
-  {
+  all.push(async () => {
     const x = await open([['33018', 1, 302, '90002']], { tab: '区域' }), paste = t => x.nb.evaluate(v => { const d = new DataTransfer(); d.setData('text/plain', v); document.querySelector('#nb-helper').shadowRoot.querySelector('[aria-label="粘贴派单表"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, t), jobs = () => x.nb.evaluate(() => __nbHelper.state.jobs.map(j => `${j.no} ${j.from} ${j.state}`));
     const confirm = async id => { await x.nb.getByRole('button', { name: '分配司机' }).click(); await x.nb.getByPlaceholder('司机号').fill(id); await x.nb.getByRole('button', { name: '确认派单' }).click(); };
     await paste('NB派单\tTHIRD202612231200\n33014\t1-116\t90008\tBen\n33014\t117-233\t90010\tCo\n33018\t1-143\t90002001\t\t90002\n33018\t144-302\t90002002\t\t90002');
@@ -139,19 +139,20 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
     await x.st(() => { window.gesture = true; }); await x.nb.locator('#app').getByRole('button', { name: '转单' }).click(); await x.run(500); A.equal(await x.st(() => window.copied), '90002001'); A.match(await x.panel(), /选好了 143 单，号已复制/); await x.nb.locator('.el-dialog').getByRole('button', { name: '取消' }).click();
     await x.human('90002001', 9000); await x.wait(); A.deepEqual(await jobs(), ['33014 1 ok', '33014 117 ok', '33018 1 ok', '33018 144 picked']); A.deepEqual(await x.picks(), await x.ids('33018', 144, 302)); await x.human('90002002', 9000); p = await x.panel(); A.match(p, /都派完了/); A.match(p, /✓ 派好了 4 段/); await x.shot('12-all'); A.equal(await x.nb.evaluate(() => JSON.parse(localStorage.getItem('nbh_v1')).flow), true);
     A.deepEqual((await x.did()).filter(c => /撤销|重置|清除/.test(c)), []); await x.ctx.close();
-  }
-  log('派单表、自动勾下一段');
+    log('派单表、自动勾下一段');
+  });
 
   // ---- 有新版时说一句；英文界面没有漏翻的
-  {
+  all.push(async () => {
     const x = await open([['33014', 1, 60, '90005'], ['33018', 1, 143, '90005'], ['33014', 61, 116, '90002'], ['33014', 117, 233, '90021']], { news: { n: 999, v: '01-05', zh: '试一句', en: 'a test line' } }), left = async () => (await x.panel()).replace(/「[^」]*」/g, '').replace(/^中文$/m, '').match(/[\u4e00-\u9fff，。：；！？、（）]+/g) ?? [];
     A.match(await x.panel(), /有新书签 01-05：试一句。这个还能用，有空去排线网站「书签和链接」换/); await x.ui('button:text-is("EN")').click(); A.match(await x.panel(), /New bookmark 01-05: a test line\. This one still works/); await x.shot('13-news');
     for (const a of [['90005', '20-30', '90003'], ['90005', '', '90003'], ['90021', '30-50', '90003'], ['90021', '300-310', '90003'], ['', '', ''], ['90005', 'x', '90003'], ['90005', '33014 20-30', '90003']]) { await x.go(...a); A.deepEqual(await left(), [], a.join(' ')); } await x.shot('14-english');
     await x.st(() => { nb.s.lazy = true; }); await x.human('90003', 3000); A.deepEqual(await left(), []); await x.press('Check'); A.match(await x.panel(), /✓ 33014 20-30, 11 orders, now under 90003/); A.deepEqual(await left(), []);
     const dead = await open([], { news: { n: 999, min: 998, v: '01-05', zh: 'x', en: 'x' } }); A.match(await dead.panel(), /这个书签太旧了，读出来的可能不对，先别用。去排线网站「书签和链接」换/); await dead.ctx.close();
-    const old = await open([], { news: { n: 1, min: 1, v: '12-28', zh: 'x', en: 'x' } }); A.doesNotMatch(await old.panel(), /有新书签/); await old.ctx.close(); await x.ctx.close();
-  }
-  log('新版提示、英文');
+    const old = await open([], { news: JSON.parse(read('src/data/bookmark.json')) }); A.doesNotMatch(await old.panel(), /有新书签/); await old.ctx.close(); await x.ctx.close();
+    log('新版提示、英文');
+  });
 
-  A.deepEqual(errs, []); await br.close(); console.log('转单跑通');
+  const work = async () => { while (all.length) await all.shift()(); }; await Promise.all([work(), work(), work(), work()]);
+  A.deepEqual(errs, []); console.log('转单跑通');
 })().catch(e => { console.error(e); process.exit(1); });

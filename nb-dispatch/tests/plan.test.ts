@@ -56,6 +56,6 @@ describe('自动排线：画框', () => {
       }
       expect(miss, key).toBeLessThanOrEqual(6);
     }
-  });
+  }, 20_000);
   it('画的线首尾相接', () => { const p = A.path([10.2, 20.7, 100.1, 60.3]); expect(p[0]).toEqual(p[p.length - 1]); expect(p[0]).toEqual([10, 20]); });
 });

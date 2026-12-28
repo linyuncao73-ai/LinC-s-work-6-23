@@ -1,13 +1,13 @@
 import type { DriverRegistry, RouteData } from '../types';
 import { SCAN_ID_MAP, findBatch, getDefaultTimeSlot } from '../types';
 import { t } from '../i18n';
-import { applyNbRanges, baseOf, buildLines, driverFields, extraCount, isChecked, isExtra, isTeamMain, nbDriver, placeOf, rangeText, segments, teamOfNbId, zonesOf, type Line } from './nb';
+import { applyNbRanges, baseOf, buildLines, defaultK, driverFields, extraCount, isChecked, isExtra, isTeamMain, nbDriver, placeOf, rangeText, segments, teamOfNbId, zonesOf, type Line } from './nb';
 
 /**
  * 书签「NB 排线助手」复制出来的号段表。每行：线 区 起-止 单量 已派司机 邮编。
- * 区写 - 的，书签不知道从哪切，只知道哪些号派掉了。第二格是 @ 的，是「司机」面板上一个人拿了几单；是 = 的，是侧边栏的 Claude 打算把这段给谁；是 ! 的，是说明。
+ * 区写 - 的，书签不知道从哪切，只知道哪些号派掉了；第 7 格有数的，是它推的第几区。第二格是 @ 的，是「司机」面板上一个人拿了几单；是 = 的，是侧边栏的 Claude 打算把这段给谁；是 ! 的，是说明。
  */
-export interface TableLine { base: string; zones: { from: number; to: number }[]; parts: { from: number; to: number; driver: string }[]; drivers: { id: string; n: number }[]; plan: { from: number; to: number; id: string }[]; note: string }
+export interface TableLine { base: string; zones: { from: number; to: number }[]; /** 书签推的区：一个规划号一段，没派的按位置。网站自己照 NB 核对过的，不用它 */ soft: { from: number; to: number }[]; parts: { from: number; to: number; driver: string }[]; drivers: { id: string; n: number }[]; plan: { from: number; to: number; id: string }[]; note: string }
 export interface NbTable { batchId: string; date: string; lines: TableLine[] }
 
 export const isNbTable = (text: string) => /(^|\n)NB号段/.test(text);
@@ -18,18 +18,18 @@ export function parseNbTable(text: string): NbTable | null {
   for (const raw of text.replace(/\r/g, '').split('\n')) {
     const c = raw.split('\t').map(x => x.trim());
     if (!/^33\d{3}$/.test(c[0])) continue;
-    const line = lines.get(c[0]) ?? { base: c[0], zones: [], parts: [], drivers: [], plan: [], note: '' };
+    const line = lines.get(c[0]) ?? { base: c[0], zones: [], soft: [], parts: [], drivers: [], plan: [], note: '' };
     lines.set(c[0], line);
     if (c[1] === '!') { line.note = c[2] ?? ''; continue; }
     if (c[1] === '@') { if (c[2] && +c[3] > 0) line.drivers.push({ id: c[2], n: +c[3] }); continue; }
     const r = c[2]?.match(/^(\d+)-(\d+)$/), z = c[1]?.match(/-(\d)NB$/);
     if (c[1] === '=') { if (r && /^\d{5}(\d{3})?$/.test(c[3] ?? '')) line.plan.push({ from: +r[1], to: +r[2], id: c[3] }); continue; }
     if (!r || (!z && c[1] !== '-')) continue;
-    const from = +r[1], to = +r[2], zone = z ? +z[1] : 0;
+    const from = +r[1], to = +r[2], zone = z ? +z[1] : +(c[6] || 0), list = z ? line.zones : line.soft;
     // 一个区里换过司机会分成几行，区的号段是它们合起来
-    if (!z) { /* 不知道是哪个区 */ }
-    else if (zone === line.zones.length && zone > 0) line.zones[zone - 1].to = to;
-    else line.zones.push({ from, to });
+    if (!z && !zone) { /* 不知道是哪个区 */ }
+    else if (zone === list.length && zone > 0) list[zone - 1].to = to;
+    else list.push({ from, to });
     line.parts.push({ from, to, driver: c[4] ?? '' });
   }
   const batch = findBatch(text);
@@ -74,19 +74,37 @@ export function placeDrivers(rows: { n: number; want: string; team: string }[], 
   return out;
 }
 
-/** 这条线每个区的号段。书签不知道从哪切时，用网站上照 NB 核对过的；总数变了就不能用 */
-function zonesFor(line: TableLine, old: Line | undefined): { zones: TableLine['zones']; why: string } {
+/** 书签的说明里写着还有几单没排 */
+const unscheduled = (note: string) => +(note.match(/还有 (\d+) 单没排|(\d+) orders not scheduled/)?.slice(1).find(Boolean) ?? 0);
+/** 整条都没排的，说明的最后一句是这个 */
+const NOT_YET = /(?:^|[；;]\s*)(?:还没排|Not scheduled yet)$/;
+
+/**
+ * 这条线每个区的号段。书签不知道从哪切时，先用网站上照 NB 核对过的（总数变了就不能用）；
+ * 没核对过，用书签推的，或者整条都派完了，一个人一段。段数和这条线分的不一样就不套，告诉人怎么办。
+ * 有号段时 why 是要提醒的话；没有时是原因。todo：不是读错，是 NB 里还没排。
+ */
+function zonesFor(line: TableLine, old: Line | undefined): { zones: TableLine['zones']; why: string; todo?: boolean } {
   if (line.zones.length) return { zones: line.zones, why: '' };
-  const n = line.parts[line.parts.length - 1]?.to ?? 0;
-  if (!n) return { zones: [], why: line.note || t('没有号段', 'No ranges') };
-  if (!old || !isChecked(old)) return { zones: [], why: t('NB 里已经派了司机，可是不知道每个区的号段。点开这条线，照 NB 填好号段，再贴一次', 'Drivers are already assigned in NB, but the range of each zone is unknown. Open this line, type the ranges from NB, then paste again') };
-  const own = zonesOf(old);
-  if (own.length === 1) return { zones: [{ from: 1, to: n }], why: '' };
-  return old.total - extraCount(old) === n || old.total === n ? { zones: own.map(z => ({ from: z.start, to: z.end })), why: '' }
-    : { zones: [], why: t(`NB 里排了 ${n} 单，网站上的号段一共 ${old.total} 单，对不上。照 NB 重新填这条线的号段，再贴一次`, `NB has ${n} scheduled orders, but the ranges here add up to ${old.total}. Type the ranges from NB again, then paste once more`) };
+  const n = line.parts[line.parts.length - 1]?.to ?? 0, left = unscheduled(line.note);
+  if (!n) return NOT_YET.test(line.note) ? { zones: [], why: line.note.replace(NOT_YET, ''), todo: true } : { zones: [], why: line.note || t('没有号段', 'No ranges') };
+  // 飞单先派掉了几单，整条线还没排。这几单的号不是整条线的号段
+  if (left > n) return { zones: [], why: t(`只排了 ${n} 单，剩下 ${left} 单还没排`, `Only ${n} orders are scheduled. The other ${left} are not`), todo: true };
+  // 整条派完了，可能还剩几单飞单没派；剩得多的，是分几次排的，还没派完
+  const given = line.parts.reduce((s, p) => s + (p.driver ? p.to - p.from + 1 : 0), 0), whole = given === n && left <= 40;
+  const k = old ? zonesOf(old).length : defaultK(line.base), own = old && isChecked(old) ? zonesOf(old) : [];
+  if (k === 1) return { zones: [{ from: 1, to: n }], why: '' };
+  if (old && own.length && (old.total - extraCount(old) === n || old.total === n)) return { zones: own.map(z => ({ from: z.start, to: z.end })), why: '' };
+  const soft = line.soft.length ? line.soft : whole && line.parts.every(p => /^\d/.test(p.driver)) ? line.parts : [];
+  // 连着两段都没派，中间那一刀是书签按位置推的
+  if (soft.length === k) return { zones: soft.map(({ from, to }) => ({ from, to })), why: line.parts.some((p, i) => i > 0 && !p.driver && !line.parts[i - 1].driver) ? t('没派的几段，切点是书签按位置推的，看一眼 NB 地图', 'The cuts between unassigned ranges are worked out from the map. Check them in NB') : '' };
+  return { zones: [], why: (old && own.length ? t(`NB 里排了 ${n} 单，网站上的号段一共 ${old.total} 单，对不上。`, `NB has ${n} scheduled orders, but the ranges here add up to ${old.total}. `)
+    : whole ? t('整条派完了，看不出从哪切。', 'Every order is assigned, but it is not clear where the zones split. ') : t(`派掉了 ${given} 单，剩下的看不出从哪切。`, `${given} orders are assigned, but it is not clear where the rest splits. `))
+    + (whole ? t('在书签点「读派单结果」→「复制派单结果」，贴到这里，谁跑哪段就都有了', 'In the bookmark press "Read assignments" → "Copy assignments" and paste it here. That brings every driver and range')
+      : t('把这条线派完，再用书签的「读派单结果」贴过来。等不及，就点开这条线，照 NB 填好号段，再贴一次', 'Finish assigning this line, then paste "Read assignments" from the bookmark. If you cannot wait, open this line, type the ranges from NB and paste again')) + (line.note ? t('；', '; ') + line.note : '') };
 }
 
-export interface LineResult { base: string; /** new 表里原来没有；rebuilt 段数和 NB 不同，按 NB 重排；ranges 号段更新；bad 用不了 */ kind: 'new' | 'rebuilt' | 'ranges' | 'bad'; note: string; /** Claude 分的人和网站不一样，要问 */ ask?: PlanAsk[]; /** 这条线刚起，直接照 Claude 分的填了几段 */ filled?: number }
+export interface LineResult { base: string; /** new 表里原来没有；rebuilt 段数和 NB 不同，按 NB 重排；ranges 号段更新；todo NB 里还没排；bad 用不了 */ kind: 'new' | 'rebuilt' | 'ranges' | 'todo' | 'bad'; note: string; /** Claude 分的人和网站不一样，要问 */ ask?: PlanAsk[]; /** 这条线刚起，直接照 Claude 分的填了几段 */ filled?: number }
 
 /* ---- 侧边栏的 Claude 分好的人（书签从它存的表里带过来） ---- */
 /** 这一段，Claude 分给了 to（NB 号） */
@@ -119,9 +137,9 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
   let next = routes;
   const results: LineResult[] = [];
   for (const line of table.lines) {
-    const old = buildLines(next).find(l => l.base === line.base), { zones, why } = zonesFor(line, old);
-    if (!zones.length) { results.push({ base: line.base, kind: 'bad', note: why }); continue; }
-    const text = zones.map(z => `${z.from}-${z.to}`).join(','), notes = [line.note];
+    const old = buildLines(next).find(l => l.base === line.base), { zones, why, todo } = zonesFor(line, old);
+    if (!zones.length) { results.push({ base: line.base, kind: todo ? 'todo' : 'bad', note: why }); continue; }
+    const text = zones.map(z => `${z.from}-${z.to}`).join(','), notes = [why, line.note];
     let kind: LineResult['kind'] = 'ranges';
     if (!old || zonesOf(old).length !== zones.length) {
       kind = old ? 'rebuilt' : 'new';
@@ -152,6 +170,29 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
     results.push({ base: line.base, kind, note: notes.filter(Boolean).join(t('；', '; ')), ...(asks.length ? (fresh ? { filled: asks.length } : { ask: asks }) : {}) });
   }
   return { routes: next, results };
+}
+
+/** 贴完号段表要说的话：title 一句结果，notes 是要单独看的线，next 是接下来做什么 */
+export interface TableSay { good: number; filled: number; title: string; notes: LineResult[]; next: string }
+/**
+ * 还没排的线并成一行说，不一条一条列。一条都没填上的，写明书签读的是哪个批次，人看得出是不是选错了。
+ * here：这条线在不在网站的表里，不在的要先贴单量。kept：网站上是别的日子的表，写上它是哪天的，一条都没填上就没动它。
+ * due：现在该排的那天，书签读的不是它才写。多半是 NB 里还选着上一个批次，先叫人看批次，不催着去排。
+ */
+export function sayTable(results: LineResult[], { batchId, date, due = '' }: { batchId: string; date: string; due?: string }, here: (base: string) => boolean, kept = ''): TableSay {
+  const todo = results.filter(r => r.kind === 'todo'), n = todo.length, bases = todo.map(r => r.base), good = results.filter(r => r.kind !== 'todo' && r.kind !== 'bad').length, all = n === results.length, lost = !bases.every(here);
+  const next = [
+    (!good || (n > 0 && due)) && batchId && (due ? t(`书签读的是 ${batchId}，${date} 的班，现在该排的是 ${due}。回 NB 看看批次选对了没有。`, `The bookmark read ${batchId}, the ${date} shift, but the shift to plan is ${due}. Check that NB is on the right batch.`) : t(`书签读的是 ${batchId}，${date} 的班。`, `The bookmark read ${batchId}, the ${date} shift.`)),
+    !good && kept && t(`网站上这张 ${kept} 的表没动。`, `The ${kept} board on this site was not changed.`),
+    n > 0 && !all && t(`还有 ${n} 条在 NB 里没排：${bases.join('、')}。`, `${n} line${n > 1 ? 's are' : ' is'} not scheduled in NB yet: ${bases.join(', ')}.`),
+    n > 0 && (lost ? !due && t('先排司机：在书签点「复制单量」，回来按 Ctrl + V。', 'Plan the drivers first: press "Copy volumes" in the bookmark, come back here and press Ctrl + V.')
+      : (due ? t('还在排这一班的话，', 'If you are still on this shift: ') : '') + t('在 NB 一条一条排好、圈好区，点「确认并入库」，看到「已入库」再读一次。', 'In NB schedule each line, draw its zones and press 「确认并入库」 (save). After it says 「已入库」 (saved), read the ranges again.')),
+    all && !lost && !due && t('已经排过的话，看看 NB 里选的是不是这个批次。', 'If you did schedule them, check that NB is on this batch.'),
+  ];
+  return {
+    good, filled: results.reduce((s, r) => s + (r.filled ?? 0), 0), notes: results.filter(r => r.note), next: next.filter(Boolean).join(t('', ' ')),
+    title: good ? t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} line${good > 1 ? 's' : ''}.`) : all ? t('NB 里这批线还没排，没有号段可填。', 'Nothing in this batch is scheduled in NB yet, so there are no ranges to fill in.') : t('号段没填上。', 'No ranges were filled in.'),
+  };
 }
 
 /* ---- 书签「复制派单结果」：把 NB 里真实的派法整张搬过来 ---- */

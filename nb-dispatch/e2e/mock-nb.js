@@ -115,6 +115,12 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false 
     s, all, real,
     deliver(no, from, to) { lineOf(no).list.forEach(o => { if (o.stop + 1 >= from && o.stop + 1 <= to) sent.add(o.id); }); },
     swap(batch, sub, drop) { s.batch = batch; setTimeout(() => { s.sub = sub; if (drop) x.routes = x.routes.filter(r => r.routeNo !== drop); x.v++; }, 3000); },
+    /** 当作这条线排好、入库了 */
+    schedule(no) { const l = lineOf(no); l.off.clear(); l.list.forEach(o => stored.add(o.id)); x.v++; },
+    /** 先单独派掉几单飞单（号从 1 起），剩下的再从 1 排一遍。飞单从最后一区里拿 */
+    strays(no, n, id) { const l = lineOf(no), by = [...l.list].sort((a, b) => a.stop - b.stop), out = by.filter(o => o.zone === l.counts.length).slice(0, n), rest = by.filter(o => !out.includes(o)); rest.forEach(o => { o.stop = 9999; }); out.forEach((o, i) => { o.stop = i; }); give(out.map(o => o.id), id); rest.forEach((o, i) => { o.stop = i; }); l.counts = l.counts.map((c, z) => (z === l.counts.length - 1 ? c - n : c)); },
+    /** 派掉一部分以后，把没派的重排了一遍：号又从 1 起 */
+    redo(no) { lineOf(no).list.filter(o => !real.has(o.id)).sort((a, b) => a.stop - b.stop).forEach((o, i) => { o.stop = i; }); x.v++; },
     /** 当作派完以后才打开的页面：派掉的单已经不在「区域」里 */
     reopen() { sync(); x.v++; },
     draw(no, named = true) { const l = lineOf(no); let at = 1; s.region = { rows: l.counts.map((n, i) => { const r = { name: named ? `${no}-${i + 1}NB` : `区域 ${i + 1}`, n, from: at, to: at + n - 1 }; at += n; return r; }) }; },

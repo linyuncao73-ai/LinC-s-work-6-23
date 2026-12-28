@@ -83,7 +83,7 @@ const kept = (no, ends, more = [], auto = AT) => ends.map((b, i) => ({ k: `${no.
   await nav('2 NB 排单'); await put('#nb-table', night); await site.getByRole('button', { name: '照 Claude 的改' }).click(); A.doesNotMatch(await body(), /Claude 分的人/); await nav('1 排司机'); A.equal(await who('33014-1NB'), '90004'); A.equal(await who('33014-3NB'), '13952'); A.equal(await who('33018-1NB'), '90002');
   await nav('2 NB 排单'); await put('#nb-table', night.replaceAll('20261223', '20261224')); s = await body(); A.match(asked.pop(), /号段表是 12\/25\/2026 的班/); A.match(s, /1 段的司机照侧边栏 Claude 分的填了/); A.doesNotMatch(s, /和这里不一样/); await nav('1 排司机'); A.equal(await who('33014-1NB'), '90004');
   // 网站还是空的，直接把号段表贴进「粘贴单量」
-  await site.evaluate(() => localStorage.clear()); await site.reload(); await site.getByRole('button', { name: '粘贴单量' }).first().click(); await site.locator('textarea').fill(night); await site.getByRole('button', { name: '用号段表' }).click(); A.match(await body(), /4 条线的号段填好了，1 段的司机照侧边栏 Claude 分的填了/); await nav('1 排司机'); A.equal(await who('33014-1NB'), '90004');
+  await site.evaluate(() => localStorage.clear()); await site.reload(); await site.getByRole('button', { name: '粘贴单量' }).first().click(); await site.locator('textarea').fill(night); await site.getByRole('button', { name: '用号段表' }).click(); A.match(await body(), /4 条线的号段填好了。1 段的司机照侧边栏 Claude 分的填了/); await nav('1 排司机'); A.equal(await who('33014-1NB'), '90004');
   log('网站');
 
   // ---- 英文没有漏翻的

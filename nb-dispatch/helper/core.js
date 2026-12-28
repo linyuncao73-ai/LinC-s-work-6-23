@@ -61,12 +61,13 @@ const NBCore = (() => {
         let j = i; while (j > 0 && r[j - 1].to >= x.from) j--;
         const take = { n: best[j].n + x.n, pick: [...best[j].pick, x] }; best.push(take.n > best[i].n ? take : best[i]);
       });
-      const main = best[r.length].pick, extra = joinPlan(runs.filter(x => !main.includes(x))), rows = []; let at = 1;
+      const main = best[r.length].pick, extra = joinPlan(runs.filter(x => !main.includes(x)));
       if (extra.some(x => !x.from || x.n > 40)) return { no, loose: true, rows: [...runs].sort((a, b) => b.n - a.n), extra: [] };
-      for (const x of main) { if (x.from > at) rows.push({ id: '', name: '', from: at, to: x.from - 1, n: x.from - at }); rows.push(x); at = x.to + 1; }
-      return { no, loose: false, ...(full.has(no) ? heal(rows, full.get(no) - extra.reduce((a, x) => a + x.n, 0)) : { rows, gone: 0 }), extra };
+      const rows = withGaps(main); return { no, loose: false, ...(full.has(no) ? heal(rows, full.get(no) - extra.reduce((a, x) => a + x.n, 0)) : { rows, gone: 0 }), extra };
     });
   };
+  /** 中间空着的号补成一段，id 是空的。n 是整条线排到几号，写了，最后空着的也补 */
+  const withGaps = (rows, n = 0) => { const out = []; let at = 1; for (const x of [...rows, { from: n + 1 }]) { if (x.from > at) out.push({ id: '', name: '', from: at, to: x.from - 1, n: x.from - at }); if (x.id) { out.push(x); at = x.to + 1; } } return out; };
   /** 飞单送掉几单以后也会断号：同一个规划号的并成一段 */
   const joinPlan = runs => runs.reduce((out, x) => { const p = out.find(y => x.from && y.from && y.id === x.id && y.plan === x.plan); if (p) { p.from = Math.min(p.from, x.from); p.to = Math.max(p.to, x.to); p.n += x.n; } else out.push({ ...x }); return out; }, []);
   /** 送掉的单接回去。同一个规划号中间空的，就是他的；两个人交界处空几单，先算给前一个，edge 记着有几单说不准；空了一大段，是有人整段送完了，写 ? */
@@ -112,21 +113,40 @@ const NBCore = (() => {
     return { cuts, match: known ? best[n] / known : 0 };
   };
 
-  /** items: [{n, driver, fsa}]，号码已确认连续。区里中途换过司机就再分一行，区号不变。不知道切点（cuts 空）时只按派没派、派给谁分行，区写 - */
-  const rowsOf = (line, items, cuts) => {
-    const it = [...items].sort((a, b) => a.n - b.n), n = it.length, starts = new Set([1, ...cuts.map(c => c[0])]);
+  /**
+   * 派过司机、又没记下切点的线，推每个区的号段：一个规划号当一个区，没派的那截按位置分。
+   * rows 是从 1 接到底的几段（没派的 id 是空的），labels 是每个号在分区图的哪一区，0 是不知道。
+   * 每一段都要八成以上落在自己那区，没派的那截两头十来单也要对得上（对不上多半是那个区只派了一半）。不然返回 null，不硬推
+   */
+  const planCuts = (rows, k, labels) => {
+    const open = rows.filter(r => !r.id).length, left = k - rows.length + open, out = []; if (open === 1 ? left < 1 : left !== open) return null;
+    for (const r of rows) {
+      if (r.id) { out.push([r.from, r.to]); continue; }
+      const at = out.length, m = open > 1 ? 1 : left, lab = (labels || []).slice(r.from - 1, r.to).map(z => z && (z > at ? z - at : 99)), g = inferCuts(lab, m), sure = (part, z, share) => { const s = part.filter(Boolean); return s.length * 2 > part.length && s.filter(x => x === z).length >= s.length * share; };
+      if (!g || !g.cuts.every(([a, b], i) => sure(lab.slice(a - 1, b), i + 1, 0.8)) || !sure(lab.slice(0, 10), 1, 0.5) || !sure(lab.slice(-10), m, 0.5)) return null;
+      out.push(...g.cuts.map(c => c.map(x => x + r.from - 1)));
+    }
+    return out;
+  };
+
+  /**
+   * items: [{n, driver, fsa}]，号码已确认连续。区里中途换过司机就再分一行，区号不变。不知道切点（cuts 空）时只按派没派、派给谁分行，区写 -。
+   * marks 是每个规划号从几号起，两段挂在同一个大号上也分得开。soft：切点是推的，区还是写 -，第几区另外记在 guess
+   */
+  const rowsOf = (line, items, cuts, marks = [], soft = false) => {
+    const it = [...items].sort((a, b) => a.n - b.n), n = it.length, starts = new Set([1, ...cuts.map(c => c[0]), ...marks]);
     for (let i = 1; i < n; i++) if ((it[i].driver || '') !== (it[i - 1].driver || '')) starts.add(i + 1);
     const s = [...starts].sort((a, b) => a - b);
     return s.map((from, i) => {
-      const to = (s[i + 1] || n + 1) - 1, part = it.slice(from - 1, to), f = {};
+      const to = (s[i + 1] || n + 1) - 1, part = it.slice(from - 1, to), f = {}, z = cuts.findIndex(c => from >= c[0] && from <= c[1]) + 1;
       part.forEach(o => { if (o.fsa) f[o.fsa] = (f[o.fsa] || 0) + 1; });
-      return { zone: cuts.length ? `${line}-${cuts.findIndex(c => from >= c[0] && from <= c[1]) + 1}NB` : '-', from, to, n: to - from + 1, driver: part[0].driver || '', fsa: Object.entries(f).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]) };
+      return { zone: z && !soft ? `${line}-${z}NB` : '-', from, to, n: to - from + 1, driver: part[0].driver || '', fsa: Object.entries(f).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]), ...(z && soft ? { guess: z } : {}) };
     });
   };
-  /** 粘到网站的两种表。第一行带版本，网站看得出是不是旧书签。第二格是 @ 的，是「司机」面板上谁拿了几单；是 ! 的，是说明 */
+  /** 粘到网站的两种表。第一行带版本，网站看得出是不是旧书签。第二格是 @ 的，是「司机」面板上谁拿了几单；是 ! 的，是说明。区写 - 而第 7 格有数的，是推的第几区 */
   const totalsText = (batch, lines, ver) => [`NB单量\t${batch}\t书签 ${ver}`, ...lines.map(l => `${l.no}\t${l.total}`)].join('\n');
   const rangesText = (batch, lines, ver) => [`NB号段\t${batch}\t书签 ${ver}`, '线\t区\t号段\t单量\t已派司机\t邮编',
-    ...lines.flatMap(l => [...l.rows.map(r => [l.no, r.zone, `${r.from}-${r.to}`, r.n, r.driver, r.fsa.join(' ')].join('\t')), ...(l.drivers || []).map(d => `${l.no}\t@\t${d.id}\t${d.n}`), ...(l.note ? [`${l.no}\t!\t${l.note}`] : [])])].join('\n');
+    ...lines.flatMap(l => [...l.rows.map(r => [l.no, r.zone, `${r.from}-${r.to}`, r.n, r.driver, r.fsa.join(' '), ...(r.guess ? [r.guess] : [])].join('\t')), ...(l.drivers || []).map(d => `${l.no}\t@\t${d.id}\t${d.n}`), ...(l.note ? [`${l.no}\t!\t${l.note}`] : [])])].join('\n');
   /** 一串号写成段：31、32、40 → 31-32、40 */
   const runs = ns => { const out = []; for (const n of [...new Set(ns)].sort((a, b) => a - b)) { const q = out[out.length - 1]; if (q && q[1] === n - 1) q[1] = n; else out.push([n, n]); } return out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)); };
   /**
@@ -192,5 +212,5 @@ const NBCore = (() => {
     const ls = String(text).replace(/\r/g, '').split('\n').map(l => l.split('\t')), head = ls.find(l => l[0].trim() === 'NB派单'); if (!head) return null;
     return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), main: /^\d{5}$/.test((l[4] || '').trim()) ? l[4].trim() : '', state: '' }] : []; }) };
   };
-  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, rowsOf, boardOf, cutsClash, plansOf, runs, parseWant, parseMove, spanOf, chooseMove, holders, under, totalsText, rangesText, boardText, parseJobs };
+  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, planCuts, rowsOf, withGaps, boardOf, cutsClash, plansOf, runs, parseWant, parseMove, spanOf, chooseMove, holders, under, totalsText, rangesText, boardText, parseJobs };
 })();

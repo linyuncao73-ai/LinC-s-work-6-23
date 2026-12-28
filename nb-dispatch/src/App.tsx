@@ -8,7 +8,7 @@ import BookmarkCheck from './views/BookmarkCheck';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
 import { baseOf, buildFromTotals, buildLines, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
-import { applyNbBoard, applyNbTable, isNbBoard, isNbTable, isNbTotals, parseNbBoard, parseNbTable, planDiffs, takePlan, type LineResult, type PlanAsk } from './core/nbTable';
+import { applyNbBoard, applyNbTable, isNbBoard, isNbTable, isNbTotals, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type PlanAsk, type TableSay } from './core/nbTable';
 import { parseNbRoster } from './core/roster';
 import { parseExcelFile } from './services/excelParser';
 import { RouteData, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, keepNames, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getDispatchDateString, findBatch, boardDay, boardCovers, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
@@ -1802,7 +1802,7 @@ const App: React.FC = () => {
     // 本机多出来的人留着（比如刚贴过总表），那边删掉的去掉
     const reg = snap.registry ? withCodeDrivers({ ...registry, ...keepNames(snap.registry, registry) }, liveTombstones(snap.deletedDriverIds || [])) : registry;
     if (!snap.batchInfo || boardDay(snap.batchInfo) !== boardDay(batchInfo)) forgetProgress();
-    setRoutes(tidyRows(snap.routes, reg));
+    setRoutes(tidyRows(snap.routes, reg)); setNbReport(null);
     if (snap.batchInfo) setBatchInfo(snap.batchInfo);
     setRegistry(reg);
     setEbinderData(snap.ebinderData ?? null);
@@ -1938,7 +1938,7 @@ const App: React.FC = () => {
   const startDay = (list: RouteData[], info: BatchInfo, message: string, to: 'main' | 'allocations' = 'main') => {
     if (routes.length && [batchInfo.date, boardDay(batchInfo)].includes(info.date) && !window.confirm(t(`已经有一张 ${info.date} 的表了，改过的司机会丢。还是要换掉吗？`, `There is already a board for ${info.date}. Your driver changes will be lost. Replace it?`))) return;
     if (offDate !== info.date) { setEbinderManualOverrides({}); setOffDate(info.date); }
-    forgetProgress();
+    forgetProgress(); setNbReport(null);
     setRoutes(autoAssign(tidyRows(list, registry)));
     setBatchInfo(info);
     setHasStarted(true);
@@ -1966,13 +1966,17 @@ const App: React.FC = () => {
   const planDiff = useMemo(() => planDiffs(routes, planAsk, registry), [routes, planAsk, registry]);
   const answerPlan = (yes: boolean) => { if (yes) setRoutes(prev => takePlan(prev, planDiff, registry).map(withCapacity)); setPlanAsk([]); };
 
-  /** 书签的派单结果：NB 里谁跑哪段、多少单，照着把表换掉 */
-  const handleNbBoard = (text: string): LineResult[] | null => {
+  /** 上一次贴号段表的结果，写在「2 NB 排单」里。换了一天就收掉，免得第二天还看着昨晚的 */
+  const [nbReport, setNbReport] = useState<TableSay | null>(null);
+  useEffect(() => setNbReport(null), [dispatchDate]);
+
+  /** 书签的派单结果：NB 里谁跑哪段、多少单，照着把表换掉。null = 不是这种表 */
+  const handleNbBoard = (text: string): true | null => {
     const board = parseNbBoard(text);
     if (!board?.lines.length) return null;
     const date = board.date || dispatchDate, other = routes.length > 0 && !!board.date && boardDay(batchInfo) !== board.date;
     if (other ? !window.confirm(t(`派单结果是 ${board.date} 的班，网站上这张是 ${batchInfo.date} 的。\n换成 ${board.date} 的？`, `These assignments are for ${board.date}, but the board is for ${batchInfo.date}.\nReplace it with ${board.date}?`))
-      : routes.length > 0 && !window.confirm(t('照 NB 里真实的派法，换掉这张表的司机、单数和号段？', 'Replace the drivers, counts and ranges on this board with what is really assigned in NB?'))) return [];
+      : routes.length > 0 && !window.confirm(t('照 NB 里真实的派法，换掉这张表的司机、单数和号段？', 'Replace the drivers, counts and ranges on this board with what is really assigned in NB?'))) return true;
     const fresh = other || !routes.length, out = applyNbBoard(fresh ? [] : routes, board, registry, date);
     if (fresh) {
       forgetProgress();
@@ -1980,7 +1984,7 @@ const App: React.FC = () => {
     }
     const total = out.routes.reduce((n, r) => n + r.orderVolume, 0);
     setRoutes(out.routes.map(withCapacity));
-    setPlanAsk([]);
+    setPlanAsk([]); setNbReport(null);
     setLearned(prev => ({ ...prev, ...learnShares(buildLines(out.routes).filter(isConfirmed).flatMap(l => l.rows.map(r => r.row))) }));
     setBatchInfo(prev => ({ ...(fresh ? { date, batchId: '' } : prev), ...(board.batchId ? { batchId: board.batchId } : {}), totalVolume: total }));
     setHasStarted(true);
@@ -1991,24 +1995,30 @@ const App: React.FC = () => {
       out.left.length ? t(`还没派的没放进来：${out.left.map(l => `${l.base} ${l.n} 单`).join('、')}`, `Not assigned yet, left out: ${out.left.map(l => `${l.base} ${l.n}`).join(', ')}`) : '',
       out.loose.length ? t(`${out.loose.join('、')} 的号段接不上，要照 NB 填`, `Ranges for ${out.loose.join(', ')} do not join up. Type them from NB`) : ''].filter(Boolean);
     setCloudStatus({ type: out.left.length || out.loose.length ? 'error' : 'success', message: notes.join(t('。', '. ')) });
-    return [];
+    return true;
   };
 
-  /** 书签的号段表：号段、单数、NB 里派给了谁，一次更新所有线 */
-  const handleNbTable = (text: string): LineResult[] | null => {
+  /** 书签的号段表：号段、单数、NB 里派给了谁，一次更新所有线。null = 不是书签的表；true = 用不着再说什么 */
+  const handleNbTable = (text: string): TableSay | true | null => {
     // 单量表贴到号段那格里也认：打开「粘贴单量」，看一眼再用
-    if (isNbTotals(text) && !isNbTable(text)) { openImport({ text, totals: parseLineTotals(text) }); return []; }
+    if (isNbTotals(text) && !isNbTable(text)) { openImport({ text, totals: parseLineTotals(text) }); return true; }
     if (parseNbBoard(text)) return handleNbBoard(text);
     const table = parseNbTable(text);
     if (!table?.lines.length) return null;
     const other = routes.length > 0 && !!table.date && boardDay(batchInfo) !== table.date;
-    if (other && !window.confirm(t(`号段表是 ${table.date} 的班，网站上这张是 ${batchInfo.date} 的。\n换成 ${table.date} 的，从默认司机重新开始？`, `These ranges are for ${table.date}, but the board is for ${batchInfo.date}.\nStart a new board for ${table.date} with the default drivers?`))) return [];
     const out = applyNbTable(other ? [] : routes, table, registry, (base, counts) => autoAssign(buildFromTotals({ [base]: { total: counts.reduce((a, b) => a + b, 0), k: counts.length } }, table.date || dispatchDate, learned, { [`${base}-${counts.length}`]: counts })));
-    const fresh = other || !routes.length, date = table.date || dispatchDate;
+    const fresh = other || !routes.length, date = table.date || dispatchDate, on = new Set(out.routes.map(r => baseOf(r.routeNum)));
+    // 顺延过的表，日期比该排的那天早，也还算这一班
+    const due = date !== dispatchDate && (fresh || otherDay) ? dispatchDate : '';
+    const say = sayTable(out.results, { batchId: table.batchId, date, due }, base => on.has(base), other ? batchInfo.date : '');
+    // 一条能用的都没有（NB 里还没排）：表和日期都不动，只说清楚怎么回事
+    if (!say.good) { setNbReport(say); setShowPasteTableModal(false); if (routes.length) setView('allocations'); return say; }
+    if (other && !window.confirm(t(`号段表是 ${table.date} 的班，网站上这张是 ${batchInfo.date} 的。\n换成 ${table.date} 的，从默认司机重新开始？`, `These ranges are for ${table.date}, but the board is for ${batchInfo.date}.\nStart a new board for ${table.date} with the default drivers?`))) return true;
     if (fresh) {
       forgetProgress();
       if (offDate !== date) { setEbinderManualOverrides({}); setOffDate(date); }
     }
+    setNbReport(say);
     setRoutes(out.routes.map(withCapacity));
     setPlanAsk(out.results.flatMap(r => r.ask ?? []));
     // 真圈出来的单数记下来，下次估得更准
@@ -2017,13 +2027,13 @@ const App: React.FC = () => {
     setHasStarted(true);
     setShowPasteTableModal(false);
     setView('allocations');
-    return out.results;
+    return say;
   };
 
-  /** 书签复制的表，贴在哪都行 */
+  /** 书签复制的表，贴在哪都行。细的写在「2 NB 排单」里，还没有表的时候那一页看不到，就在这里说全 */
   const pasteTable = (text: string) => {
-    const got = handleNbTable(text), bad = got?.filter(x => x.kind === 'bad').map(x => x.base) ?? [], filled = got?.reduce((n, x) => n + (x.filled ?? 0), 0) ?? 0;
-    if (got?.length) setCloudStatus({ type: bad.length ? 'error' : 'success', message: t(`${got.length - bad.length} 条线的号段填好了${filled ? `，${filled} 段的司机照侧边栏 Claude 分的填了` : ''}${bad.length ? `，${bad.join('、')} 有问题，回 NB 看` : ''}`, `Ranges filled in for ${got.length - bad.length} lines${filled ? `. ${filled} ranges use the drivers Claude in the side panel planned` : ''}${bad.length ? `. Check ${bad.join(', ')} in NB` : ''}`) });
+    const say = handleNbTable(text), bad = say && say !== true ? say.notes.filter(x => x.kind === 'bad').map(x => x.base) : [];
+    if (say && say !== true) setCloudStatus({ type: say.good && !bad.length ? 'success' : 'error', message: [say.title, say.filled ? t(`${say.filled} 段的司机照侧边栏 Claude 分的填了。`, `${say.filled} ranges use the drivers Claude in the side panel planned.`) : '', bad.length ? t(`${bad.join('、')} 要看一下。`, `Check ${bad.join(', ')}.`) : '', say.good || routes.length ? '' : say.next].filter(Boolean).join(t('', ' ')) });
   };
   const pasteRef = useRef(pasteTable); pasteRef.current = pasteTable;
   useEffect(() => {
@@ -2372,7 +2382,7 @@ const App: React.FC = () => {
                       <>
                         {view === 'main' && <MainEditor routes={routes} registry={registry} offDriverIds={offDriverIdsFinal} onUpdate={onUpdateRoute} onAssign={handleAssign} onDeleteRow={onDeleteRoute} onAddRow={addEmptyRow} onOpenSplit={setSplittingRoute} onOpenReassign={setReassigningRoute} onOpenFeedback={() => setShowFeedbackModal(true)} />}
                         {view === 'reports' && <MessagesView routes={routes} registry={registry} batchInfo={batchInfo} off={offDriverIdsFinal} contacts={teamContacts} color={getAgencyColor} onBatch={b => setBatchInfo(prev => ({ ...(b.date === undefined ? {} : { day: boardDay(prev) }), ...prev, ...b }))} />}
-                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setShowFeedbackModal(true)} onTable={handleNbTable} planDiff={planDiff} onPlan={answerPlan} onSetK={handleSetK} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
+                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setShowFeedbackModal(true)} onTable={handleNbTable} report={nbReport} planDiff={planDiff} onPlan={answerPlan} onSetK={handleSetK} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
                         {view === 'print' && <PrintView routes={routes} registry={registry} batchInfo={batchInfo} />}
                       </>
                     )}

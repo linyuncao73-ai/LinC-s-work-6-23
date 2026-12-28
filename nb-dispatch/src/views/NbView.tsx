@@ -3,7 +3,7 @@ import type { DriverRegistry, RouteData } from '../types';
 import { DRIVER_MAX_CAPACITIES } from '../types';
 import { LINES, ROUTE_NAMES, TEMPLATES } from '../core/config';
 import { applyNbRanges, buildLines, defaultK, isChecked, isConfirmed, lineInfo, nbDriver, rangeText, segments, zonesOf, type Line, type Patches, type Segment } from '../core/nb';
-import { assignList, assignState, shownInNb, type LineResult, type planDiffs } from '../core/nbTable';
+import { assignList, assignState, shownInNb, type TableSay, type planDiffs } from '../core/nbTable';
 import { otherBookmark } from '../bookmarklet';
 import { t } from '../i18n';
 import MapView, { COLORS } from '../MapView';
@@ -12,8 +12,9 @@ import OldBookmark from './OldBookmark';
 interface Props {
   routes: RouteData[]; registry: DriverRegistry; off: Set<string>; batchId: string;
   onPatch: (p: Patches) => void; onOpenEditor: () => void; onReply: () => void;
-  /** null = 不是号段表；[] = 没改（比如日期不对，没换） */
-  onTable: (text: string) => LineResult[] | null;
+  /** null = 不是书签的表。结果在 report 里 */
+  onTable: (text: string) => TableSay | true | null;
+  report: TableSay | null;
   /** 侧边栏的 Claude 分的人和这里不一样的段。true = 照它的改 */
   planDiff: ReturnType<typeof planDiffs>; onPlan: (yes: boolean) => void;
   onSetK: (base: string, k: number) => void;
@@ -49,14 +50,14 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
   return out;
 }
 
-export default function NbView({ routes, registry, off, batchId, onPatch, onOpenEditor, onReply, onTable, planDiff, onPlan, onSetK }: Props) {
+export default function NbView({ routes, registry, off, batchId, onPatch, onOpenEditor, onReply, onTable, report, planDiff, onPlan, onSetK }: Props) {
   const lines = useMemo(() => buildLines(routes).filter(l => l.total > 0), [routes]);
   const [base, setBase] = useState('');
   const [progress, setProgress] = useState<Progress>(() => { try { return JSON.parse(localStorage.getItem('nb_steps2') || '{}'); } catch { return {}; } });
   const [copied, setCopied] = useState('');
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [rangeError, setRangeError] = useState('');
-  const [report, setReport] = useState<LineResult[] | 'bad' | null>(null);
+  const [notTable, setNotTable] = useState(false);
   const [oldBookmark, setOldBookmark] = useState(false);
   useEffect(() => { try { localStorage.setItem('nb_steps2', JSON.stringify(progress)); } catch { /* 存不了就只在本页有效 */ } }, [progress]);
 
@@ -86,10 +87,9 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
     return { line, items, segs, states, checked, issues, waiting, done, stale: clicked.size > 0 && [...clicked].some(k => !items.some(i => i.key === k)) && items.some(i => !i.done) };
   }), [lines, registry, off, progress]);
 
-  const paste = (text: string) => { const r = onTable(text); setOldBookmark(otherBookmark(text)); setReport(r === null ? 'bad' : r.length ? r : null); };
+  const paste = (text: string) => { setNotTable(onTable(text) === null); setOldBookmark(otherBookmark(text)); };
   const tally = info.flatMap(x => x.states.filter((_, i) => !x.segs[i].hold));
   const count = (s: string) => tally.filter(x => x === s).length;
-  const notes = Array.isArray(report) ? report.filter(r => r.note) : [], good = Array.isArray(report) ? report.filter(r => r.kind !== 'bad').length : 0, filled = Array.isArray(report) ? report.reduce((n, r) => n + (r.filled ?? 0), 0) : 0;
   const list = assignList(routes, registry, off, batchId);
   const copy = async (text: string, key: string) => {
     try { await navigator.clipboard.writeText(text); } catch { window.prompt(t('浏览器不让自动复制，按 Ctrl+C：', 'Press Ctrl+C to copy:'), text); }
@@ -109,12 +109,13 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
         <button onClick={() => copy(list.text, 'list')} disabled={!list.count} className="mt-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-700 disabled:opacity-40">{copied === 'list' ? t('已复制 ✓', 'Copied ✓') : list.count ? t(`复制派单表（${list.count} 段能派）`, `Copy assign list (${list.count} ready)`) : t('现在没有能派的', 'Nothing ready to assign')}</button>
       </div>
       {oldBookmark && <OldBookmark className="rounded-xl border px-4 py-3 text-sm font-bold md:col-span-2" />}
-      {report === 'bad' && <p role="alert" className="text-sm font-bold text-red-700 md:col-span-2">{t('这不是号段表。在 NB 点书签，先「读号段」，再「复制号段表」。', 'This is not the ranges table. In NB click the bookmark, "Read ranges", then "Copy ranges".')}</p>}
-      {Array.isArray(report) && (
+      {notTable && <p role="alert" className="text-sm font-bold text-red-700 md:col-span-2">{t('这不是号段表。在 NB 点书签，先「读号段」，再「复制号段表」。', 'This is not the ranges table. In NB click the bookmark, "Read ranges", then "Copy ranges".')}</p>}
+      {report && !notTable && (
         <div role="status" className="text-sm text-slate-800 md:col-span-2">
-          <p className="font-bold text-teal-800">{t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} lines. `)}{count('ok') + count('wrong') + count('unsure') + count('parked') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('parked') ? `，挂在中介大号上 ${count('parked')} 段` : ''}${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, `In NB: ${count('ok')} assigned right${count('parked') ? `, ${count('parked')} parked on a broker main ID` : ''}${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
-          {filled > 0 && <p className="mt-1">{t(`${filled} 段的司机照侧边栏 Claude 分的填了。`, `${filled} ranges use the drivers Claude in the side panel planned.`)}</p>}
-          {notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
+          <p className={`font-bold ${report.good ? 'text-teal-800' : 'text-amber-900'}`}>{report.title}{report.good > 0 && count('ok') + count('wrong') + count('unsure') + count('parked') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('parked') ? `，挂在中介大号上 ${count('parked')} 段` : ''}${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, ` In NB: ${count('ok')} assigned right${count('parked') ? `, ${count('parked')} parked on a broker main ID` : ''}${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
+          {report.filled > 0 && <p className="mt-1">{t(`${report.filled} 段的司机照侧边栏 Claude 分的填了。`, `${report.filled} ranges use the drivers Claude in the side panel planned.`)}</p>}
+          {report.notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
+          {report.next && <p className="mt-1">{report.next}</p>}
         </div>
       )}
     </section>

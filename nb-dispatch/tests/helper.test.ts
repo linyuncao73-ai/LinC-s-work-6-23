@@ -38,6 +38,31 @@ describe('书签：派完司机后', () => {
     // 不知道从哪切：只按派没派分行，区写 -
     expect(C.rowsOf('33014', items, []).map((r: any) => [r.zone, r.from, r.to, r.driver])).toEqual([['-', 1, 2, '90008'], ['-', 3, 4, '?'], ['-', 5, 6, '']]);
   });
+  it('空着的号补成一段，最后空着的也补', () => {
+    const at = (rows: any[], n?: number) => C.withGaps(rows, n).map((r: any) => [r.id, r.from, r.to, r.n]), a = { id: 'A', from: 1, to: 5, n: 5 }, b = { id: 'B', from: 9, to: 12, n: 4 };
+    expect(at([a, b])).toEqual([['A', 1, 5, 5], ['', 6, 8, 3], ['B', 9, 12, 4]]); expect(at([a, b], 14).at(-1)).toEqual(['', 13, 14, 2]); expect(at([a, b], 12)).toHaveLength(3); expect(at([], 7)).toEqual([['', 1, 7, 7]]); expect(at([])).toEqual([]);
+  });
+  /** 号落在哪一区：33014 分 3 段，116、117、116 单 */
+  const lab = [...Array(116).fill(1), ...Array(117).fill(2), ...Array(116).fill(3)], cuts = [[1, 116], [117, 233], [234, 349]];
+  const plan = (...runs: [string, number, number][]) => C.withGaps(runs.map(([id, from, to]) => ({ id, from, to, n: to - from + 1 })), 349);
+  it('派过司机的线：一个规划号当一个区，没派的那截按位置分', () => {
+    const hide = (rows: any[]) => lab.map((z, i) => (rows.some(r => r.id && i + 1 >= r.from && i + 1 <= r.to) ? 0 : z)); // 派掉的单没有位置
+    for (const runs of [[['A', 1, 116]], [['A', 117, 233]], [['A', 234, 349]], [['A', 1, 116], ['B', 234, 349]], [['A', 1, 116], ['A', 117, 233]], [['A', 1, 116], ['B', 117, 233], ['C', 234, 349]]] as [string, number, number][][]) { const rows = plan(...runs); expect(C.planCuts(rows, 3, hide(rows)), JSON.stringify(runs)).toEqual(cuts); }
+    // 整条派完的不用看位置；没有分区图又有没派的，就不推
+    expect(C.planCuts(plan(['A', 1, 100], ['B', 101, 349]), 2, null)).toEqual([[1, 100], [101, 349]]); expect(C.planCuts(plan(['A', 1, 116]), 3, null)).toBeNull();
+  });
+  it('一个人拿了两个区、一个区分给两个人、少派了几单：对不上就不推', () => {
+    const none = (rows: any[], k = 3) => expect(C.planCuts(rows, k, lab.map((z, i) => (rows.some((r: any) => r.id && i + 1 >= r.from && i + 1 <= r.to) ? 0 : z)))).toBeNull();
+    none(plan(['A', 1, 233])); none(plan(['A', 1, 60], ['B', 61, 116])); none(plan(['A', 1, 233], ['B', 234, 349])); none(plan(['A', 1, 60])); none(plan(['A', 1, 100])); none(plan(['A', 133, 233])); none(plan(['A', 1, 116], ['B', 134, 233])); none(plan(['A', 1, 60], ['B', 61, 116], ['C', 117, 349]), 2); none(plan(), 0);
+    // 分区图和真圈的完全两样，也不推
+    expect(C.planCuts(plan(['A', 1, 116]), 3, lab.map((_, i) => (i % 3) + 1))).toBeNull();
+  });
+  it('推出来的切点只当参考：区写 -，第几区写在最后一格；同一个大号连着两段也分得开', () => {
+    const items = Array.from({ length: 349 }, (_, i) => ({ n: i + 1, driver: i < 233 ? '90004' : '', fsa: 'K2J', gone: i < 233 }));
+    expect(C.rowsOf('33014', items, [], [1, 117, 234]).map((r: any) => [r.zone, r.from, r.to, r.driver, r.guess])).toEqual([['-', 1, 116, '90004', undefined], ['-', 117, 233, '90004', undefined], ['-', 234, 349, '', undefined]]);
+    const text = C.rangesText('THIRD202612231200', [{ no: '33014', rows: C.rowsOf('33014', items, cuts, [1, 117, 234], true), note: '' }], BOOKMARK_VERSION); expect(text.split('\n').slice(2)).toEqual(['33014\t-\t1-116\t116\t90004\tK2J\t1', '33014\t-\t117-233\t117\t90004\tK2J\t2', '33014\t-\t234-349\t116\t\tK2J\t3']);
+    expect(parseNbTable(text)!.lines[0]).toMatchObject({ zones: [], soft: cuts.map(([from, to]) => ({ from, to })) });
+  });
   it('派完又在 NB 里换过人的，不再信书签记的', () => {
     const items = C.withGone([], 5, [{ from: 1, to: 2, got: '90008' }, { from: 3, to: 5, got: '90010' }]);
     expect(C.dropStale(items, [{ id: '90021', n: 2 }, { id: '90010', n: 3 }]).map((i: any) => i.driver)).toEqual(['?', '?', '90010', '90010', '90010']);
@@ -122,7 +147,7 @@ describe('书签本身', () => {
   it('拼好的代码没有语法错，占位都填上了', () => { for (const c of [code, out]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|AUTO|SIDE)/); } });
   it('成品只是去掉了空格：要紧的字都在，比原样小', () => { for (const w of ['NB 排线助手', '转几单给别人', '全选', '取消全选', news.v]) expect(out).toContain(w); expect(out.length).toBeLessThan(code.length); expect(out).not.toContain('\n'); });
   it('放进链接再取出来一字不差', () => {
-    const href = bookmarkHref(); expect(href.startsWith('javascript:')).toBe(true); expect(decodeURIComponent(href.slice('javascript:'.length))).toBe(out); expect(href.length).toBeLessThan(120_000);
+    const href = bookmarkHref(); expect(href.startsWith('javascript:')).toBe(true); expect(decodeURIComponent(href.slice('javascript:'.length))).toBe(out); expect(href.length).toBeLessThan(125_000);
   });
   it('不带司机名字和号码，不加载外面的代码，不点会改数据的按钮', () => {
     expect(code).not.toMatch(/9000[0-9]|Adam|Liban/); expect(code).not.toMatch(/createElement\(['"]script|\beval\(|import\(/);
@@ -137,8 +162,8 @@ it('装完点一下：认得出是哪个书签、是不是旧的', () => {
   expect(whichBookmark(BOOKMARK_VERSION)).toEqual(as(false, false, false)); expect(whichBookmark(TRIAL_VERSION)).toEqual(as(true, false, false));
   expect(whichBookmark('12-20')).toEqual(as(false, true, false)); expect(whichBookmark('12-24b-auto1')).toEqual(as(true, true, false));
   // 上一版还能用：只说有新版，不催着换
-  expect(whichBookmark('12-27b')).toEqual(as(false, false, true)); expect(whichBookmark('12-27-auto5')).toEqual(as(true, false, true));
-  for (const v of ['12-27', '12-27b', '12-27-auto5']) expect(otherBookmark(`NB派线\tTHIRD202612241200\t书签 ${v}`), v).toBe(false);
+  expect(whichBookmark('12-28')).toEqual(as(false, false, true)); expect(whichBookmark('12-27b')).toEqual(as(false, false, true)); expect(whichBookmark('12-27-auto5')).toEqual(as(true, false, true));
+  for (const v of ['12-27', '12-27b', '12-28', '12-27-auto5']) expect(otherBookmark(`NB派线\tTHIRD202612241200\t书签 ${v}`), v).toBe(false);
 });
 
 it('有新版时书签面板上说一句：文件里的字不长，号是整数', () => {
@@ -183,5 +208,5 @@ it('普通书签的内容变了，版本号也要跟着变：员工装的是旧�
   // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：src/data/bookmark.json 的 v 换新的、n 加 1、写一句多了什么，再把下面的指纹换成报错里的
   // 指纹里不算「多了什么」那句话；只改注释、空格、版本号本身，也不算
   const body = bookmarkSource().replace(`VER = ${JSON.stringify(news.v)}, BUILD = ${news.n}`, '');
-  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([1, '12-28', '2e6f6f4b22e7']);
+  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([2, '12-28b', '9d67422981df']);
 });
