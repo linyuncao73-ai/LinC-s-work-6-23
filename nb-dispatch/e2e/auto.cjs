@@ -59,7 +59,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   yes = false; await hit('33018'); await ctx.clock.runFor(1000); A.match(asked.pop(), /33018 已经排过 302 单。清掉重排/); A.equal((await applied()).length, 2); yes = true;
   await go('33018'); A.match(await panel(), /33018[\s\S]*✓ 排好了/); await go('33025'); A.deepEqual((await applied()).map(a => a[0]).slice(2), ['33018', '33025']); A.equal(await nb.evaluate(() => nb.all.find(a => a.no === '33025').virtual), 0);
   // 留在地图上的那条，点「读号段」时书签自己收
-  A.equal((await state()).session, true); await ui('button:text-is("读号段")').click(); await until(idle, '读太久', 900); p = await panel(); A.doesNotMatch(p, /NB 还在排单状态/); A.match(p, /读好 \d 条/); A.deepEqual(await state(), CLEAN);
+  A.equal((await state()).n, 121); await ui('button:text-is("读号段")').click(); await until(idle, '读太久', 900); p = await panel(); A.doesNotMatch(p, /NB 里勾着/); A.match(p, /读好 \d 条/); A.deepEqual(await state(), CLEAN);
   log('清掉重排');
 
   // ---- 停下来的时候，人直接点了 NB 自己的「确认并入库」：也算存了，不再存第二遍。人把框选关掉了：说清楚存不了
@@ -92,7 +92,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   // 派司机的窗口开着：不碰，也不抄窗口里的字（里面有人名）
   await nb.evaluate(() => { nb.s.dialog = '派单'; clicks.length = 0; }); await go('33019'); p = await panel(); A.match(p, /NB 里有弹窗开着/); await ui('button:text-is("复制问题，发给 Claude")').click(); A.doesNotMatch(await nb.evaluate(() => got), /本次分配/); A.deepEqual(await did(), []); await nb.evaluate(() => { nb.s.dialog = ''; });
   // 人正排到一半：不碰
-  await nb.evaluate(() => { __nbHelper.state.job = null; nb.s.session = true; nb.s.checked = ['a', 'b']; clicks.length = 0; }); await go('33019'); A.match(await panel(), /NB 还在排单状态/); A.deepEqual(await nb.evaluate(() => clicks), []);
+  await nb.evaluate(() => { __nbHelper.state.job = null; nb.s.checked = ['a', 'b']; clicks.length = 0; }); await go('33019'); A.match(await panel(), /NB 里勾着 2 单/); A.deepEqual(await nb.evaluate(() => clicks), []);
   log('没存上、停、整条一个人');
 
   // ---- 先点了普通书签再点试用的：要先刷新 NB

@@ -9,8 +9,8 @@ import news from './data/bookmark.json';
 export const BOOKMARK_VERSION: string = news.v, BOOKMARK_NEWS: { zh: string; en: string } = news;
 /** 试用书签：多一块「自动排线」，还接得上侧边栏的 Claude 排好的线，别的都一样。在「书签和链接」里单独一个按钮 */
 export const TRIAL_VERSION = `${BOOKMARK_VERSION}-auto${news.auto}`;
-/** 这几版旧的还能用：复制出来的表和现在一样，只是少几个功能，网站不催着换。表的写法、核对的办法一变，就从这里拿掉 */
-const STILL_FINE = ['12-27', '12-27b', '12-28', '12-28b', '12-29'];
+/** 这几版旧的还能用：复制出来的表和现在一样，只是少几个功能，网站不催着换。表的写法、核对的办法一变，就从这里拿掉。NB 12/29 改版，以前的都圈不了区、认不出派给了谁，全拿掉了 */
+const STILL_FINE: string[] = [];
 const works = (version: string) => [BOOKMARK_VERSION, ...STILL_FINE].includes(version.replace(/-auto\d*$/, ''));
 
 /** 贴进来的单量表、号段表，是不是用不了的旧书签复制的。那种派完司机后核对不了，要提醒换 */

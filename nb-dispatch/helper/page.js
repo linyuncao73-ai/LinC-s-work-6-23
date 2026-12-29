@@ -6,8 +6,8 @@
  * 「转几单给别人」：在一个司机名下把 30-50 这样的几单勾好（helper/move.js）。
  * 排单、存、派、转都由人点：「排单」「应用此结果」「应用路径」「确认并入库」「分配司机」「确认派单」「转单」「确定」。不点「重置」「清除排单」「撤销」。
  * 该点哪个，在 NB 的那个按钮上画个圈指给人看（helper/point.js，只画不点）。
- * 会点的只有：切「区域」「司机」、展开线路、「查看路线」、勾单、线路前面的勾选框、「地图选点」「改名」、窗口里选司机，
- * 人点了「圈好 n 个区」以后的「区域框选」「新建」「加选」「自动分配未分组」「退出框选」（helper/zone.js），
+ * 会点的只有：切「区域」「司机」、展开线路和司机、「加载更多」「查看路线」、勾单、线路前面的勾选框、「地图选点」「改名」、窗口里选司机，
+ * 人点了「圈好 n 个区」以后的「区域框选」「新建」「加选」「各区域连续」「自动分配未分组」「退出框选」（helper/zone.js），
  * 收尾的「关闭」「结束排单并清空」「清空」，还有派过司机以后再读时先点一次「刷新」。
  * 开始前先确认 NB 里没有没做完的东西，有就不动。
  */
@@ -23,8 +23,10 @@
   const until = async (f, ms, wait = S) => { for (let t = 0; t < ms; t += 120) { const v = f(); if (v) return v; await wait(120); } return f() || null; };
   /** off：灰着点不了的也算 */
   const btns = (t, r = document, off = false) => [...r.querySelectorAll('button')].filter(b => b.textContent.includes(t) && b.innerText.trim() === t && vis(b) && (off || !b.disabled)), btn = (t, r) => btns(t, r)[0];
+  /** NB 的窗口。「检测到疑似飞单」那个是 12/29 新加的，样子和别的不一样，不挡后面的页面 */
+  const WIN = '.el-dialog,.el-message-box,.flying-order-dialog';
   /** NB 弹出来的字：窗口、提示 */
-  const says = () => [...document.querySelectorAll('.el-message-box,.el-dialog,.el-message,.el-notification')].filter(vis).map(e => e.innerText.replace(/\s+/g, ' ')).join('|');
+  const says = () => [...document.querySelectorAll(`${WIN},.el-message,.el-notification`)].filter(vis).map(e => e.innerText.replace(/\s+/g, ' ')).join('|');
   const get = (m, k) => (m instanceof Map ? m.get(k) : (m || {})[k]), has = (m, k) => (m instanceof Map || m instanceof Set ? m.has(k) : k in (m || {}));
 
   /* ---- NB 页面 ---- */
@@ -42,15 +44,24 @@
     walk(app._container._vnode, 0); return (parts[name] = hit);
   };
   const orderPanel = () => findPart('OrderPanel');
+  /** 那一块现在看得见没有。NB 切到「司机」时，「区域」还留在页面里，只是藏起来，按钮都点不了；反过来也一样 */
+  const shows = name => { let e = findPart(name)?.subTree?.el; while (e && e.nodeType !== 1) e = e.nextSibling; return vis(e); };
+  /** NB 正在加载这个批次。12/29 起面板自己说得出；以前的版本没有这一项，是 undefined */
+  const loading = () => orderPanel()?.props.batchLoading;
   const NO_PANEL = () => T('没看到「区域」面板。打开 NB 的「路径规划」，点「选择批次」，双击当天的 THIRD 那一行，右边切到「区域」', 'The 「区域」 (zone) panel is not open. In NB open 「路径规划」, press 「选择批次」 and double-click the THIRD row for the day, then switch the right side to 「区域」');
   const NO_YOW = () => T('这个批次里没有渥太华（YOW）的单。看看批次选对了没有，或者等单进来，点 NB 的「刷新」', 'This batch has no Ottawa (YOW) orders. Check the batch, or wait for the orders and press 「刷新」 (refresh) in NB');
   const props = () => need(orderPanel(), NO_PANEL()).props;
   const sub = () => need(props().subBatchList.find(b => /^YOWSBT/.test(b.subBatchNo)), NO_YOW());
   const route = no => need(sub().routes.find(r => String(r.routeNo) === no), T('找不到 ', 'Cannot find ') + no);
   const heads = () => [...document.querySelectorAll('.el-collapse-item__header')], head = no => heads().find(h => h.innerText.trim().startsWith(no));
-  const opened = h => h.classList.contains('is-active');
-  /** 线头写着「总 / 没派 / 已派」，整条派完写「已全部规划」 */
-  const counts = h => (h.innerText.match(/(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)/) || []).slice(1).map(Number), allGone = h => /已全部规划/.test(h.innerText);
+  const opened = h => h.classList.contains('is-active'), lineHead = no => need(head(no), T(`${no} 不在列表里。NB 上面的「过滤路线号」里有字，就清掉再来`, `${no} is not in the list. If 「过滤路线号」 (the route filter) in NB has text in it, clear it and try again`));
+  /** 线头写着「总 / 没派 / 已派」。点过「查看路线」，NB 会把它换成「没排 / 排好 / 已派」，所以先看 NB 手里的数（partOf），没有才看线头 */
+  const counts = h => (h?.innerText.match(/(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)/) || []).slice(1).map(Number), partOf = no => orderPanel()?.props.subBatchList.find(b => /^YOWSBT/.test(b.subBatchNo))?.routes.find(r => String(r.routeNo) === no);
+  /** 整条派完了：线头写着「已全部规划」。勾了「隐藏已全部规划路线」就没有线头了，照 NB 手里的数算 */
+  const lineGone = no => {
+    const h = head(no); if (h) return /已全部规划/.test(h.innerText); const r = partOf(no), n = r?.orderCount || 0, os = r?.orders || [], d = orderPanel()?.props.orderDriverMap;
+    return n > 0 && (os.length >= n ? os.every(o => has(d, o.id)) : r.unRoutedOrderCount === 0);
+  };
   /** 右边的「区域」「司机」页签 */
   const sideTab = re => [...document.querySelectorAll('main *')].filter(e => e.textContent.length < 12 && re.test(e.textContent.trim()) && vis(e) && e.getBoundingClientRect().x > innerWidth * 0.6).pop();
   const picked = () => { const m = document.querySelector('main')?.innerText.match(/已选[:：]\s*([\d,]+)/); return m ? +m[1].replace(/,/g, '') : 0; };
@@ -59,61 +70,65 @@
   const fsa = o => (o.postalCode || '').replace(/\s/g, '').slice(0, 3).toUpperCase();
   /** 地址可疑的单，why 是为什么（zone.js 的 oddOf） */
   const suspects = (no, os) => { const w = oddOf(no, os); return os.flatMap((o, i) => (w[i] ? [{ id: o.id, why: w[i], text: [o.id, o.address, o.postalCode].filter(Boolean).join(' | ') }] : [])); };
-  /** 司机那一项是什么格式 NB 没说明：不管是数字、文字还是对象，找得到 YOW 的 NB 号就用号，找不到写 ? */
+  /** 这单派给了谁。NB 记的是内部编号，不是 900 开头的司机号；「司机」名单里两个都有，对得上就换成司机号。以前的版本格式不一定：数字、文字、对象里找得到 YOW 的号也算，找不到写 ? */
   const driverId = v => {
     if (v === null || v === undefined || v === '') return '';
     let s = ''; try { s = typeof v === 'object' ? JSON.stringify(v) : String(v); } catch { /* 循环引用 */ }
+    const who = panelList().find(d => d.id && String(d.id) === s)?.driverNum; if (who) return String(who);
     return (s.match(/(?<!\d)(900\d{2}(?:\d{3})?|30880)(?!\d)/) || [])[1] || '?' + (typeof v === 'object' ? '' : s.slice(0, 20));
   };
   const showArea = async () => {
-    if (!orderPanel()) {
+    if (!shows('OrderPanel')) {
       sideTab(/^区\s*域$/)?.click();
-      need(await until(orderPanel, 6000), NO_PANEL()); await S(1200);
+      need(await until(() => shows('OrderPanel'), 6000), NO_PANEL()); await S(600);
     }
-    for (const h of heads()) if (/^\s*(?!YOW)[A-Za-z]+\d{6,}/.test(h.innerText) && opened(h)) { h.click(); await S(400); }
-    const y = need(heads().find(h => /^\s*YOWSBT/.test(h.innerText)), NO_YOW()); if (!opened(y)) { y.click(); await S(1200); }
+    for (const h of heads().filter(vis)) if (/^\s*(?!YOW)[A-Za-z]+\d{6,}/.test(h.innerText) && opened(h)) { h.click(); await S(400); }
+    const y = need(heads().find(h => vis(h) && /^\s*YOWSBT/.test(h.innerText)), NO_YOW()); if (!opened(y)) { y.click(); await S(1200); }
   };
-  const popup = () => [...document.querySelectorAll('.el-dialog,.el-message-box')].some(vis);
+  const popup = () => [...document.querySelectorAll(WIN)].some(vis);
   /** 有没做完的东西就不碰 */
   const guard = () => {
     if (popup()) throw new Error(T('NB 里有弹窗开着，处理完再读', 'NB has a dialog open. Finish it first'));
-    if (btn('结束排单并清空') || btn('退出框选')) throw new Error(T('NB 还在排单状态。确认这条线已经点过「确认并入库」，再点 NB 的「结束排单并清空」→「确定清空」，回来再读。已入库的不会丢', 'NB is still in scheduling mode. Make sure you pressed 「确认并入库」 for this line, then press 「结束排单并清空」 → 「确定清空」 in NB and read again. Saved results stay'));
+    if (applied()) throw new Error(T(`${lineNow() || '有一条线'}用了排单结果，还没存。圈好区，点「确认并入库」；一个人跑整条线，点「应用路径」。不要了，就点 NB 的「清空」再来`, `${lineNow() || 'A line'} has a route applied but not saved. Draw the zones and press 「确认并入库」, or press 「应用路径」 if one driver runs the whole line. If you do not want it, press 「清空」 in NB and try again`));
+    if (btn('退出框选') && !locked()) throw new Error(T('NB 的「区域框选」还开着。不要了，就点「退出框选」再来', 'The zone tool in NB is still open. If you do not need it, press 「退出框选」 and try again'));
+    if (btn('结束排单并清空')) throw new Error(T('NB 还在排单状态。确认这条线已经点过「确认并入库」，再点 NB 的「结束排单并清空」→「确定清空」，回来再读。已入库的不会丢', 'NB is still in scheduling mode. Make sure you pressed 「确认并入库」 for this line, then press 「结束排单并清空」 → 「确定清空」 in NB and read again. Saved results stay'));
     if (picked()) throw new Error(T(`NB 里勾着 ${picked()} 单，做完或点 NB 的「清空」再读`, `${picked()} orders are ticked in NB. Finish, or press 「清空」 in NB, then read again`));
   };
-  /** 看完一条线，把「查看路线」带出来的状态收掉 */
+  /** 看完一条线，把「查看路线」勾上的单收掉；存好的线，点「结束排单并清空」 */
   const settle = async () => {
     /*SIDE_HOLD*/const f = btn('结束排单并清空'); if (f) { f.click(); (await until(() => btn('确定清空'), 4000))?.click(); await until(() => !btn('结束排单并清空') && !popup(), 4000); await S(300); }
     if (picked()) { btn('清空')?.click(); await until(() => !picked(), 3000); await S(200); }
   };
 
   /* ---- 派过司机以后：派掉的单不在「区域」里了，只有「司机」面板看得到 ---- */
-  const started = () => st.jobs.length > 0 || heads().some(h => /^\s*33\d{3}/.test(h.innerText) && (allGone(h) || counts(h).slice(1).filter(Boolean).length === 2)) || sub().routes.some(r => (r.orders || []).some(o => get(props().orderDriverMap, o.id)));
+  const started = () => st.jobs.length > 0 || sub().routes.some(r => r.routedOrderCount > 0) || heads().some(h => /^\s*33\d{3}/.test(h.innerText) && (/已全部规划/.test(h.innerText) || counts(h).slice(1).filter(Boolean).length === 2)) || sub().routes.some(r => (r.orders || []).some(o => get(props().orderDriverMap, o.id)));
+  /** 页面上的单子、号是不是三分钟里刚加载的 */
+  const recent = () => { const t = Date.now() - st.fresh; return t >= 0 && t < 180000; };
   /** 页面上谁拿了哪单还新不新。派过、转过以后没刷新，或者刷新过去三分钟了，就算旧的。刚刷过的不再等一遍 */
-  const aged = () => { const t = Date.now() - st.fresh; return !(t >= 0 && t < 180000) || st.given > st.fresh || sub().routes.some(r => (r.orders || []).some(o => get(props().orderDriverMap, o.id))); };
-  /** 点 NB 的「刷新」，等线头的数字回来。刚刷新时会先写 0 / 0 / 0 */
+  const aged = () => !recent() || st.given > st.fresh || sub().routes.some(r => (r.orders || []).some(o => get(props().orderDriverMap, o.id)));
+  /** 点 NB 的「刷新」，等它加载完：单子、存过的号、「司机」面板一起换成新的。用了结果还没存的，刷新就没了，所以先看一眼。NB 说得出在不在加载，加载完马上接着做；说不出的旧版本，等单数从 0 回来 */
   const freshen = async () => {
-    const ready = no => { const h = head(no); if (!h) return false; const [t, a, b] = counts(h); return opened(h) || allGone(h) || (t > 0 && t === a + b); }, nos = st.totals.map(l => l.no);
-    need(btn('刷新'), T('没看到 NB 的「刷新」', 'Cannot find 「刷新」 (refresh) in NB')).click();
-    await S(5000); await until(() => !orderPanel() || heads().some(h => /^\s*YOWSBT/.test(h.innerText)), 10000); await showArea();
-    await until(() => nos.every(ready), 15000); await S(500);
+    if (applied()) guard(); const nos = st.totals.map(l => l.no); need(btn('刷新'), T('没看到 NB 的「刷新」', 'Cannot find 「刷新」 (refresh) in NB')).click();
+    if (await until(loading, 1500)) await until(() => !loading(), 60000); else { await S(5000); await until(() => !orderPanel() || heads().some(h => /^\s*YOWSBT/.test(h.innerText)), 10000); }
+    await showArea(); await until(() => nos.every(no => partOf(no)?.orderCount > 0), 15000); await S(300);
   };
-  /** 每条线谁拿了几单。人是分批加载的，读到够数为止；面板打不开返回 null */
+  /** 「司机」面板里的人。它藏着的时候名单也在，不用切过去；还没有，才点开等一等 */
+  const driversIn = async () => { if (!panelList().length) sideTab(/^司\s*机$/)?.click(); return until(() => panelList().length || (loading() === false && findPart('DriverPanel')), 15000); };
+  /** 每条线谁拿了几单。NB 没说加载完，人就可能是分批来的，读到够数为止；面板打不开返回 null */
   const readDrivers = async enough => {
-    sideTab(/^司\s*机$/)?.click();
-    const list = () => findPart('DriverPanel')?.props.driversBySubBatch || [];
-    if (!(await until(() => list().length, 15000))) return null;
-    let got = []; for (let i = 0; i < 10; i++) { got = C.tallyDrivers(list()); if (enough(got)) break; await S(1500); }
+    if (!(await driversIn())) return null;
+    let got = []; for (let i = 0; i < 10; i++) { got = C.tallyDrivers(panelList()); if (enough(got) || loading() === false) break; await S(1500); }
     return got;
   };
 
   /* ---- 区域名一刷新就没了，所以面板开着时随时记下来 ---- */
   /** 存分区的按钮。NB 在 12/25 把「应用区域排单」改名成「确认并入库」，两个都认 */
   const isSave = b => /^(应用区域排单|确认并入库)$/.test(b?.innerText.trim() || '');
-  /** 框选面板上的字。还有单没分进区时，「确认并入库」可能是灰的，也要认得。存完面板还在，写着「已锁定」 */
-  const saveBtn = off => [...document.querySelectorAll('button')].find(b => isSave(b) && vis(b) && (off || !b.disabled) && !b.closest('.el-message-box,.el-dialog')), locked = () => /已锁定/.test(zoneText());
-  const zoneText = () => { let p = saveBtn(true); while (p && !/区域顺序/.test(p.innerText)) p = p.parentElement; return p ? p.innerText.replace(/\s+/g, ' ') : ''; };
+  /** 框选面板上的字。还有单没分进区时，「确认并入库」可能是灰的，也要认得。locked 存好了：12/29 起 NB 自己说得出，框选面板上也写「区域顺序（已锁定）」。from1 编号选成了「每区从 1 起」，这时没存也会写「顺序已锁定」 */
+  const saveBtn = off => [...document.querySelectorAll('button')].find(b => isSave(b) && vis(b) && (off || !b.disabled) && !b.closest(WIN)), locked = () => orderPanel()?.props.scheduleLocked === true || /（已锁定）/.test(zoneText()), from1 = () => /编号方式：每区/.test(zoneText());
+  const zoneText = () => { let p = saveBtn(true); while (p && !/区域顺序|编号方式：每区/.test(p.innerText)) p = p.parentElement; return p ? p.innerText.replace(/\s+/g, ' ') : ''; };
   /** 圈好的区：[{ name, n, from, to }]，「未分组」也在里面 */
-  const regions = () => [...zoneText().matchAll(/(区域 \d+|33\d{3}-\d ?NB|未分组)\s*(?:改名)?\s*(\d+) 单(?:\s*(?:号段|序号)?\s*(\d+)\s*[–\-—]\s*(\d+))?/g)].map(m => ({ name: m[1], n: +m[2], from: +m[3], to: +m[4] })), drawn = () => regions().filter(r => r.name !== '未分组');
+  const regions = () => [...zoneText().matchAll(/(区域 \d+|33\d{3}-\d ?NB|(?<!退回)未分组)\s*(?:改名)?\s*(\d+) 单(?:\s*(?:号段|序号)?\s*(\d+)\s*[–\-—]\s*(\d+))?/g)].map(m => ({ name: m[1], n: +m[2], from: +m[3], to: +m[4] })), drawn = () => regions().filter(r => r.name !== '未分组');
   /** 勾着的单都是哪条线的；几条线都有就是空的。右边切走了，框选面板还开着，就还是刚才那条 */
   const lineNow = () => {
     const p = orderPanel()?.props, on = new Set(p?.checkedOrderIds); if (!on.size) return zoneText() ? here.no : '';
@@ -140,25 +155,31 @@
 
   /** 存过号的单有几单 */
   const storedIn = no => (route(no).orders || []).filter(o => has(props().storedOrders, o.id)).length;
-  /** 单子都加载出来没有：线头写着还有几单没派。读过的线 NB 会留着，不用再展开一遍 */
-  const loaded = no => { const n = (route(no).orders || []).length, [, left] = counts(head(no)); return n > 0 && n >= (left ?? route(no).orderCount); };
+  /** 单子都加载出来没有：NB 知道还有几单没派。加载过的线 NB 会留着，不用展开 */
+  const loaded = no => { const r = route(no), n = (r.orders || []).length; return n > 0 && n >= (r.unRoutedOrderCount ?? counts(head(no))[1] ?? r.orderCount); };
   /** 展开一条线，等它的单子加载出来 */
   const openLine = async no => {
     for (const h of heads()) if (/^\s*33\d{3}/.test(h.innerText) && !h.innerText.trim().startsWith(no) && opened(h)) { h.click(); await S(60); }
-    const h = need(head(no), T(no + ' 不在列表里', no + ' is not in the list')); if (!opened(h)) h.click();
+    const h = lineHead(no); if (!opened(h)) h.click();
     if (!(await until(() => (route(no).orders || []).length, 8000))) return { h, os: null };
     await until(() => loaded(no), 600); h.scrollIntoView({ block: 'start' });
     return { h, os: route(no).orders };
   };
-  /** 点「查看路线」拿排单号。页面会先留着上一条线的号，等到这条线自己的单都有号了才算数 */
+  /** 这几单在 NB 里都有号，就抄一份。count 该有几单 */
+  const numbers = (os, count) => { const m = props().sortedCoordsMap, on = os.filter(o => has(m, o.id)); return on.length === count ? new Map(on.map(o => [o.id, get(m, o.id) + 1])) : null; };
+  /** 点「查看路线」拿排单号。点之前旧的号可能也对得上，NB 去问完才换成新的、把整条线勾上，所以一定等它换过；等不到又对得上，就当没变 */
   const stopsOf = async (no, h, os, count) => {
-    const all = () => { const m = props().sortedCoordsMap, on = os.filter(o => has(m, o.id)); return on.length === count ? new Map(on.map(o => [o.id, get(m, o.id) + 1])) : null; };
     for (let i = 0; i < 2; i++) {
       const b = need(await until(() => btn('查看路线', h.closest('.el-collapse-item')), 3000), T(no + ' 没有「查看路线」', no + ' has no 「查看路线」')), old = props().sortedCoordsMap; b.click();
-      // 同一条线看两遍，旧的号也对得上单子：等它换过新的，等不到就是没变
-      if (await until(all, 9000)) { await until(() => props().sortedCoordsMap !== old, 500); const m = await until(all, 3000); if (m) return m; }
+      await until(() => props().sortedCoordsMap !== old, 9000); const m = await until(() => numbers(os, count), 3000); if (m) return m;
     }
     return null;
+  };
+  /** NB 刚打开的时候，每条线的号都已经在它手里，不用一条一条点「查看路线」。排过线、看过一条线以后就只剩那一条的了，所以先抄下来。开了一阵子的不算，别人可能重排过。有结果用了还没存时号不作数，那种在 ready 里就停下了 */
+  const inHand = nos => {
+    const out = new Map(); if (!recent()) return out;
+    for (const no of nos) { const mine = (partOf(no)?.orders || []).filter(o => has(props().storedOrders, o.id)), m = mine.length && loaded(no) && numbers(mine, mine.length); if (m) out.set(no, m); }
+    return out;
   };
 
   /** 一条线，还没读的样子 */
@@ -183,13 +204,15 @@
       !L.gone && c.miss.length && T('缺 ', 'missing ') + c.miss.slice(0, 8).join(', '), c.dup.length && T('重复 ', 'repeated ') + c.dup.slice(0, 8).join(', ')].filter(Boolean).join(T('，', ', ')));
     return keep(L, list);
   };
-  const readLine = async no => {
+  /** known：NB 手里本来就有的号（inHand）。对不上就照老办法点「查看路线」 */
+  const readLine = async (no, known) => {
     const L = blank(no);
     // 整条派完的，NB 不再给号，也没有「查看路线」
-    if (allGone(need(head(no), T(no + ' 不在列表里', no + ' is not in the list')))) { L.gone = L.scheduled = L.total; return keep(L, C.withGone([], L.total, jobsOf(no))); }
+    if (lineGone(no)) { L.gone = L.scheduled = L.total; return keep(L, C.withGone([], L.total, jobsOf(no))); }
     let os = loaded(no) ? route(no).orders : (await openLine(no)).os;
     if (!os) { L.warn.push(T('单子没加载出来，再读一次这条线', 'Orders did not load. Read this line again')); return L; }
     const mine = weigh(L, os); if (!mine.length) return L.gone ? keep(L, C.withGone([], L.gone, jobsOf(no))) : L;
+    if (known && C.checkNumbers(mine.map(o => known.get(o.id)).sort((a, b) => a - b), L.scheduled, L.gone).ok) return number(L, mine, known);
     const o = await openLine(no); os = o.os || os; const stops = await stopsOf(no, o.h, os, mine.length);
     if (!stops) { L.warn.push(T('排单号没读出来，再读一次这条线', 'Could not read the stop numbers. Read this line again')); return L; }
     return number(L, mine, stops);
@@ -240,7 +263,7 @@
   const follow = () => {
     if (st.busy) return; const b = batchNo(), key = () => JSON.stringify([st.batch, st.totals, st.note, orderPanel() && goneLines().size]), was = st.key ?? key();
     if (b && st.batch && b !== st.batch) {
-      if (st.sub) st.old = { batch: st.batch, sub: st.sub }; st.jobs.forEach(j => { if (j.state === 'picked') j.state = ''; }); Object.assign(st.mv, { state: '', ask: null, left: null, log: [] }); link.out.clear(); link.list = ''; saving = null; Object.assign(here, { no: '', ids: null, saved: '', own: '', sure: '', hush: 0 });
+      if (st.sub) st.old = { batch: st.batch, sub: st.sub }; st.jobs.forEach(j => { if (j.state === 'picked') j.state = ''; }); Object.assign(st.mv, { state: '', ask: null, left: null, log: [] }); link.out.clear(); link.list = ''; saving = null; Object.assign(here, { no: '', ids: null, saved: '', own: '', sure: '', hush: 0, kept: '' });
       Object.assign(st, { fresh: Date.now(), gone: false, batch: b, sub: '', totals: [], lines: {}, board: null, saw: '', job: null }); st.sys = st.note = orderPanel() ? T('换了批次，等 NB 加载完', 'Batch changed. Waiting for NB to load') : T('换了批次。点「再找一次」看新批次的单量', 'Batch changed. Press "Look again" for the new volumes');
     }
     const y = orderPanel()?.props.subBatchList.find(x => /^YOWSBT/.test(x.subBatchNo));
@@ -254,21 +277,25 @@
   const look = () => { try { const s = sub(); if (s.subBatchNo !== st.sub) { st.lines = {}; st.board = null; st.sub = s.subBatchNo; } st.batch = batchNo() || s.subBatchNo; st.totals = s.routes.filter(r => r.orderCount).map(r => ({ no: String(r.routeNo), total: r.orderCount })).sort((a, b) => a.no - b.no); return true; } catch (e) { st.totals = []; st.note = e.message; return false; } };
   /** NB 里勾着的正好是书签刚勾的那一段，可以放心收掉 */
   const mine = () => { if (!st.job) return false; const ids = new Set(st.job.ids); try { return [...props().checkedOrderIds].every(i => ids.has(i)); } catch { return false; } };
-  /** 人点完「确认派单」的结果，看 NB 给这几单记的是谁 */
-  const result = () => {
+  /** 人点完「确认派单」的结果，看 NB 给这几单记的是谁。刚派出去，NB 的司机名单晚一下才换成新的，等几秒再说看不出是谁；now：要收掉了，不等 */
+  const result = now => {
     const j = st.job && st.jobs.find(x => x.state === 'picked'); if (!j) return false;
     const mark = id => st.lines[j.no]?.items.slice(j.from - 1, j.to).forEach(i => { i.driver = id; }); // 下面那条线跟着写「已派」，不用重读
     if (j.main) { const s = st.job.g && landed(st.job.g); if (!s) return false; j.state = s; j.got = st.job.g.who; if (s === 'ok') mark(j.id); sendGiven(); return true; }
     const d = props().orderDriverMap, got = [...new Set(st.job.ids.map(i => driverId(get(d, i))))]; if (got.length !== 1 || !got[0]) return false;
+    if (!now && got[0].startsWith('?') && Date.now() - (st.job.since ??= Date.now()) < 8000) return false;
     j.state = got[0] === j.id || got[0].startsWith('?') ? 'ok' : 'bad'; j.got = got[0].startsWith('?') ? '' : got[0]; mark(got[0]); sendGiven(); return true;
   };
   /** 收掉书签自己勾的。面板也不能再写「勾好了」：一单没勾时点「分配司机」，NB 会选中全部 */
   const release = async () => {
-    /*SIDE_WAIT*/try { result(); moved(); } catch { /* 面板没开着，看不了 */ }
+    /*SIDE_WAIT*/try { result(true); moved(); } catch { /* 面板没开着，看不了 */ }
     if (popup()) return; // 窗口还开着，人正在派这一段，等派完
     if (st.job?.plan) await unpick(st.job); else if (mine()) await settle();
     st.job = null; st.jobs.forEach(j => { if (j.state === 'picked') j.state = ''; }); if (st.mv.state === 'picked') st.mv.state = '';
   };
+
+  /** 动「区域」之前先收拾好：切回「区域」（停在「司机」那边时，「区域」勾着什么看不到），上一条存好的替人收掉，书签自己勾的也收掉。还有没做完的，就停下来说清楚 */
+  const ready = async () => { if (popup()) guard(); if (st.job?.plan) await release(); await showArea(); await closeSaved(); await release(); guard(); if (!look()) throw new Error(st.note); };
 
   /*MOVE*/
   /*LINE*/
@@ -282,9 +309,9 @@
     st.note = st.diag = ''; st.busy = T(`正在勾 ${job.no} 的 ${job.from}-${job.to}，先别动 NB`, `Ticking ${job.no} ${job.from}-${job.to}. Do not touch NB`); draw();
     let opening = false;
     try {
-      await putId(job.id); await closeSaved(); await release(); guard(); await showArea(); look();
+      await putId(job.id); await ready();
       need(!st.jobBatch || !st.batch || st.jobBatch === st.batch, T(`派单表是 ${st.jobBatch} 的，NB 现在开着 ${st.batch}`, `The list is for ${st.jobBatch}, but NB shows ${st.batch}`));
-      need(!allGone(need(head(job.no), T(job.no + ' 不在列表里', job.no + ' is not in the list'))), T(`${job.no} 整条都派完了。点「读号段」核对一遍`, `All of ${job.no} is assigned. Press "Read ranges" to check`));
+      need(!lineGone(job.no), T(`${job.no} 整条都派完了。点「读号段」核对一遍`, `All of ${job.no} is assigned. Press "Read ranges" to check`));
       opening = true; const { h, os } = await openLine(job.no); need(os, T('单子没加载出来，再点一次', 'Orders did not load. Try again'));
       const count = os.filter(o => has(props().storedOrders, o.id)).length, stops = need(await stopsOf(job.no, h, os, count), T('排单号没读出来，再点一次', 'Could not read the stop numbers. Try again'));
       const want = os.filter(o => stops.get(o.id) >= job.from && stops.get(o.id) <= job.to), ids = new Set(want.map(o => o.id)), d = props().orderDriverMap;
@@ -322,13 +349,13 @@
     if (st.busy) return; st.note = st.diag = ''; st.stop = false; st.step = null; st.busy = T('准备…', 'Starting…'); draw();
     let touched = false, err = false; const t0 = Date.now();
     try {
-      await closeSaved(); await release(); guard(); await showArea(); guard(); if (!look()) throw new Error(st.note);
+      await ready();
       if (started() && aged()) { st.busy = T('派过司机了，先让 NB 刷新一下，别动 NB', 'Drivers were assigned, so NB refreshes first. Do not touch NB'); draw(); await freshen(); if (!look()) throw new Error(st.note); }
       if (!only && st.totals.length && goneLines().size === st.totals.length) { st.lines = {}; await board(); st.busy = ''; finish(t0, '', true); draw(); return; } // 整批都派完了，切点没用了，直接看谁拿了哪段
-      const [list] = await Promise.all([only ? [only] : st.totals.map(l => l.no), loadZones()]), from = Date.now();
+      const [list] = await Promise.all([only ? [only] : st.totals.map(l => l.no), loadZones()]), from = Date.now(), known = only ? new Map() : inHand(list); // 重读一条线，就是要新的
       const one = async no => {
         if (touched) await settle(); touched = true;
-        try { st.lines[no] = await readLine(no);/*SIDE_LINE*/ } catch (e) {/*SIDE_STOP*/ st.lines[no] = blank(no, [e.message]); }
+        try { st.lines[no] = await readLine(no, known.get(no));/*SIDE_LINE*/ } catch (e) {/*SIDE_STOP*/ st.lines[no] = blank(no, [e.message]); }
       };
       for (const [i, no] of list.entries()) {
         if (st.stop) { st.note = T('停了。没读到的线点「读号段」再读', 'Stopped. Press "Read ranges" for the rest'); break; }
@@ -370,7 +397,7 @@
   };
 
   /** 写着「已全部规划」的线 */
-  const goneLines = () => new Map(st.totals.filter(l => head(l.no) && allGone(head(l.no))).map(l => [l.no, l.total]));
+  const goneLines = () => new Map(st.totals.filter(l => lineGone(l.no)).map(l => [l.no, l.total]));
   /** NB 给每单都留着整条线的号，所以派掉的是谁、从哪号到哪号，能直接写上，不用按单数猜。对不上就返回 false，走老办法 */
   const byNumber = (L, b) => {
     if (!b || b.loose || L.bad) return false;
@@ -391,8 +418,7 @@
   const readBoard = async () => {
     if (st.busy) return; st.note = ''; st.board = null; st.busy = T('正在看「司机」面板，先别动 NB', 'Reading the 「司机」 (drivers) panel. Do not touch NB'); draw(); const t0 = Date.now();
     try {
-      await closeSaved(); await release(); guard(); await showArea(); if (!look()) throw new Error(st.note);
-      await freshen(); if (!look()) throw new Error(st.note); // 不刷新，「司机」面板可能还是派单以前的
+      await ready(); await freshen(); if (!look()) throw new Error(st.note); // 不刷新，「司机」面板可能还是派单以前的
       await board(); finish(t0, '', true);
     } catch (e) { st.note = e.message; }
     st.busy = ''; draw();
@@ -400,10 +426,9 @@
   const board = async () => {
       st.busy = T('正在看「司机」面板，先别动 NB', 'Reading the 「司机」 (drivers) panel. Do not touch NB'); draw();
       const full = goneLines(), all = st.totals.reduce((a, l) => a + l.total, 0), sum = b => b.reduce((a, l) => a + [...l.rows, ...l.extra].reduce((s, r) => s + (r.id ? r.n : 0), 0), 0);
-      sideTab(/^司\s*机$/)?.click();
-      need(await until(() => panelList().length, 15000), T('「司机」面板没读到。过一会儿再点一次', 'Could not read the 「司机」 (drivers) panel. Try again in a moment'));
-      // 人是分批加载的：读到够数，或者连着几次不再变多
-      let n = -1, same = 0; for (let i = 0; i < 12; i++) { const m = sum(C.boardOf(panelList())); if (m === all) { n = m; break; } same = m === n ? same + 1 : 0; n = m; if (same >= 3) break; await S(1500); }
+      need(await driversIn(), T('「司机」面板没读到。过一会儿再点一次', 'Could not read the 「司机」 (drivers) panel. Try again in a moment'));
+      // NB 没说加载完，人就可能是分批来的：读到够数，或者连着几次不再变多
+      let n = -1, same = 0; for (let i = 0; i < 12; i++) { const m = sum(C.boardOf(panelList())); if (m === all || loading() === false) { n = m; break; } same = m === n ? same + 1 : 0; n = m; if (same >= 3) break; await S(1500); }
       need(n > 0, T('NB 里还没有派给任何人', 'Nothing is assigned in NB yet'));
       const b = C.boardOf(panelList(), full), whole = st.totals.filter(l => full.has(l.no)), open = b.filter(l => !full.has(l.no)), totals = st.totals.map(l => ({ ...l, full: full.has(l.no) }));
       // 整条派完的线按总数算；送掉的单已经不在谁名下了
@@ -435,7 +460,7 @@
   const putId = async id => { st.copied = await put(id); st.owe = st.copied ? '' : id; };
   const gotId = id => (st.copied ? T('号已复制', 'the ID is copied') : T(`号没复制上，自己打 ${id}`, `the ID could not be copied, type ${id}`));
   /** 出了错。页面和书签想的不一样时，另外备一份细节给人复制：只有结构和按钮的名字，没有地址、单号、人名 */
-  const labels = r => [...new Set([...r.querySelectorAll('button')].filter(vis).map(b => b.innerText.trim()).filter(x => /^[\u4e00-\u9fff]{2,8}$/.test(x)))].slice(0, 40).join(' ');
+  const labels = r => [...new Set([...r.querySelectorAll('button,[class*=-btn]')].filter(vis).map(b => b.innerText.trim()).filter(x => /^[\u4e00-\u9fff]{2,8}$/.test(x)))].slice(0, 40).join(' ');
   const SENT = () => T('已复制，发给 Lin', 'Copied. Send it to Lin'), detail = msg => {
     const keys = (o, re) => Object.keys(o || {}).filter(k => re.test(k)).join(' '), of = c => (c ? `有，${keys(c.props, /./)} | ${keys(c.vnode.props, /^on[A-Z]/)}` : '没开');
     const saved = orderPanel()?.props.storedOrders, hs = heads().filter(h => /^\s*33\d{3}/.test(h.innerText)), on = hs.find(opened)?.closest('.el-collapse-item');
@@ -518,7 +543,7 @@
     const old = root.activeElement, at = old?.matches('input:not([type=checkbox])') && [old.getAttribute('aria-label'), old.value, old.selectionStart, old.selectionEnd];
     const y = box.querySelector('.body')?.scrollTop || 0, v = views(), sum = st.totals.reduce((a, l) => a + l.total, 0), wait = v.filter(l => l.todo), good = v.filter(l => !l.todo && l.rows.length).length, plain = wait.filter(l => !l.scheduled && l.notes.length < 2 && !l.suspects.length), over = st.totals.length > 0 && !st.busy && (orderPanel() ? (st.gone = goneLines().size === st.totals.length) : st.gone || (!!st.board && st.board.lines.length > 0 && st.board.done === st.board.all));
     // 正在排一条线：只留这一条的，面板小一点，少挡 NB。别的点一下再展开
-    const on = link.shown = linked(), solo = !!here.no && here.more !== here.no, rest = over || !orderPanel() ? [] : st.totals.map(l => l.no).filter(no => no !== here.no && !(head(no) && allGone(head(no))) && !v.some(l => l.no === no && !l.todo));
+    const on = link.shown = linked(), solo = !!here.no && here.more !== here.no, rest = over || !orderPanel() ? [] : st.totals.map(l => l.no).filter(no => no !== here.no && !lineGone(no) && !v.some(l => l.no === no && !l.todo));
     box.classList.toggle('mini-box', mini);
     box.replaceChildren(el('header', { title: T('按住能拖开', 'Drag to move'), onpointerdown: drag }, el('b', {}, T('NB 排线助手', 'NB helper')), el('span', { className: 'dim' }, VER),
       el('button', { onclick: () => { en = !en; save(); draw(); } }, en ? '中文' : 'EN'), el('button', { onclick: () => { mini = !mini; draw(); } }, mini ? T('展开', 'Open') : T('收起', 'Hide'))),
@@ -556,7 +581,7 @@
     try { if (isSave(b)) capture(); if (isSave(b) || t === '应用路径') onSave(); else if (t === '结束排单并清空') savedLine(true); else if (/^(排单|应用此结果|区域框选|新建|加选)$/.test(t)) here.saved = ''; if (/^(开始排单|应用此结果|关闭)$/.test(t)) here.hush = t === '关闭' ? 0 : Date.now() + (t === '开始排单' ? 60000 : 5000); } catch { /* 下一轮再记 */ }
     if (!e.composedPath().includes(host)) for (const ms of [400, 1500]) setTimeout(() => { try { seeLine(); } catch { /* NB 正在换页面 */ } }, ms);
     if (t === '刷新') st.fresh = Date.now(); else if (/^(确认派单|确定|确定撤销)$/.test(t)) st.given = Date.now();
-    if (t === '确定' && st.job?.g && /转单/.test(b.closest('.el-dialog,.el-message-box')?.innerText || '')) { st.sent = Date.now(); setTimeout(() => { if (!st.busy) draw(); }, 0); }
+    if (/^(确定|取消|Confirm|Cancel)$/.test(t) && st.job?.g && /转单|Quick Transfer/.test(b.closest(WIN)?.innerText || '')) tapped(t, b.closest(WIN));
   }, true);
   document.addEventListener('pointerdown', e => { if (st.owe && !e.composedPath().includes(host)) navigator.clipboard?.writeText(st.owe).then(() => { st.owe = ''; st.copied = true; if (!st.busy) draw(); }, () => { /* 提示里写着让人自己打 */ }); }, true);
   // 看看有没有新版。只读两个数和一句话，不拿代码

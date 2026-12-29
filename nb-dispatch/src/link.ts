@@ -28,8 +28,9 @@ export function showNb(): void {
   nbWindow = w; w.focus();
 }
 
-export function useNbLink(card: Card, heard: Heard): LinkState {
-  const [state, setState] = useState<LinkState>('off'), peer = useRef<Window | null>(null), now = useRef({ card, heard }), key = JSON.stringify(card);
+/** 返回连上没有、那边的书签是哪一版 */
+export function useNbLink(card: Card, heard: Heard): [LinkState, string] {
+  const [state, setState] = useState<LinkState>('off'), [version, setVersion] = useState(''), peer = useRef<Window | null>(null), now = useRef({ card, heard }), key = JSON.stringify(card);
   now.current = { card, heard };
   const post = useCallback((w: Window | null, m: object) => { try { if (alive(w)) w.postMessage({ yow: 1, ...m }, NB_HOME); } catch { /* 那边刚关 */ } }, []);
 
@@ -41,7 +42,7 @@ export function useNbLink(card: Card, heard: Heard): LinkState {
       peer.current = e.source as Window; missed = 0; pages?.postMessage('on');
       // 一张一张来：上一张换好了表再收下一张，不然两张都照旧的表改，会丢一张
       flushSync(() => {
-        see(); if (m.t !== 'table') return now.current.heard.onHello(String(m.batch || ''), String(m.totals || ''));
+        see(); setVersion(String(m.v || '')); if (m.t !== 'table') return now.current.heard.onHello(String(m.batch || ''), String(m.totals || ''));
         const id = String(m.id), old = done.get(id), r = old ?? now.current.heard.onTable(String(m.text || ''), id); if (!old && !r.wait) done.set(id, r); post(peer.current, { t: 'got', id, ...r });
       });
       if (m.t === 'hi') post(peer.current, { t: 'me', ...now.current.card });
@@ -53,7 +54,7 @@ export function useNbLink(card: Card, heard: Heard): LinkState {
   }, [post]);
   // 派单表、分几段、要人点的，一变就告诉书签，不等下一次招呼
   useEffect(() => { if (state === 'on') post(peer.current, { t: 'me', ...now.current.card }); }, [key, state, post]);
-  return state;
+  return [state, version];
 }
 
 /** 网站开了两页时，一页改了，另一页跟着换，不会拿旧的盖掉新的。take 按本机存储的名字分 */

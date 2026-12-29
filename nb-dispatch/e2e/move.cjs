@@ -28,8 +28,11 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
       press: async t => { await x.ui(`button:text-is("${t}")`).first().click(); await x.wait(); },
       picks: () => nb.evaluate(() => [...nb.s.picks].sort()), ids: (no, a, b) => nb.evaluate(([n, p, q]) => nb.all.find(l => l.no === n).list.filter(o => o.stop + 1 >= p && o.stop + 1 <= q).map(o => o.id).sort(), [no, a, b]),
       did: () => nb.evaluate(() => clicks.filter(c => !/^勾 /.test(c))), clip: () => nb.evaluate(() => navigator.clipboard.readText()), st: f => nb.evaluate(f), shot: n => (shots ? nb.screenshot({ path: path.join(shots, `${n}.png`) }) : null),
-      /** 人点「转单」、填号、点「确定」 */
-      human: async (to, ms = 6000) => { await nb.locator('#app').getByRole('button', { name: '转单' }).first().click(); await nb.getByPlaceholder('请选择司机号').fill(to); await nb.locator('.el-dialog').getByRole('button', { name: '确定' }).click(); await x.run(ms); },
+      /** 人点「转单」、填号、点「确定」；NB 再问一遍，再点一次 */
+      tap: (win, name) => nb.locator('.el-dialog', { hasText: win }).getByRole('button', { name }).click(),
+      human: async (to, ms = 6000) => { await nb.locator('#app').getByRole('button', { name: '转单' }).first().click(); await nb.getByPlaceholder('请选择司机号').fill(to); await x.tap('快速转单', '确定'); await x.run(1000); await x.tap('确认转单', '确定'); await x.run(ms); },
+      /** 圈套着哪个窗口的哪个按钮，没画就是空 */
+      ring: () => nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot.querySelector('.ring'); if (r.hidden) return ''; const q = r.getBoundingClientRect(), e = document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2); return `${e.closest('.el-dialog')?.innerText.trim().slice(0, 4) ?? ''} ${e.innerText.trim()}`; }),
       owns: (no, a, b) => nb.evaluate(([n, p, q]) => [...new Set(nb.all.find(l => l.no === n).list.filter(o => o.stop + 1 >= p && o.stop + 1 <= q).map(o => nb.real.get(o.id)))], [no, a, b]),
     };
     await x.run(3000); return x;
@@ -40,7 +43,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   for (const [trial, long] of [[false, false], [false, true], [true, true]]) all.push(async () => {
     const x = await open([['33014', 1, 116, '90005'], ['33014', 117, 233, '90003'], ['33014', 234, 349, '90007']], { trial, long });
     for (const [a, re] of [[['', '30-50', '90003'], /「从谁」还没填/], [['90005', '30-50', ''], /「转给谁」还没填/], [['9000', '30-50', '90003'], /「从谁」写他的 NB 号/], [['90005', '50-30', '90003'], /写成 30-50 这样/], [['90005', '30-50', '90005'], /两个号一样/], [['90005', '130-150', '90003'], /90005 名下没有 130-150。他有的是 33014 1-116/], [['90009', '30-50', '90003'], /90009 名下没有渥太华的单/]]) { await x.go(...a); A.match(await x.panel(), re); A.deepEqual(await x.picks(), []); A.doesNotMatch(await x.panel(), /复制出错细节/); }
-    await x.go('90005', '30-50', '90003'); A.deepEqual(await x.picks(), await x.ids('33014', 30, 50)); let p = await x.panel(); A.match(p, /勾好了 90005 名下 33014 的 30-50，21 单，号已复制/); A.match(p, /司机号自己填好，选的是 90003，名字是 Test Xpress Inc/); A.match(p, /不是 21，就点「取消」/); A.equal(await x.clip(), '90003'); await x.shot(`1-ticked${trial ? 't' : ''}${long ? 'L' : ''}`);
+    await x.go('90005', '30-50', '90003'); A.deepEqual(await x.picks(), await x.ids('33014', 30, 50)); let p = await x.panel(); A.match(p, /勾好了 90005 名下 33014 的 30-50，21 单，号已复制/); A.match(p, /司机号自己填好，选的是 90003，名字是 Test Xpress Inc/); A.match(p, /NB 再问一遍，写着 21 单，就再点一次「确定」。写着别的单数，点「取消」/); A.equal(await x.clip(), '90003'); await x.shot(`1-ticked${trial ? 't' : ''}${long ? 'L' : ''}`);
     // 改主意：换成别的号，前面勾的收掉；「取消勾选」全收
     await x.go('90005', '60到62，70', '90003'); A.deepEqual(await x.picks(), [...await x.ids('33014', 60, 62), ...await x.ids('33014', 70, 70)]); A.match(await x.panel(), /60-62、70，4 单/); await x.press('取消勾选'); A.deepEqual(await x.picks(), []); A.doesNotMatch(await x.panel(), /勾好了/);
     // 人自己勾了别的：不动
@@ -78,8 +81,8 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
     const x = await open([['33014', 1, 116, '90005'], ['33018', 1, 143, '90002'], ['33020', 1, 70, '90007']]);
     const paste = (i, t) => x.nb.evaluate(([i, t]) => { const d = new DataTransfer(); d.setData('text/plain', t); document.querySelector('#nb-helper').shadowRoot.querySelectorAll('.mv input')[i].dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, [i, t]), boxes = () => x.nb.evaluate(() => [...document.querySelector('#nb-helper').shadowRoot.querySelectorAll('.mv input')].map(i => i.value));
     A.equal(await x.st(() => nb.s.tab), '区域'); await paste(1, '33014 的 30-50，从 90005 给 90003'); await x.run(4000); A.deepEqual(await boxes(), ['90005', '33014 30-50', '90003']);
-    // 点进格子就把「司机」打开，名单里有人；下面写明他有哪几号
-    A.equal(await x.st(() => nb.s.tab), '司机'); A.deepEqual(await x.nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot, i = r.querySelector('.mv input'); return [i.list?.id, [...r.querySelectorAll('datalist option')].map(o => `${o.value} ${o.label}`)]; }), ['nbh-who', ['90005 Test One，33014 1-116', '90002 Demo Two，33018 1-143', '90007 Demo Seven，33020 1-70']]);
+    // 点进格子，名单里就有人，不用切到「司机」；下面写明他有哪几号
+    A.equal(await x.st(() => nb.s.tab), '区域'); A.deepEqual(await x.nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot, i = r.querySelector('.mv input'); return [i.list?.id, [...r.querySelectorAll('datalist option')].map(o => `${o.value} ${o.label}`)]; }), ['nbh-who', ['90005 Test One，33014 1-116', '90002 Demo Two，33018 1-143', '90007 Demo Seven，33020 1-70']]);
     A.match(await x.panel(), /Test One 90005：33014 1-116，共 116 单。90003 在这个批次里还没有单，转的时候看清名字/); await x.shot('7-paste'); await x.ui('.mv input').nth(1).press('Enter'); await x.wait(); A.deepEqual(await x.picks(), await x.ids('33014', 30, 50)); await x.press('取消勾选');
     // 光标在格子里，真的按 Ctrl + V
     await x.nb.evaluate(() => navigator.clipboard.writeText('90002 7-8 90007')); await x.ui('.mv input').nth(1).click(); await x.nb.keyboard.press('Control+V'); await x.run(1500); A.deepEqual(await boxes(), ['90002', '7-8', '90007']); await x.nb.keyboard.press('Enter'); await x.wait(); A.deepEqual(await x.picks(), await x.ids('33018', 7, 8)); await x.press('取消勾选');
@@ -107,12 +110,32 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
     log('刷新和核对');
   });
 
-  // ---- 刚派的、刚转的，「司机」面板还没刷新：先刷新再说「没有」。在他家别人名下的，说在谁那里
+  // ---- 别的电脑上刚派的，这一页还没刷新：先刷新再说「没有」。在他家别人名下的，说在谁那里
   all.push(async () => {
     const x = await open([['33014', 1, 116, '90005'], ['33018', 1, 143, '90002001']]); await x.go('90005', '5', '90003'); await x.press('取消勾选');
-    await x.st(() => nb.assign('33020', 1, 70, '90021')); await x.nb.clock.fastForward(60000); await x.st(() => { clicks.length = 0; }); await x.go('90021', '30-50', '90003'); A.ok((await x.did()).includes('刷新')); A.deepEqual(await x.picks(), await x.ids('33020', 30, 50)); await x.press('取消勾选');
+    await x.st(() => nb.assign('33020', 1, 70, '90021', false)); await x.nb.clock.fastForward(60000); await x.st(() => { clicks.length = 0; }); await x.go('90021', '30-50', '90003'); A.ok((await x.did()).includes('刷新')); A.deepEqual(await x.picks(), await x.ids('33020', 30, 50)); await x.press('取消勾选');
     await x.go('90002', '30-50', '90003'); A.match(await x.panel(), /90002 名下没有渥太华的单。他家的 90002001 司机 90002001 名下有/); await x.ctx.close();
     log('没刷新的、在他家别人名下的');
+  });
+
+  // ---- NB 的「司机」一次只列 20 个人：排在后面的，自己点「加载更多」找出来。上面的过滤框里有字、把人藏起来了，就说清楚
+  all.push(async () => {
+    const x = await open(Array.from({ length: 45 }, (_, i) => ['33014', i * 5 + 1, i * 5 + 5, String(90101 + i)])), more = async () => (await x.did()).filter(c => c === '加载更多').length;
+    await x.go('90143', '212-214', '90003'); A.deepEqual(await x.picks(), await x.ids('33014', 212, 214)); A.equal(await more(), 2); await x.shot('6-more'); await x.human('90003'); A.match(await x.panel(), /✓ 33014 的 212-214，3 单，已经在 90003 名下/); await x.go('90102', '6-7', '90003'); A.equal(await more(), 2); await x.press('取消勾选');
+    await x.st(() => { nb.s.sift = '90101'; }); await x.go('90143', '211', '90003'); let p = await x.panel(); A.match(p, /「过滤司机号\/姓名」里有字，找不到他。清掉再点一次/); A.doesNotMatch(p, /复制出错细节/); A.deepEqual(await x.picks(), []); await x.st(() => { nb.s.sift = ''; }); await x.go('90143', '211', '90003'); A.deepEqual(await x.picks(), await x.ids('33014', 211, 211)); await x.ctx.close();
+    log('人多，要「加载更多」');
+  });
+
+  // ---- 点「确定」以后 NB 再问一遍「确认转单」：单数对，圈挪过去；不对，两个窗口都指「取消」
+  all.push(async () => {
+    const x = await open([['33014', 1, 116, '90005']]), up = async () => { await x.nb.locator('#app').getByRole('button', { name: '转单' }).click(); await x.run(3500); A.equal(await x.ring(), '快速转单 确定'); A.match(await x.panel(), /✓ 填好了：90003 Test Xpress Inc。\s*人对就点「确定」，NB 会再问一遍/); await x.tap('快速转单', '确定'); await x.run(1200); };
+    await x.go('90005', '30-50', '90003'); await x.st(() => { nb.s.odd = 2; }); await up(); A.match(await x.panel(), /窗口里写的是 23 单，应该是 21 单。点「取消」，再勾一次/); A.equal(await x.ring(), '确认转单 取消'); await x.shot('13-odd'); await x.tap('确认转单', '取消'); await x.run(1200); A.equal(await x.ring(), '快速转单 取消'); await x.tap('快速转单', '取消');
+    await x.st(() => { nb.s.odd = 0; }); await x.press('取消勾选'); await x.go('90005', '30-50', '90003'); await up(); let p = await x.panel(); A.match(p, /NB 再问一遍，写着 21 单，对的。点「确定」/); A.doesNotMatch(p, /正在等 NB 更新/); A.equal(await x.ring(), '确认转单 确定'); await x.shot('14-again');
+    await x.tap('确认转单', '取消'); await x.run(1200); A.match(await x.panel(), /人对就点「确定」/); A.equal(await x.ring(), '快速转单 确定'); await x.tap('快速转单', '确定'); await x.run(1200); await x.tap('确认转单', '确定'); await x.run(200); A.match(await x.panel(), /点过「确定」了，正在等 NB 更新/); await x.run(5000); p = await x.panel(); A.match(p, /✓ 33014 的 30-50，21 单，已经在 90003 名下/); A.equal(await x.ring(), ''); A.deepEqual(await x.owns('33014', 30, 50), ['90003']);
+    // NB 切成英文：头一个窗口的标题和按钮变成英文，再问一遍的那个还是中文
+    await x.st(() => { nb.s.en = true; }); await x.go('90005', '60-62', '90003'); await x.nb.locator('#app').getByRole('button', { name: '转单' }).first().click(); await x.run(3500); A.equal(await x.ring(), 'Quic Confirm'); p = await x.panel(); A.match(p, /✓ 填好了：90003 Test Xpress Inc。\s*人对就点「Confirm」，NB 会再问一遍/); A.match(p, /人对才点「Confirm」。NB 再问一遍，写着 3 单，就再点一次「确定」/); await x.shot('15-nb-english');
+    await x.tap('Quick Transfer', 'Confirm'); await x.run(1200); A.match(await x.panel(), /NB 再问一遍，写着 3 单，对的。点「确定」/); A.equal(await x.ring(), '确认转单 确定'); await x.tap('确认转单', '确定'); await x.run(5200); A.match(await x.panel(), /✓ 33014 的 60-62，3 单，已经在 90003 名下/); A.deepEqual(await x.owns('33014', 60, 62), ['90003']); await x.ctx.close();
+    log('NB 再问一遍，NB 是英文的也认得');
   });
 
   // ---- 勾选框点哪里才算，几种都试得出来；都不行就停下，给一份没有单号、人名的细节
@@ -131,7 +154,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   // ---- 派单表：合在一起派的只勾这一段；派好自动勾下一段；浏览器不让复制时，等人点 NB 再补上
   all.push(async () => {
     const x = await open([['33018', 1, 302, '90002']], { tab: '区域' }), paste = t => x.nb.evaluate(v => { const d = new DataTransfer(); d.setData('text/plain', v); document.querySelector('#nb-helper').shadowRoot.querySelector('[aria-label="粘贴派单表"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, t), jobs = () => x.nb.evaluate(() => __nbHelper.state.jobs.map(j => `${j.no} ${j.from} ${j.state}`));
-    const confirm = async id => { await x.nb.getByRole('button', { name: '分配司机' }).click(); await x.nb.getByPlaceholder('司机号').fill(id); await x.nb.getByRole('button', { name: '确认派单' }).click(); };
+    const confirm = async id => { await x.nb.locator('.bottom-bar__assign-btn').click(); await x.nb.getByPlaceholder('司机号', { exact: true }).fill(id); await x.nb.getByRole('button', { name: '确认派单' }).click(); };
     await paste('NB派单\tTHIRD202612231200\n33014\t1-116\t90008\tBen\n33014\t117-233\t90010\tCo\n33018\t1-143\t90002001\t\t90002\n33018\t144-302\t90002002\t\t90002');
     await x.ui('.job button').first().click(); await x.wait(); await confirm('90008'); await x.run(6000); A.deepEqual(await jobs(), ['33014 1 ok', '33014 117 ', '33018 1 ', '33018 144 ']); await x.ui('summary').click(); await x.run(3000); let p = await x.panel(); A.match(p, /✓ 派好了 1 段[\s\S]*33014 1-116 → 90008/); A.doesNotMatch(p, /勾好了/); // 没勾上开关，就不自己往下走
     await x.ui('.body input[type=checkbox]').check(); await x.ui('.job button').first().click(); await x.wait(); A.match(await x.panel(), /勾好了 117 单/); await x.shot('11-flow'); await x.st(() => { navigator.clipboard.writeText = t => (window.gesture ? (window.copied = t, Promise.resolve()) : Promise.reject(new Error('no'))); document.execCommand = () => false; }); await confirm('90010'); await x.run(9000); await x.wait();

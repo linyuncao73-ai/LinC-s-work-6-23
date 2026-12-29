@@ -34,8 +34,8 @@ const LINES = [
     const open = () => g.goto('http://localhost:4181/'), tap = c => g.evaluate(x => { (0, eval)(x); }, c), code = decodeURIComponent(href.slice(11)), left = () => g.evaluate(() => [document.querySelectorAll('#nb-helper').length, '__nbHelper' in window, localStorage.getItem('nb_bookmark_tried')]), btn = n => g.getByRole('button', { name: n, exact: true });
     await open(); for (let i = 0; i < 2; i++) { await tap(code); await g.getByRole('status', { name: '书签装对没有' }).getByText('✓ 书签装好了').waitFor(); A.deepEqual(await left(), [0, false, null]); if (!i) { await btn('关掉').click(); A.equal(await g.getByRole('status', { name: '书签装对没有' }).count(), 0); } }
     await shot(g, '01b-bookmark-ok'); await tap(code.replace(/VER="[^"]+"/, 'VER="12-20"')); await g.getByRole('alert').getByText('这个书签是旧的').waitFor(); A.deepEqual(await left(), [0, false, null]); await btn('关掉').click();
-    // 上一版还能用：说有新版，不催着换
-    await tap(code.replace(/VER="[^"]+"/, 'VER="12-27b"')); await g.getByRole('status', { name: '书签装对没有' }).getByText('这个书签还能用，有新版了').waitFor(); await shot(g, '01b2-bookmark-behind'); await btn('先用着').click(); await tap(code.replace(/VER="[^"]+"/, 'VER="12-20"')); await g.getByRole('alert').getByText('这个书签是旧的').waitFor();
+    // 上一版跟不上 NB 12/29 的改版，也要换
+    await tap(code.replace(/VER="[^"]+"/, 'VER="12-29b"')); await g.getByRole('alert').getByText('这个书签是旧的').waitFor(); await g.getByRole('alert').getByText('它是 12-29b，最新的是').waitFor(); await shot(g, '01b2-bookmark-old');
     // 刚装过、没验过，网站又被打开一遍：问是不是点了书签。刷新不问，验过不问，说了不是就不再问
     const asks = () => g.getByText('刚才点的是书签吗？').count(), copyCode = async () => { await btn('去重装').click(); await btn('复制书签代码').click(); await btn('已复制 ✓').waitFor(); };
     await copyCode(); A.equal(await g.evaluate(() => navigator.clipboard.readText()), href); await g.reload(); A.equal(await asks(), 0); await open(); A.equal(await asks(), 1); await shot(g, '01c-bookmark-jumped');
@@ -47,15 +47,27 @@ const LINES = [
   }
   log('装完书签当场验');
 
-  // ---- NB 页面：面板停在「司机」页签时也能自己切过去
+  // ---- NB 页面：停在「司机」那边也认得，要用到「区域」时自己切过去。12/29 以前的 NB 切走了就看不到，点一下「再找一次」
   await nb.route('http://nb.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset=utf-8><div id=app></div>' }));
-  const openNb = async fmt => { await nb.goto('http://nb.test/'); await nb.addScriptTag({ content: vue }); await nb.addScriptTag({ content: mock }); await nb.evaluate(([l, z, f]) => startMock({ lines: l, zones: z, driverFormat: f }), [LINES, zones.templates, fmt]); };
+  const openNb = async (fmt, older = false) => { await nb.goto('http://nb.test/'); await nb.addScriptTag({ content: vue }); await nb.addScriptTag({ content: mock }); await nb.evaluate(([l, z, f, o]) => startMock({ lines: l, zones: z, driverFormat: f, older: o }), [LINES, zones.templates, fmt, older]); };
   const runBookmark = () => nb.evaluate(c => { (0, eval)(decodeURIComponent(c)); }, href.slice(11));
   const ui = f => nb.locator('#nb-helper').locator(f), panel = () => nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.box').innerText);
   const click = async name => { await nb.bringToFront(); await ui(`button:text-is("${name}")`).click(); };
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'http://nb.test' });
   // http://nb.test 不是安全来源，没有 navigator.clipboard：顺带测了 execCommand 那条后路
-  await openNb('number'); await runBookmark(); A.match(await panel(), /没看到「区域」面板/); await click('再找一次'); await nb.waitForTimeout(100); await ctx.clock.runFor(3000); A.match(await panel(), /7 条线，1388 单，THIRD202612231200/);
+  const readAll = async () => { await click('读号段').catch(() => {}); for (let i = 0; i < 400; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) return; } throw new Error('读太久'); }, views = () => nb.evaluate(() => __nbHelper.views().map(l => [l.no, l.rows.map(r => `${r.from}-${r.to} ${r.driver}`), l.notes])), count = c => nb.evaluate(t => clicks.filter(x => x === t).length, c);
+  await openNb('number', true); await runBookmark(); A.match(await panel(), /没看到「区域」面板/); await click('再找一次'); await nb.waitForTimeout(100); await ctx.clock.runFor(3000); A.match(await panel(), /7 条线，1388 单，THIRD202612231200/); await readAll(); const older = await views(); A.equal(older.length, 7); A.ok((await count('查看路线')) >= 7);
+  await nb.evaluate(() => { nb.assign('33014', 1, 116, '90008'); nb.reopen(); nb.s.tab = '司机'; localStorage.clear(); }); await ctx.clock.runFor(181000); await readAll(); A.equal(await count('刷新'), 1); A.match(await panel(), /33014\s*349 单，已派 116 单/); A.equal(await nb.evaluate(() => nb.s.tab), '区域'); log('以前的 NB');
+  await openNb('number'); await nb.evaluate(() => localStorage.clear()); await runBookmark(); A.match(await panel(), /7 条线，1388 单，THIRD202612231200/); A.equal(await nb.evaluate(() => nb.s.tab), '司机');
+  // 刚打开的 NB，每条线的号都在它手里：不用一条一条点「查看路线」，只有号断了的那条才去点。min：页面上的数是几分钟前的（假时钟管不到 performance.timeOrigin，自己写上）
+  const wipe = (min = 0) => nb.evaluate(min => { const { state } = __nbHelper; state.cuts = {}; state.lines = {}; state.fresh = Date.now() - min * 60000; clicks.length = 0; }, min); await wipe();
+  await readAll(); A.deepEqual(await views(), older); A.equal(await count('查看路线'), 1); A.equal(await count('刷新'), 0);
+  // 点过「刷新」、排单没变，它手里就没有号了：一条一条点，读出来一样。NB 上面过滤掉、藏起来的线：手里有号就照样读，没有就说清楚，别的线不受影响
+  await wipe(); await nb.evaluate(() => nb.forget()); await readAll(); A.deepEqual(await views(), older); A.equal(await count('查看路线'), 7);
+  await wipe(); await nb.evaluate(() => { nb.s.hide = ['33018']; nb.reopen(); }); await readAll(); A.deepEqual(await views(), older); await wipe(); await nb.evaluate(() => nb.forget()); await readAll(); const cut = await views(); A.deepEqual(cut.filter(l => l[0] !== '33018'), older.filter(l => l[0] !== '33018')); A.match(cut.find(l => l[0] === '33018')[2].join(), /33018 不在列表里。NB 上面的「过滤路线号」里有字，就清掉再来/);
+  // 页面开了一阵子，别人在别的电脑上重排过：手里的号是旧的，不用，一条一条去问。「重读」一条线也一定去问
+  await wipe(5); await nb.evaluate(() => { nb.s.hide = []; nb.reopen(); }); await readAll(); A.deepEqual(await views(), older); A.equal(await count('查看路线'), 7);
+  await nb.evaluate(() => { nb.s.hide = []; nb.reopen(); localStorage.clear(); const { state } = __nbHelper; state.cuts = {}; state.lines = {}; clicks.length = 0; });
   await click('复制单量'); const totals = await clip(); A.match(totals.split('\n')[0], /^NB单量\tTHIRD202612231200\t书签 \S+$/); A.match(totals, /33014\t349\n33018\t302/); await shot(nb, '02-helper-volumes');
   log('复制单量');
 
@@ -87,12 +99,10 @@ const LINES = [
   A.match(await panel(), /已记下 33014、33018、33019、33025、33026 的分区/);
 
   // ---- 没做完的时候不许读
-  await nb.evaluate(() => { nb.s.session = true; clicks.length = 0; }); await click('读号段'); await ctx.clock.runFor(1000); A.match(await panel(), /NB 还在排单状态/); A.deepEqual(await nb.evaluate(() => clicks), []);
-  await nb.evaluate(() => { nb.s.session = false; nb.s.checked = ['a', 'b', 'c']; }); await click('读号段'); await ctx.clock.runFor(1000); A.match(await panel(), /勾着 3 单/); A.deepEqual(await nb.evaluate(() => clicks), []);
-  await nb.evaluate(() => { nb.s.checked = []; });
+  await nb.evaluate(() => { nb.s.checked = ['a', 'b', 'c']; clicks.length = 0; }); await click('读号段'); await ctx.clock.runFor(1000); A.match(await panel(), /勾着 3 单/); A.deepEqual(await nb.evaluate(() => clicks), []);
+  await nb.evaluate(() => { nb.s.checked = []; nb.s.session = true; }); // 锁定了就是都存好了，只是没收：替人收掉，接着读
 
   // ---- 读号段
-  const readAll = async () => { await click('读号段').catch(() => {}); for (let i = 0; i < 400; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) return; } throw new Error('读太久'); };
   await readAll(); let p = await panel(); A.match(p, /读好 6 条，1 条有问题/); A.match(p, /33030[\s\S]*号码不连续，缺 5/); A.match(p, /33020[\s\S]*切点是按位置推的/); A.match(p, /1 单地址可疑/); await shot(nb, '06-helper-ranges');
   const did = [...new Set(await nb.evaluate(() => clicks))].sort(); A.deepEqual(did, ['查看路线', '清空', '确定清空', '结束排单并清空'].filter(x => did.includes(x)).sort()); A.ok(did.includes('查看路线')); A.equal(await nb.evaluate(() => nb.s.checked.length + (nb.s.session ? 1 : 0)), 0);
   await click('复制号段表'); const ranges = await clip(); A.match(ranges, /33014\t33014-1NB\t1-116\t116\t\t/); A.match(ranges, /33018\t33018-2NB\t144-302/); A.match(ranges, /33020\t33020-1NB\t1-(6[6-9]|7[0-4])\t/); A.match(ranges, /33030\t!\t/);
@@ -125,7 +135,7 @@ const LINES = [
   await nb.bringToFront(); await site.evaluate(() => 0); await ui('[aria-label="粘贴派单表"]').click(); await nb.evaluate(() => { nb.s.checked = []; clicks.length = 0; });
   await nb.evaluate(v => { const d = new DataTransfer(); d.setData('text/plain', v); document.querySelector('#nb-helper').shadowRoot.querySelector('[aria-label="粘贴派单表"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, list);
   const tick = async (no, from) => { await ui('.job', { hasText: `${no} ${from}-` }).filter({ hasText: `${no} ${from}-` }).getByRole('button').click(); await until(idle, '勾太久'); };
-  const confirm = async id => { await nb.getByRole('button', { name: '分配司机' }).click(); await nb.getByPlaceholder('司机号').fill(id); await nb.getByRole('button', { name: '确认派单' }).click(); await ctx.clock.runFor(2600); };
+  const confirm = async id => { await nb.locator('.bottom-bar__assign-btn').click(); await nb.getByPlaceholder('司机号', { exact: true }).fill(id); await nb.getByRole('button', { name: '确认派单' }).click(); await ctx.clock.runFor(5200); };
   await tick('33014', 1); A.deepEqual(await nb.evaluate(() => [nb.s.checked.length, nb.s.checked.every(i => nb.all[0].list.find(o => o.id === i).stop < 116)]), [116, true]); A.match(await panel(), /勾好了 116 单，号已复制/); await shot(nb, '11-helper-tick');
   A.deepEqual((await nb.evaluate(() => [...new Set(clicks)])).filter(c => /分配|确认派单|刷新|重置|清除/.test(c)), []); // 书签自己不点派单
   await confirm('90008'); A.ok((await jobs()).includes('33014 1 ok')); await tick('33014', 117); await confirm('90010'); // 派完一段接着勾下一段，不用自己清
@@ -156,9 +166,9 @@ const LINES = [
   // ---- 换一台电脑核对：没有派单表，也没记下切点，NB 里全派完了。只看得到「司机」面板上每人几单
   const board = await site.evaluate(() => JSON.parse(localStorage.nb_dispatch_routes)), expect = Object.fromEntries(list.split('\n').slice(1).map(l => l.split('\t')).filter(l => !/大号$/.test(l[3])).map(l => [`${l[0]} ${l[1].split('-')[0]}`, l[2]]));
   const plan = []; for (const no of ['33014', '33018', '33019', '33020', '33025', '33026']) { let at = 1; for (const r of board.filter(r => r.routeNum.startsWith(no)).sort((a, b) => (a.routeNum < b.routeNum ? -1 : 1))) { const main = { Alawi: '90002', Chris: '90003', Parfait: '90017', Alain: '90004', Kaneza: '90001' }[r.driverGroup]; plan.push([no, at, at + r.orderVolume - 1, /^900\d{5}$/.test(r.driverId) ? r.driverId : expect[`${no} ${at}`] ?? `${main}0${10 + plan.length}`]); at += r.orderVolume; } }
-  for (const later of [true, false]) { // 派完才打开的页面；派之前就开着、一直没刷新的页面
-    await openNb('number'); await nb.evaluate(() => localStorage.clear()); await nb.evaluate(l => l.forEach(a => nb.assign(...a)), plan); await nb.evaluate(l => { if (l) nb.reopen(); nb.s.tab = '区域'; }, later); await runBookmark(); await readAll();
-    p = await panel(); A.match(p, /读好 6 条，1 条有问题/); A.doesNotMatch(p, /号段变过|没读到/); A.equal(await nb.evaluate(() => clicks.includes('刷新')), later); await click('复制号段表'); const all = await clip(); if (later) { A.match(all, /33014\t-\t1-349\t349\t\?/); A.doesNotMatch(all, /33014-1NB/); } else A.match(all, /33014-1NB\t1-116\t116\t90008/);
+  for (const [later, old] of [[true, false], [false, false], [false, true]]) { // 派完才打开的页面；派之前就开着、一直没刷新的页面，先刷新再读；以前的 NB 单子没展开，看不出派过
+    await openNb('number', old); await nb.evaluate(() => localStorage.clear()); await nb.evaluate(l => l.forEach(a => nb.assign(...a)), plan); await nb.evaluate(l => { if (l) nb.reopen(); nb.s.tab = '区域'; }, later); await runBookmark(); await readAll();
+    p = await panel(); A.match(p, /读好 6 条，1 条有问题/); A.doesNotMatch(p, /号段变过|没读到/); A.equal(await nb.evaluate(() => clicks.includes('刷新')), !old); await click('复制号段表'); const all = await clip(); if (!old) { A.match(all, /33014\t-\t1-349\t349\t\?/); A.doesNotMatch(all, /33014-1NB/); } else A.match(all, /33014-1NB\t1-116\t116\t90008/);
     await paste('#nb-table', all); t = await text(site); A.match(t, new RegExp(`NB 里派对了 ${plan.length} 段。`)); A.match(t, /做完 6 \/ 7 条/); await shot(site, '12-all-done');
   }
   await site.evaluate(r => { localStorage.nb_dispatch_routes = r; }, JSON.stringify(board)); await site.reload(); log('换一台电脑核对');
@@ -195,9 +205,9 @@ const LINES = [
   await site.getByRole('button', { name: 'English' }).click(); await site.waitForLoadState(); await nav('2 NB steps').click(); t = await text(site); const zh = t.replace(/「[^」]*」/g, '').match(/[\u4e00-\u9fff]+/g); A.deepEqual(zh?.filter(w => !/^(中文)$/.test(w)) ?? [], []); await shot(site, '16-english', { fullPage: true });
   for (const [n, id] of [['1 Drivers', '1'], ['3 Messages', '3'], ['4 Print', '4']]) { await nav(n).click(); const left = (await text(site)).replace(/「[^」]*」/g, '').match(/[\u4e00-\u9fff]+/g)?.filter(w => w !== '中文') ?? []; A.deepEqual(left, [], `英文第 ${id} 页还有中文`); }
 
-  // ---- 司机字段换几种写法，书签都认得；认不出的写 ?
+  // ---- 以前的 NB 不知道司机字段是什么格式，换几种写法，书签都认得；认不出的写 ?
   for (const [fmt, want] of [['object', /33014-1NB\t1-116\t116\t90008/], ['text', /33014-1NB\t1-116\t116\t90008/], ['internal', /33014-1NB\t1-116\t116\t\?8123/]]) {
-    await openNb(fmt); await runBookmark(); await nb.evaluate(() => nb.assign('33014', 1, 116, '90008')); await nb.evaluate(() => { __nbHelper.read('33014'); });
+    await openNb(fmt, true); await nb.evaluate(() => { nb.s.tab = '区域'; }); await runBookmark(); await nb.evaluate(() => nb.assign('33014', 1, 116, '90008')); await nb.evaluate(() => { __nbHelper.read('33014'); });
     for (let i = 0; i < 60; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) break; }
     await click('复制号段表'); A.match(await clip(), want, fmt);
   }

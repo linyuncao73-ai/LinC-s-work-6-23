@@ -1,18 +1,21 @@
   /* ---- 下一步点哪里：在 NB 的按钮上画个圈，写着「点这里」。拼进 page.js 的闭包，用它的函数和 st ----
    * 这个文件只看、只画，一下都不点。找按钮用 see，会点的那些才用 btn、press。面板收起来就不画。 ---- */
-  const see = (t, r) => btns(t, r)[0] || null, wins = () => [...document.querySelectorAll('.el-dialog,.el-message-box')].filter(vis);
-  /** 结果里「深度优先」那一张。bad：写着直线估算、不可用，是 NB 的路网正忙，这次的不能用 */
-  const best = () => { for (const b of btns('应用此结果')) { let q = b; while (q && !/总里程/.test(q.innerText)) q = q.parentElement; if (q && /^\s*深度优先/.test(q.innerText)) return { b, bad: /直线估算|不可用/.test(q.innerText) }; } return null; };
+  const see = (t, r) => btns(t, r)[0] || (EN[t] && btns(EN[t], r)[0]) || null, wins = () => [...document.querySelectorAll(WIN)].filter(vis);
+  /** 结果里「深度优先」那一张。bad：写着直线估算、不可用，是 NB 的路网正忙，这次的不能用。shut 是这个窗口的「关闭」，页面别处也有叫「关闭」的 */
+  const best = () => { for (const b of btns('应用此结果')) { let q = b; while (q && !/总里程/.test(q.innerText)) q = q.parentElement; if (q && /^\s*深度优先/.test(q.innerText)) return { b, bad: /直线估算|不可用/.test(q.innerText), shut: see('关闭', b.closest(WIN) || document) }; } return null; };
+  /** 「选择排单模式」窗口里该点哪个：停在「多区域独立排单」上就先点「单区域排单」那张，不然每区都从 1 起 */
+  const goBtn = d => see('开始排单', d) || see('确认切换并继续', d), modeBtn = d => { const card = t => [...d.querySelectorAll('button')].find(b => vis(b) && b.innerText.includes(t)); return (card('多区域独立排单')?.classList.contains('is-active') && card('单区域排单')) || goBtn(d); };
   /**
    * 正在排的这条线做到哪一步（at），该点 NB 的哪个按钮（to）。
-   * ends 起点终点没填；solve 排单、用上结果；calc NB 正在算；poor 结果不能用；zone 圈区、改名；path 一个人跑，不圈区；save 存。'' 说不准，NB 开着别的窗口
+   * ends 起点终点没填；solve 排单、用上结果；fly NB 问疑似飞单要不要排除；calc NB 正在算；poor 结果不能用；zone 圈区、改名；path 一个人跑，不圈区；save 存。'' 说不准，NB 开着别的窗口。
+   * 认窗口看它的按钮：「选择排单模式」里也写着「确认并入库」这几个字
    */
   const stage = () => {
     const { no } = here, at = (at, to = null) => ({ at, to }); if (!no || !orderPanel()) return at('');
-    const k = kOf(no), win = wins(), find = re => win.find(d => re.test(d.innerText)), sure = find(/确认并入库/), mode = find(/选择排单模式/), r = best();
-    if (sure) return at('save', see('确认并入库', sure)); if (mode) return at('solve', see('开始排单', mode));
-    if (r) { here.hush = 0; return r.bad ? at('poor', see('关闭')) : at('solve', r.b); } if (win.length) return at('');
-    if (zoneText()) { const rs = drawn(); return rs.length < k ? at('zone') : looseNow() ? at('zone', see('自动分配未分组')) : rs.some(x => !/NB$/.test(x.name)) ? at('zone') : at('save', saveBtn()); }
+    const k = kOf(no), win = wins(), has1 = t => win.map(d => see(t, d)).find(Boolean), keep1 = has1('保留全部并继续排单'), mode = win.find(goBtn), r = best();
+    if (keep1) return at('fly', keep1); if (mode) return at('solve', modeBtn(mode)); if (has1('去分配')) return at('zone', has1('去分配')); if (has1('确认并入库')) return at('save', has1('确认并入库'));
+    if (r) { here.hush = 0; return r.bad ? at('poor', r.shut) : at('solve', r.b); } if (win.length) return at('');
+    if (zoneText()) { const rs = drawn(); if (from1() && !locked()) return at('zone', see('各区域连续')); return rs.length < k ? at('zone') : looseNow() ? at('zone', see('自动分配未分组')) : rs.some(x => !/NB$/.test(x.name)) ? at('zone') : at('save', saveBtn()); }
     if (applied()) return k > 1 ? at('zone', here.own === no ? see('区域框选') : null) : at('path', see('应用路径')); if (Date.now() < here.hush) return at('calc');
     const E = endsOf(no); return (E ? spotted(E) : boxesOf().every(i => i.value.trim())) ? at('solve', see('排单')) : at('ends'); // 没有现成起点终点的线，人填了什么都算
   };
@@ -24,7 +27,7 @@
   /** 现在该点 NB 的哪里。没有就不画。名字对不上的（中介可能报错了号）、子批次号没空着的不指，让人自己看清楚 */
   const target = to => {
     if (st.bare && !(st.bare.isConnected && vis(st.bare))) st.bare = null; if (st.busy || mini) return null; const g = goal(); if (!g) return (st.bare && see('取消', st.bare)) || to || (!orderPanel() && !batchNo() ? see('选择批次') : null);
-    const q = st.job, win = wins(), more = win.find(d => /已有规划号/.test(d.innerText)), d = win.find(d => (g.move ? /快速转单/ : /确认派单/).test(d.innerText)); if (more) return see('确定', more);
+    const q = st.job, win = wins(), more = g.move ? twice() : win.find(d => /已有规划号/.test(d.innerText)), d = win.find(d => (g.move ? isTo(d) : /确认派单/.test(d.innerText))); if (more) return see(g.move && q.put === 'bad' ? '取消' : '确定', more);
     if (d) return q.put === 'bad' ? see('取消', d) : q.put === 'ok' && !q.tag && !(q.odd && g.id.length > 5) ? see(g.move ? '确定' : '确认派单', d) : null;
     if (win.length) return null; if (!g.move) return assignBar(); const h = heads().find(x => vis(x) && x.innerText.includes(q.plan)); return h ? see('转单', h.closest('.el-collapse-item')) : null;
   };
@@ -33,8 +36,9 @@
   const cross = (a, b) => b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top;
   /** 面板挡住了要点的按钮，就往旁边让：上下左右里挑挪得最少、又放得下的。按钮在窗口里，尽量把整个窗口都让出来。只让这一次，记下的位置不变 */
   const dodge = () => {
-    const b = box.getBoundingClientRect(), q = aim.getBoundingClientRect(), r = { left: q.left - 10, right: q.right + 10, top: q.top - 10, bottom: q.bottom + 36 }, win = aim.closest('.el-dialog,.el-message-box')?.getBoundingClientRect(); // 下面多留一点，写着「点这里」
-    if (!card.hidden && cross(r, card.getBoundingClientRect())) card.classList.add('low'); // 做完时中间那句话也不能盖着
+    const b = box.getBoundingClientRect(), q = aim.getBoundingClientRect(), r = { left: q.left - 10, right: q.right + 10, top: q.top - 10, bottom: q.bottom + 36 }, win = aim.closest(WIN)?.getBoundingClientRect(); // 下面多留一点，写着「点这里」
+    if (win && st.over) { st.over = null; cover(); } // 做完时中间那句话：人已经点开了下一步的窗口，就收掉
+    if (!card.hidden && cross(r, card.getBoundingClientRect())) card.classList.add('low'); // 盖着要点的按钮，就挪下去
     if (st.drag || !(cross(r, b) || (win && shown !== aim && cross(win, b)))) return;
     const far = ([x, y]) => Math.hypot(x - b.left, y - b.top), beside = a => [[a.right + 8, b.top], [a.left - 8 - b.width, b.top], [b.left, a.top - 8 - b.height], [b.left, a.bottom + 8]].filter(([x, y]) => x >= 8 && y >= 8 && x + b.width <= innerWidth - 8 && y + b.height <= innerHeight - 8).sort((p, n) => far(p) - far(n))[0];
     const to = (win && beside(win)) || (cross(r, b) && beside(r)); if (to) place([to[0], innerHeight - to[1] - b.height]);

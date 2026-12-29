@@ -34,8 +34,8 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
   const ends = endsOf(line), zones = zonesOf(line), confirmed = isConfirmed(line), out: Item[] = [];
   const setup = (label: string, text: string, hint: string) => { const key = `${label}|${text}|${line.total}`; out.push({ label, text, hint, setup: true, key, done: confirmed || clicked.has(key) }); };
   if (ends) {
-    setup(t('起点', 'Start'), point(ends.start), t(`在 NB 勾上 ${line.base}，粘到「起点」。`, `In NB tick ${line.base} and paste into 「起点」 (start).`));
-    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，点「排单」，选「单区域排单」→「开始排单」。弹出几种结果时，点「深度优先」那个的「应用此结果」。`, `Paste into 「终点」 (end). Press 「排单」 (schedule), choose 「单区域排单」 → 「开始排单」. When the results pop up, press 「应用此结果」 (apply) on the 「深度优先」 one.`)
+    setup(t('起点', 'Start'), point(ends.start), t(`在 NB 的书签面板上点 ${line.base}：整条线勾好，起点、终点都填好。NB 那两格不能粘贴，自己填就点它旁边的「地图选点」，再点地图上这个位置。`, `Press ${line.base} in the bookmark panel in NB. It ticks the line and fills in both start and end. You cannot paste into those two boxes in NB. To set one by hand, press 「地图选点」 (pick on map) next to it and click this spot on the map.`));
+    setup(t('终点', 'End'), point(ends.end), t(`起点、终点都有了，点「排单」，选「单区域排单」→「开始排单」。弹出几种结果时，点「深度优先」那个的「应用此结果」。`, `With both start and end filled in, press 「排单」 (schedule), choose 「单区域排单」 → 「开始排单」. When the results pop up, press 「应用此结果」 (apply) on the 「深度优先」 one.`)
       + (zones.length > 1 ? '' : t('再点「应用路径」，出现「已入库」后，点「结束排单并清空」→「确定清空」，做下一条线。', ' Then press 「应用路径」. After 「已入库」 (saved), press 「结束排单并清空」 → 「确定清空」 and go to the next line.')));
   }
   if (zones.length > 1) zones.forEach((z, i) => setup(t(`第 ${z.zone} 区的名字`, `Zone ${z.zone} name`), z.name,

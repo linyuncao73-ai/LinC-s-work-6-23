@@ -2,7 +2,7 @@
    * 书签只勾，「转单」「确定」由人点。两处用：派单表里挂在中介大号上的一段，转给他家报的司机；
    * 「转几单给别人」，一个司机把自己的 30-50 给另一个人，或者整条转走。
    * 勾完一定对一遍：NB 里勾着的要正好是这几单，多一单少一单都不算勾好。转完再看这几单到了谁名下。
-   * 真 NB 上只试过「全选」一整段（2026-12-27）。单独勾一单、只转一部分，都只在模拟页上测过。 ---- */
+   * 真 NB 上点过的只有「全选」一整段（2026-12-27）。单独勾一单、只转一部分，照 NB 的程序对过（2026-12-29），没在真 NB 上点过。 ---- */
   const panelList = () => findPart('DriverPanel')?.props.driversBySubBatch || [];
   const nameOf = id => String(panelList().find(d => String(d.driverNum) === id)?.name || '').replace(/[\u200b-\u2060]/g, '').trim();
   /** 页面和想的不一样，不是人填错了：面板上多一个「复制出错细节」 */
@@ -14,18 +14,23 @@
   const openPanel = async (id, force) => {
     const say = st.busy, age = Math.floor((Date.now() - st.fresh) / 60000);
     if (force || age >= 5) { if (!force) { st.busy = T(`NB 上的数是 ${age} 分钟前的，先刷新，别动 NB`, `NB data is ${age} minutes old. Refreshing first. Do not touch NB`); foot(); } await showArea(); look(); await freshen(); st.busy = say; foot(); }
-    if (!findPart('DriverPanel')) { sideTab(/^司\s*机$/)?.click(); await S(800); }
+    if (!shows('DriverPanel')) { sideTab(/^司\s*机$/)?.click(); await until(() => shows('DriverPanel'), 5000); await S(500); }
     need(await until(() => panelList().length, 15000), T('「司机」面板没读到。过一会儿再点一次', 'Could not read the 「司机」 (drivers) panel. Try again in a moment'));
-    // 人是分批加载的：单数连着几次不变才算全了，要找的人还没出来就多等一会儿
+    // NB 没说加载完，人就可能是分批来的：单数连着几次不变才算全了，要找的人还没出来就多等一会儿
     const all = () => panelList().reduce((n, d) => n + C.plansOf(d).reduce((a, p) => a + (p.customerOrders || []).length, 0), 0);
-    for (let i = 0, was = -1, same = 0; i < 40; i++) { const n = all(); same = n === was ? same + 1 : 0; was = n; if (same >= (nameOf(id) ? 3 : 8)) break; await S(500); }
+    for (let i = 0, was = -1, same = 0; i < 40; i++) { const n = all(); same = n === was ? same + 1 : 0; was = n; if (loading() === false || same >= (nameOf(id) ? 3 : 8)) break; await S(500); }
   };
   /** 在「司机」面板里找。没找到，而上次刷新过了半分钟，就刷新一次再找：刚派的、刚转的，不刷新看不到 */
   const seek = async (id, find) => { await openPanel(id); let r = find(); if (!r && Date.now() - st.fresh > 30000) { await openPanel(id, true); r = find(); } return r; };
-  /** 展开到一个规划号，返回它的那一块 */
+  /** 展开到一个规划号，返回它的那一块。NB 一次只列 20 个人，后面的点「加载更多」才出来 */
   const openPlan = async (id, plan) => {
     const by = [...document.querySelectorAll('label')].find(e => /按子批次/.test(e.innerText) && vis(e) && !e.classList.contains('is-checked')); if (by) { by.click(); await S(800); }
-    let h; for (const re of [/^\s*YOWSBT/, new RegExp(`\\(${id}\\)`), new RegExp(plan)]) { h = need(await until(() => heads().find(x => vis(x) && re.test(x.innerText)), 6000), MISS()); if (!opened(h)) { h.click(); await S(900); } }
+    const sifted = [...document.querySelectorAll('input')].some(i => /过滤司机号/.test(i.placeholder) && i.value.trim() && vis(i));
+    let h; for (const re of [/^\s*YOWSBT/, new RegExp(`\\(${id}\\)`), new RegExp(plan)]) {
+      const up = h?.closest('.el-collapse-item'), find = () => heads().find(x => vis(x) && re.test(x.innerText)), more = () => { if (up) btn('加载更多', up)?.click(); };
+      h = need(await until(() => find() || more(), sifted ? 1500 : 6000), sifted ? T('「司机」上面的「过滤司机号/姓名」里有字，找不到他。清掉再点一次', 'The driver is hidden: 「过滤司机号/姓名」 (the driver filter) in NB has text in it. Clear it and try again') : MISS());
+      if (!opened(h)) { h.click(); await S(900); }
+    }
     h.scrollIntoView({ block: 'start' }); return h.closest('.el-collapse-item');
   };
 
@@ -33,7 +38,7 @@
   const keyOf = o => String(o.entrustedOrderNumber), ticks = () => [...(findPart('DriverPanel')?.props.checkedOrderIds || [])].map(String), isOn = (on, o) => on.includes(keyOf(o)) || on.includes(String(o.id));
   /**
    * 整段用「全选」。只要几单就一张一张卡片勾：卡片上有系统单号，前面有勾选框。单子多时 NB 可能只画看得见的，边滚边勾。
-   * 怎么点才算数没在真 NB 上试过：先点勾选框，没反应点里面的小方块，再没反应点整张卡片。头一单试出来，后面照着点。
+   * 照 NB 的程序，点勾选框就算数。没反应再点里面的小方块、整张卡片：头一单试出来，后面照着点。
    */
   const tickIn = async (box, all, want) => {
     const byId = new Map(all.map(o => [keyOf(o), o])), wish = new Set(want.map(keyOf)), seen = new Set(); let how = 0, done = 0, first = null;
@@ -80,6 +85,17 @@
     st.sent = 0; st.job = { ...job, g: { id, to, no: hit.no, n: hit.want.length, w: range(hit) + (hit.nums.length > 4 ? T(' 里', ' (part)') : ''), name: nameOf(to), ids: hit.want.map(keyOf), rest: hit.all.filter(o => !hit.want.includes(o)).map(keyOf), ...more } };
   };
 
+  /** 点了转单窗口的「确定」，NB 会再问一遍「确认转单」：几单、从谁转给谁（2026-12-29 起）。在这个窗口里点「确定」才真的转 */
+  const twice = () => wins().find(d => /确定转单/.test(d.innerText)) || null, twiceN = d => +(d.innerText.match(/(\d+)\s*单将从/) || [])[1] || 0;
+  /** 人在转单的窗口里点了「确定」「取消」。没再问一遍的，点一次就算转了 */
+  const tapped = (t, win) => {
+    const q = st.job, yes = /^(确定|Confirm)$/.test(t), sure = /确定转单/.test(win.innerText); if (yes && sure) st.sent = Date.now();
+    setTimeout(() => {
+      const d = q === st.job && twice(), n = d ? twiceN(d) : 0; if (yes && !sure && !d) st.sent = Date.now();
+      if (n && n !== q.g.n) Object.assign(q, { put: 'bad', why: T(`窗口里写的是 ${n} 单，应该是 ${q.g.n} 单。点「取消」，再勾一次`, `The window says ${n} orders, but it should be ${q.g.n}. Press 「取消」, then tick again`) }); if (!st.busy) draw();
+    }, sure ? 0 : 600);
+  };
+
   /* ---- 看结果 ---- */
   /** 勾的那几单现在在谁名下：'' 还没动，或者看不全；ok 都到了要给的人；bad 去了别处，或者没勾的也跟着去了 */
   const landed = g => {
@@ -105,7 +121,7 @@
   const pickMove = async job => {
     st.note = st.diag = ''; st.busy = T(`正在找 ${job.main} 名下 ${job.no} 的 ${job.from}-${job.to}，先别动 NB`, `Finding ${job.no} ${job.from}-${job.to} under ${job.main}. Do not touch NB`); draw();
     try {
-      await putId(job.id); await release(); guard();
+      await putId(job.id); await closeSaved(); await release(); guard();
       need(!st.jobBatch || !batchNo() || st.jobBatch === batchNo(), T(`派单表是 ${st.jobBatch} 的，NB 现在开着 ${batchNo()}`, `The list is for ${st.jobBatch}, but NB shows ${batchNo()}`));
       const n = job.to - job.from + 1, find = id => C.spanOf(panelList(), id, { no: job.no, spans: [[job.from, job.to]] }).filter(p => p.want.length === n && !p.dup.length), hit = await seek(job.main, () => { const full = find(job.main); return full.find(p => p.all.length === n) || (full.length === 1 && full[0]); });
       if (!hit) { if (find(job.id).length) { job.state = 'ok'; job.got = job.id; throw new Error(T('这段已经在他名下了', 'They already have these orders')); } throw new Error(T(`${job.main} 名下没有完整的 ${job.no} ${job.from}-${job.to}，可能已经转过。先「读派单结果」`, `${job.main} does not have all of ${job.no} ${job.from}-${job.to}. It may be transferred already. Read the assignments first`) + (linked() ? '' : T('，贴回网站', ' and paste them on the site'))); }
@@ -134,7 +150,7 @@
       const want = opt || need(C.parseWant(m.span), T('「哪几号」写成 30-50 这样，几段用逗号隔开。整条都转写「全部」', 'Write the numbers like 30-50. Use commas between ranges, or "all" for the whole route'));
       need(idOf(m.id) !== idOf(m.to) || !idOf(m.id), T('两个号一样', 'Both IDs are the same'));
       st.busy = T('正在找这几单，先别动 NB', 'Finding these orders. Do not touch NB'); draw();
-      const early = /^\d+$/.test(m.to.trim()) && m.to; if (early) await putId(early); await release(); guard(); m.state = ''; m.ask = null; if (!opt) m.left = null;
+      const early = /^\d+$/.test(m.to.trim()) && m.to; if (early) await putId(early); await closeSaved(); await release(); guard(); m.state = ''; m.ask = null; if (!opt) m.left = null;
       let r = null; await seek(idOf(m.id), () => { r = idOf(m.id) && C.chooseMove(panelList(), idOf(m.id), want); return r && r.ask !== 'none' && r.ask !== 'miss'; });
       const id = who('id'), to = who('to'); need(id !== to, T('两个号一样', 'Both IDs are the same')); if (!early) await putId(to);
       const w = wantText(want), own = (r.parts || []).slice(0, 6).map(p => `${p.no} ${p.lo}-${p.hi}`).join(T('、', ', ')), kin = r.kin?.length ? r.kin.map(k => `${k} ${nameOf(k)}`.trim()).join(T('、', ', ')) : '', near = kin && T(`。他家的 ${kin} 名下有`, `. ${kin} from the same broker has them`);
@@ -159,9 +175,9 @@
   };
   /** 勾好以后人要点的几步。派单表里的转单、转几单都用它 */
   const moveSteps = (g, name) => [
-    el('ol', {}, el('li', {}, T('点这个规划号上面的「转单」。旁边的「撤销」别点，点了这段就没人派了。', 'Press 「转单」 above this plan. Do not press 「撤销」 next to it: that takes the orders away from everyone.')),
+    twice() && putText() ? el('p', {}, putText()) : el('ol', {}, el('li', {}, T('点这个规划号上面的「转单」。旁边的「撤销」别点，点了这段就没人派了。', 'Press 「转单」 above this plan. Do not press 「撤销」 next to it: that takes the orders away from everyone.')),
       el('li', {}, putText() || T(`司机号自己填好，选的是 ${g.to}，${name}。`, `The driver fills in by itself: ${g.to}. ${name}.`)),
-      el('li', {}, T(`对了才点「确定」。窗口里要是写着别的单数，不是 ${g.n}，就点「取消」。`, `Press 「确定」 only if it is right. If the window shows a count other than ${g.n}, press 「取消」.`))),
+      el('li', {}, T(`人对才点「${nbWord('确定')}」。NB 再问一遍，写着 ${g.n} 单，就再点一次「确定」。写着别的单数，点「取消」。`, `Press 「${nbWord('确定')}」 only if it is the right person. NB asks again: if it says ${g.n} orders, press 「确定」${nbWord('确定') === '确定' ? ' once more' : ''}. If it shows another count, press 「取消」.`))),
     st.sent > 0 && el('p', {}, T('点过「确定」了，正在等 NB 更新。过几秒还没打勾，就点「核对」。', 'You pressed 「确定」. Waiting for NB to update. If there is no tick mark after a few seconds, press "Check".')),
     el('div', { className: 'bar' }, st.sent > 0 && el('button', { className: 'main', disabled: !!st.busy, onclick: recheck }, T('核对', 'Check')), el('button', { disabled: !!st.busy, onclick: untick }, T('取消勾选', 'Untick')))];
   const untick = async () => { if (st.busy) return; st.busy = T('正在取消', 'Unticking'); draw(); try { await release(); } catch (e) { fail(e); } st.busy = ''; draw(); };

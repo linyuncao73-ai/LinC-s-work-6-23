@@ -15,13 +15,13 @@
   /** 看过它的哪一版切点。书签后来自己记的、人手改的更新；它又重排过，切点变了，才再用它的 */
   const seen = () => store().side?.[st.sub] || {};
   const noted = no => { const l = claude()[no]; if (l) try { localStorage.setItem(KEY, JSON.stringify({ ...store(), side: { [st.sub]: { ...seen(), [no]: cutText(l.map(r => r.cut)) } } })); } catch { /* 存不了，下次再用一遍它的 */ } };
-  /** 动 NB 之前。它排完，最后一条线会留在排单状态：确定都存好了就替它收掉，不确定就问，有没存的不碰 */
+  /** 动 NB 之前。它排完，最后一条线会留在排单状态：NB 说锁定了，或者确定都存好了，就替它收掉；不确定就问，有没存的不碰 */
   const afterClaude = async () => {
     if (running()) throw new Error(WAIT());
     if (!window.NB || st.job || popup() || !orderPanel() || !(picked() || btn('结束排单并清空') || btn('退出框选'))) return;
     const on = [...props().checkedOrderIds], z = zonesOnScreen(), open = zoneText(); if (!on.every(i => has(props().storedOrders, i))) return;
-    const same = open ? !!z && cutText(z.cuts) === cutText((claude()[z.no] || []).map(r => r.cut)) : !on.length;
-    if (!same && (open || !confirm(T(`NB 还停在排单状态。勾着的 ${on.length} 单都存好了，看着是 Claude 排完留下的。\n点「确定」，书签替你收掉，接着往下做。自己正在改这条线，就点「取消」。`, `NB is still in scheduling mode. All ${on.length} ticked orders are saved, so this looks left over from Claude.\nPress OK to let the bookmark close it and go on. If you are changing this line yourself, press Cancel.`)))) return;
+    const same = locked() || (open ? !!z && cutText(z.cuts) === cutText((claude()[z.no] || []).map(r => r.cut)) : !on.length);
+    if (!same && (open || !confirm(T(`NB 里勾着 ${on.length} 单，都存好了，看着是 Claude 排完留下的。\n点「确定」，书签替你收掉，接着往下做。自己正在弄这条线，就点「取消」。`, `${on.length} orders are ticked in NB. All are saved, so this looks left over from Claude.\nPress OK to let the bookmark clear them and go on. If you are working on this line yourself, press Cancel.`)))) return;
     await tidy();
   };
   /** 它自动圈完以后，有没有人在 NB 里改过圈：照同一套算法再分一次，看现在的号是不是还按那几区排。圈边上差几单不算 */
@@ -78,7 +78,7 @@
   const note = s => { au.log.push(`${Math.round((Date.now() - au.t0) / 1000)}s ${s}`); if (au.log.length > 60) au.log.splice(0, 10); };
   const report = (m, no) => { try { return tellAll(m, no); } catch (e) { return `NB 自动排线的问题　书签 ${VER}\n${no || ''} ${m}\n报告没写全：${e.message}`; } };
   const tellAll = (m, no) => {
-    const talk = [...document.querySelectorAll('.el-message-box,.el-dialog,.el-message,.el-notification')].filter(e => vis(e) && (!e.matches('.el-dialog') || /总里程|清除|撤销|区域/.test(e.innerText))).map(e => e.innerText.replace(/\s+/g, ' ')).join('|');
+    const talk = [...document.querySelectorAll(`${WIN},.el-message,.el-notification`)].filter(e => vis(e) && (!e.matches('.el-dialog') || /总里程|清除|撤销|区域/.test(e.innerText))).map(e => e.innerText.replace(/\s+/g, ' ')).join('|');
     const mask = s => s.replace(/\S*\d{6,}\S*/g, '#'), cut = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s), get1 = f => { try { return f(); } catch (e) { return `读不了：${e.message}`; } }, names = new Set();
     eachPart(c => { const n = c.type.__name || c.type.name; if (n && !/^El[A-Z]|Transition|^Base|^Router/.test(n)) names.add(n); });
     const v = no && au.view[no], shown = [...document.querySelectorAll('button')].filter(vis).map(b => b.innerText.trim().replace(/\s+/g, ' ') + (b.disabled ? '(灰)' : '')).filter(t => /[\u4e00-\u9fff]/.test(t) && t.length < 18);
@@ -108,8 +108,8 @@
 
   const autoLine = async (no, redo, step) => {
     step(T('打开', 'opening'));
-    if (allGone(need(head(no), T(no + ' 不在列表里', no + ' is not in the list')))) stopLine(T('整条都派完了，没动', 'Every order is assigned. Not touched'), { skip: true });
-    await openAll(no); let v = snap(no); const boxOf = () => head(no).closest('.el-collapse-item');
+    if (lineGone(no)) stopLine(T('整条都派完了，没动', 'Every order is assigned. Not touched'), { skip: true });
+    await openAll(no); let v = snap(no); const boxOf = () => lineHead(no).closest('.el-collapse-item');
     if (v.given) stopLine(T('已经有司机了，没动', 'Drivers are already assigned. Not touched'), { skip: true });
     if ((v.old || v.virtual) && !redo) stopLine(v.old ? T(`已经排过 ${v.old} 单，没动`, `${v.old} orders are already scheduled. Not touched`) : T(`有 ${v.virtual} 条虚拟路线，没动`, `${v.virtual} virtual routes. Not touched`), { skip: true, redo: true });
     if (v.old) {
@@ -127,7 +127,7 @@
     // 勾上整条线，先不排的去掉，定起点终点
     step(T('勾单，定起点终点', 'ticking orders, setting start and end')); v = snap(no); const p = planOf(no), k = p.k, os = p.use, pts = os.map(o => o.coord), ids = new Set(os.map(o => o.id));
     if (!k || os.length < k || p.counts.some(n => !n)) stopLine(T('单子太少，分不了这么多段。少分一段再排', 'Too few orders for this many zones. Use fewer zones'), { skip: true });
-    need(head(no).querySelector('.el-checkbox'), T('线路前面没有勾选框', 'No tick box on the line')).click(); await till(() => picked() === orders(no).length, 8000); need(picked(), T('没勾上整条线', 'Could not tick the whole line'));
+    need(lineHead(no).querySelector('.el-checkbox'), T('线路前面没有勾选框', 'No tick box on the line')).click(); await till(() => picked() === orders(no).length, 8000); need(picked(), T('没勾上整条线', 'Could not tick the whole line'));
     const isOn = id => [...props().checkedOrderIds].includes(id);
     for (const o of orders(no)) if (isOn(o.id) !== ids.has(o.id)) { orderPanel().vnode.props.onToggleOrder(o.id, o.coord); await Z(700); }
     await till(() => picked() === os.length, 3000); need(picked() === os.length, T(`应该勾 ${os.length} 单，NB 里是 ${picked()} 单`, `Expected ${os.length} ticked orders, NB shows ${picked()}`)); await Z(600);
@@ -136,13 +136,15 @@
     let far = 0;
     for (let i = 0; !far; i++) {
       step(T('NB 在算路线', 'NB is working out the route')); await press('排单');
-      const mode = await till(() => [...document.querySelectorAll('.el-dialog')].find(e => vis(e) && /选择排单模式|总里程/.test(e.innerText)), 15000, T('排单的窗口没出来', 'The schedule window did not open')); if (/选择排单模式/.test(mode.innerText)) { await Z(500); await press('开始排单', mode); }
+      // 不该排的已经去掉勾了，NB 再说有疑似飞单，也照排
+      const open = () => wins().find(d => goBtn(d) || /总里程/.test(d.innerText)), late = T('排单的窗口没出来', 'The schedule window did not open'), fly = await till(() => see('保留全部并继续排单') || open(), 15000, late); if (fly.tagName === 'BUTTON') { note('疑似飞单，照排'); fly.click(); }
+      const mode = await till(open, 15000, late); if (goBtn(mode)) { await Z(500); if (modeBtn(mode) !== goBtn(mode)) { modeBtn(mode).click(); await Z(300); } goBtn(mode).click(); }
       await till(() => btns('应用此结果').length >= 5, 60000, T('NB 没算出路线', 'NB gave no route')); await Z(1200);
-      const cards = btns('应用此结果').map(b => { let q = b; while (q && !/总里程/.test(q.innerText)) q = q.parentElement; return q ? q.innerText.replace(/\s+/g, ' ') : ''; }), kms = cards.map(c => +(c.match(/总里程 ([\d.]+) km/) || [])[1] || Infinity); note(`里程 ${kms.join('/')}`);
+      const cards = btns('应用此结果').map(b => { let q = b; while (q && !/总里程/.test(q.innerText)) q = q.parentElement; return q ? q.innerText.replace(/\s+/g, ' ') : ''; }), kms = cards.map(c => +(c.match(/总里程\s*([\d.]+)\s*km/) || [])[1] || Infinity); note(`里程 ${kms.join('/')}`);
       const best = cards.findIndex(c => /^\s*深度优先/.test(c)); need(best >= 0, T('结果里没有「深度优先」', 'No 「深度优先」 in the results'));
       if (!/直线估算|不可用/.test(cards[best])) { need(kms[best] < Infinity, T('没读到里程', 'Could not read the distance')); btns('应用此结果')[best].click(); far = kms[best]; await Z(2000); break; }
       if (i === 3) stopLine(T('NB 的路网现在用不了，过一会儿再排', 'The NB road network is down. Try again later'), { last: true });
-      step(T('NB 路网忙，等 20 秒再试', 'NB road network is busy, trying again in 20 seconds')); btns('关闭')[0]?.click(); await Z(20000);
+      step(T('NB 路网忙，等 20 秒再试', 'NB road network is busy, trying again in 20 seconds')); btn('关闭', btn('应用此结果')?.closest(WIN) || document)?.click(); await Z(20000);
     }
 
     try { await encircle(no, p, os, step, note); await nameZones(no, step, Z); } catch (e) { if (!st.stop) e.message += T('。没存', '. Nothing was saved'); throw e; }
@@ -174,7 +176,7 @@
     let lock = null;
     try {
       need(!au.other, T('这个页面还开着另一个书签。先刷新 NB 页面，再点这个试用书签', 'Another bookmark is open on this page. Reload the NB page, then click this trial bookmark'));
-      await release(); guard(); await showArea(); guard(); if (!look()) throw new Error(st.note);
+      await ready();
       if (au.sub !== st.sub) Object.assign(au, { sub: st.sub, view: {}, rows: {}, keep: new Set(), show: '', ok: false }); // 换批次了
       await loadMap(); lock = await navigator.wakeLock?.request('screen').catch(() => null); await f();
     } catch (e) { st.note = e.message; if (!st.stop && !running()) au.report = report(e.message); }
@@ -185,7 +187,7 @@
   const preview = nos => work(async () => {
     for (const [i, no] of nos.entries()) {
       tell(no, i, nos.length, `正在看 ${no}（${i + 1}/${nos.length}）`, `Looking at ${no} (${i + 1}/${nos.length})`); note(no);
-      try { if (allGone(need(head(no), T(no + ' 不在列表里', no + ' is not in the list')))) au.view[no] = { done: true }; else { await openAll(no); snap(no); } } catch (e) { if (st.stop) break; if (running()) throw e; au.view[no] = { err: e.message }; au.report = report(e.message, no); }
+      try { if (lineGone(no)) au.view[no] = { done: true }; else { await openAll(no); snap(no); } } catch (e) { if (st.stop) break; if (running()) throw e; au.view[no] = { err: e.message }; au.report = report(e.message, no); }
     }
     const h = heads().find(x => /^\s*33\d{3}/.test(x.innerText) && opened(x)); if (h) h.click();
     if (st.stop) st.note = T('停了', 'Stopped');

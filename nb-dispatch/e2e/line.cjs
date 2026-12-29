@@ -28,10 +28,11 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
       /** 画着圈的是哪个按钮，圈有没有套住它。没画圈就是空的 */
       ring: () => nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot.querySelector('.ring'); if (r.hidden) return ''; const q = r.getBoundingClientRect(), e = document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2), p = e.getBoundingClientRect(); return p.x >= q.x && p.right <= q.right && p.y >= q.y && p.bottom <= q.bottom ? e.innerText.trim() : `没套住 ${e.tagName} ${e.innerText?.slice(0, 20)}`; }),
       /** 照着圈点：真的用鼠标点圈的中间，点到的要是 t */
-      follow: async (t, ms = 700) => { await ctx.clock.runFor(500); A.equal(await x.ring(), t, `圈的不是「${t}」\n${await x.here()}`); const q = await nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot.querySelector('.ring').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }); await nb.mouse.click(...q); await ctx.clock.runFor(ms); },
+      follow: async (t, ms = 700) => { await ctx.clock.runFor(500); (t instanceof RegExp ? A.match : A.equal)(await x.ring(), t, `圈的不是「${t}」\n${await x.here()}`); const q = await nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot.querySelector('.ring').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }); await nb.mouse.click(...q); await ctx.clock.runFor(ms); },
       /** 人自己点 NB 的按钮，不管有没有圈 */
       tap: async (t, ms = 700) => { await nb.evaluate(t => { const all = [...document.querySelectorAll('button')].filter(b => b.innerText.trim() === t && !b.disabled && b.getClientRects().length); const b = all.find(b => b.closest('.el-message-box')) || all[0]; if (!b) throw new Error('没有 ' + t); b.click(); }, t); await ctx.clock.runFor(ms); },
-      st: () => nb.evaluate(() => ({ n: nb.s.checked.length, session: nb.s.session, draw: nb.s.draw && nb.s.draw.zones.map(z => z.name), from: [...nb.s.from], polys: polys.length })), did: () => nb.evaluate(() => [...new Set(clicks)].filter(c => !c.startsWith('勾 '))), clear: () => nb.evaluate(() => { clicks.length = 0; }), lines: () => nb.evaluate(() => Object.fromEntries(__nbHelper.views().map(l => [l.no, l.rows.map(r => `${r.from}-${r.to}`).join(' ') + (l.notes.length ? ' !' + l.notes.join() : '')]))),
+      /** session：用了结果、还没存，或者存好锁着，都算还在排 */
+      st: () => nb.evaluate(() => ({ n: nb.s.checked.length, session: nb.s.session || nb.s.route, draw: nb.s.draw && nb.s.draw.zones.map(z => z.name), from: [...nb.s.from], polys: polys.length })), did: () => nb.evaluate(() => [...new Set(clicks)].filter(c => !c.startsWith('勾 '))), clear: () => nb.evaluate(() => { clicks.length = 0; }), lines: () => nb.evaluate(() => Object.fromEntries(__nbHelper.views().map(l => [l.no, l.rows.map(r => `${r.from}-${r.to}`).join(' ') + (l.notes.length ? ' !' + l.notes.join() : '')]))),
       /** NB 里现在圈着几个区。不对就把面板上写的一起打出来 */
       zones: async n => A.equal((await x.st()).draw?.length ?? 0, n, `圈的区数不对\n${await x.panel()}\n${await nb.evaluate(() => __nbHelper.state.diag)}`),
       /** 圈出来的每一区，和照分区图该有的差几单 */
@@ -95,19 +96,39 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
     },
     // ---- 路网忙：写着「直线估算」，指着「关闭」，不让用。面板挡住要点的按钮，自己让开，记下的位置不变。收起来就不画圈
     async ctx => {
-      const x = await night(ctx, 'poor', { set: () => { nb.s.slow = 1; }, pos: [330, 560] }), at = () => x.nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot.querySelector('.box').getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom]; }), before = await at();
+      const x = await night(ctx, 'poor', { set: () => { nb.s.slow = 1; nb.s.geo = true; }, pos: [330, 560] }), at = () => x.nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot.querySelector('.box').getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom]; }), before = await at();
       const hit = await x.nb.evaluate(() => { const r = [...document.querySelectorAll('button')].find(b => b.innerText === '排单').getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom]; }), over = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]; A.ok(over(before, hit), `这个位置没挡住「排单」 ${before} ${hit}`);
       await x.press('33014'); await x.run(500); A.equal(over(await at(), hit), false); A.equal(await x.ring(), '排单'); await x.shot('1-dodge'); A.deepEqual(await x.nb.evaluate(() => JSON.parse(localStorage.nbh_v1).pos), [330, 560]);
-      await x.follow('排单'); await x.follow('开始排单', 1700); await x.run(500); A.equal(await x.ring(), '关闭'); A.match(await x.here(), /写着「直线估算」：NB 的路网正忙，这次的不能用。点「关闭」，等 20 秒再点「排单」/); await x.shot('2-poor'); await x.follow('关闭'); await x.solve(); A.match(await x.here(), /✓\s+路线排好了/);
+      await x.follow('排单'); await x.follow('开始排单', 1700); await x.run(500); A.equal(await x.ring(), '关闭'); A.match(await x.here(), /写着「直线估算」：NB 的路网正忙，这次的不能用。点「关闭」，等 20 秒再点「排单」/); await x.shot('2-poor'); await x.follow('关闭'); A.deepEqual(await x.nb.evaluate(() => [nb.s.cards, nb.s.geo]), [null, true]); /* 页面上另一个提示也有「关闭」，指的不是它 */ await x.solve(); A.match(await x.here(), /✓\s+路线排好了/);
       await x.press('圈好 3 个区'); await x.run(500); A.equal(await x.ring(), SAVE); await x.press('收起'); await x.run(500); A.equal(await x.ring(), ''); await x.press('展开'); await x.run(500); A.equal(await x.ring(), SAVE); await x.follow(SAVE); await x.follow('再检查一下').catch(() => {}); A.equal(await x.ring(), SAVE); await x.nb.close(); log('路网忙、让开');
     },
     // ---- 没存就点下一条：不动它，说清楚。书签勾了、人什么都没排，点别的线就换过去
     async ctx => {
       const x = await night(ctx, 'unsaved'); await x.press('33014'); A.doesNotMatch(await x.panel(), /派司机|读号段/); await x.press('别的功能'); A.match(await x.panel(), /派司机/); await x.press('33018'); let s = await x.st(); A.equal(s.n, 302); near(s.from, '33018', 2);
-      await x.solve(); await x.clear(); await x.press('别的功能'); await x.press('33014'); A.match(await x.panel(), /NB 还在排单状态/); s = await x.st(); A.deepEqual([s.n, s.session], [302, true]); A.deepEqual(await x.did(), []);
-      await x.zone('33018'); await x.tap('自动分配未分组'); await x.press('33014'); s = await x.st(); A.equal(s.draw.length, 2); A.match(await x.panel(), /NB 还在排单状态/); // 圈了没存，也不动
+      await x.solve(); await x.clear(); await x.press('别的功能'); await x.press('33014'); A.match(await x.panel(), /33018用了排单结果，还没存。圈好区，点「确认并入库」/); s = await x.st(); A.deepEqual([s.n, s.session], [302, true]); A.deepEqual(await x.did(), []);
+      await x.zone('33018'); await x.tap('自动分配未分组'); await x.press('33014'); s = await x.st(); A.equal(s.draw.length, 2); A.match(await x.panel(), /33018用了排单结果，还没存/); // 圈了没存，也不动
       // 点了存，又在窗口里点了「再检查一下」：不算存
       await x.tap(SAVE); await x.tap('再检查一下'); await x.run(20000); A.deepEqual(await x.lines(), {}); await x.nb.close(); log('没存的不动');
+    },
+    // ---- 12/29 起 NB 自己会问「疑似飞单」：圈着「保留全部并继续排单」。停在「多区域独立排单」上，先圈「单区域排单」那张。编号停在「每区从 1 起」，换回「各区域连续」
+    async ctx => {
+      let x = await night(ctx, 'fly', { set: () => { nb.s.fly = 3; nb.s.multi = true; nb.s.from1 = true; } }); await x.press('33014'); await x.follow('排单'); await x.run(500); A.match(await x.here(), /2\s+NB 觉得有几单离得远，乡下的单常这样。点「保留全部并继续排单」。别点蓝色的「排除」：排除了就不会排进去/); A.equal(await x.card(), ''); /* 人已经点下去了，中间那句「接着点排单」跟着收掉，不盖着 NB 的窗口 */ await x.shot('1'); await x.follow('保留全部并继续排单');
+      await x.follow(/单区域排单|现有流程/); await x.shot('2-mode'); await x.follow('开始排单', 1700); A.equal(await x.nb.evaluate(() => !!window.wrong), false); await x.follow('应用此结果', 1700); A.equal((await x.st()).n, 349);
+      await x.zone('33014'); A.match(await x.here(), /编号选成了「每区从 1 起」，号段会对不上。点「各区域连续」/); await x.shot('3-numbers'); await x.follow('各区域连续'); await x.follow('自动分配未分组'); await x.run(2600); await x.tap('退出框选'); await x.set(() => { nb.s.from1 = true; });
+      await x.press('圈好 3 个区'); await x.zones(3); A.equal(await x.nb.evaluate(() => nb.s.from1), false); await x.store(); await x.run(4500); A.match((await x.lines())['33014'], /^1-1\d\d 1\d\d-2\d\d 2\d\d-349$/); await x.nb.close();
+      // 人点了蓝色的「排除」：哪几单没排列出来，能勾回来。排完才勾回来的，说还没排进去；存完也说
+      x = await night(ctx, 'out', { set: () => { nb.s.fly = 3; } }); await x.press('33014'); await x.follow('排单'); await x.tap('排除 3 单并继续排单'); await x.tap('取消'); A.equal((await x.st()).n, 346); let h = await x.here(); A.match(h, /3 单要看一眼，排不排点一下/); A.equal(h.match(/没勾 N26\S+ \| \d+ Main St/g).length, 3); await x.shot('4-out');
+      await x.ui('.here .out button').first().click(); await x.run(400); A.equal((await x.st()).n, 347); A.match(await x.here(), /2 单要看一眼/); await x.set(() => { nb.s.fly = 0; }); await x.solve(); for (let i = 0; i < 2; i++) await x.nb.evaluate(() => { const l = nb.all.find(a => a.no === '33014').list; nb.s.checked = [...nb.s.checked, l.find(o => !nb.s.checked.includes(o.id)).id]; });
+      await x.run(2600); A.match(await x.here(), /有 2 单勾着，没排进这条路线。要排进去，就再点一次「排单」/); await x.press('圈好 3 个区'); await x.zones(3); await x.store(); await x.run(4500); A.match((await x.lines())['33014'], /-347 !还有 2 单没排$/); await x.nb.close(); log('疑似飞单、多区域、每区从 1 起');
+    },
+    // ---- 存好以后在 NB 里派了一区：NB 自己解锁，勾和区都还留着。不能又叫人去存，点下一条就替人收掉。人又改了圈，就是还没存，不动它。人停在「司机」那边点线号：先切回来再看
+    async ctx => {
+      const x = await night(ctx, 'given'), give = async i => { await x.set(new Function(`nb.s.give = [...nb.s.draw.zones[${i}].ids]; nb.s.sel = '9000${i}'; nb.s.dialog = '派单';`)); await x.tap('确认派单'); await x.run(3500); };
+      await x.press('33014'); await x.solve(); await x.press('圈好 3 个区'); await x.store(); await x.run(4500); await give(0); let s = await x.st(); A.deepEqual([s.n, s.session, s.draw?.length], [349, false, 3]); A.equal(await x.here(), ''); A.equal(await x.ring(), ''); await x.shot('1');
+      await x.press('33018'); s = await x.st(); A.deepEqual([s.n, s.session, s.draw], [302, false, null]); await x.solve(); await x.press('别的功能'); await x.set(() => { nb.s.tab = '司机'; }); await x.run(3000); await x.press('33019'); A.match(await x.panel(), /33018用了排单结果，还没存/); s = await x.st(); A.deepEqual([s.n, s.session], [302, true]); A.equal(await x.nb.evaluate(() => nb.s.tab), '区域');
+      await x.press('圈好 2 个区'); await x.store(); await x.run(4500); await give(1); await x.set(() => { nb.s.draw.zones.pop(); }); await x.run(3000); A.match(await x.here(), /正在排 33018/); await x.press('33025'); A.match(await x.panel(), /「区域框选」还开着/); A.equal((await x.st()).draw.length, 1);
+      // 整条一个人：存好就在 NB 里派掉，没圈区。勾着的都派完了，照样替人收掉
+      await x.tap('退出框选'); await x.tap('清空'); await x.press('33025'); await x.ui('.here select').selectOption('1'); await x.run(300); await x.solve(); await x.follow('应用路径'); await x.run(4000); await x.nb.locator('.bottom-bar__assign-btn').click(); await x.run(300); await x.set(() => { nb.s.sel = '90008'; __nbHelper.state.lines = {}; }); await x.tap('确认派单'); await x.run(3000); A.equal((await x.st()).n, 121); await x.press('33019'); A.match(await x.here(), /正在排 33019/); await x.nb.close(); log('存好又派了、停在「司机」');
     },
     // ---- NB 存完一直不换号：等不到就只记切点，不拿旧的号去对
     async ctx => {

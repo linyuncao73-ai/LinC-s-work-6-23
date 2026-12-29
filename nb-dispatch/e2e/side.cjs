@@ -23,7 +23,7 @@ const kept = (no, ends, more = [], auto = AT) => ends.map((b, i) => ({ k: `${no.
   const settled = async () => { for (let i = 0; i < 400; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) return panel(); } throw new Error('读太久'); };
   const readAll = async () => { await ui('button:text-is("读号段")').click(); return settled(); }, again = async no => { await ui('section', { has: nb.locator(`h3:has-text("${no}")`) }).getByRole('button', { name: '重读' }).click(); return settled(); };
   const table = async () => { await ui('button:text-is("复制号段表")').click(); return nb.evaluate(() => got); }, of = (t, no) => t.split('\n').filter(l => l.startsWith(no) && /NB\t/.test(l)).map(l => l.split('\t')[2]).join(' '), did = () => nb.evaluate(() => [...new Set(clicks)]);
-  const left = o => nb.evaluate(o => { nb.s.session = true; nb.s.checked = o.none ? [] : nb.all.find(l => l.no === '33025').list.map(x => x.id).concat(o.extra || []); nb.s.draw = o.draw ? { pen: '', zones: o.draw.map((n, i, a) => ({ name: `33025-${i + 1}NB`, edit: null, ids: new Set(nb.all.find(l => l.no === '33025').list.filter(x => x.stop >= (i ? a[i - 1] : 0) && x.stop < (i ? a[i - 1] : 0) + n).map(x => x.id)) })) } : null; clicks.length = 0; }, o);
+  const left = o => nb.evaluate(o => { nb.s.session = !!o.lock; nb.s.checked = o.none ? [] : nb.all.find(l => l.no === '33025').list.map(x => x.id).concat(o.extra || []); nb.s.draw = o.draw ? { pen: '', zones: o.draw.map((n, i, a) => ({ name: `33025-${i + 1}NB`, edit: null, ids: new Set(nb.all.find(l => l.no === '33025').list.filter(x => x.stop >= (i ? a[i - 1] : 0) && x.stop < (i ? a[i - 1] : 0) + n).map(x => x.id)) })) } : null; clicks.length = 0; }, o);
   const NIGHT = [kept('33014', [116, 233, 349], [{ own: '90004' }, { own: '90004' }, { own: '90020' }]), kept('33018', [140, 302], [{ own: '90002' }, { own: '90017' }]), kept('33019', [100, 173], [], {}), kept('33025', [70, 110])];
 
   // ---- 没有侧边栏的 Claude：一句都不提。它正在跑：等着，什么都不点；停了，话自己换掉
@@ -32,17 +32,17 @@ const kept = (no, ends, more = [], auto = AT) => ends.map((b, i) => ({ k: `${no.
   await ui('button:text-is("先看会怎么圈（不动 NB）")').click(); await settled(); A.deepEqual(await did(), []); await nb.evaluate(() => { NB.job.done = true; }); await ctx.clock.runFor(3000); let p = await panel(); A.doesNotMatch(p, /等它停了再点/); A.match(p, /侧边栏的 Claude 排过 33014、33018、33019、33025。等它都做完，点上面的「读号段」/); await shot(nb, 'c1-found');
   // 它一段一段跑，中间停的时候人点了「读号段」，它又开始了：书签马上停手，不收尾，也不叫人去点「清空」
   for (const wait of [700, 1500, 2400]) {
-    await ui('button:text-is("读号段")').click(); await ctx.clock.runFor(wait); A.ok(await nb.evaluate(() => __nbHelper.state.busy), `${wait} 就读完了`); await nb.evaluate(() => { NB.job = { log: [], done: false }; clicks.length = 0; }); p = await settled(); await ctx.clock.runFor(1500); p = await panel();
+    await nb.evaluate(() => nb.forget()); await ui('button:text-is("读号段")').click(); await ctx.clock.runFor(wait); A.ok(await nb.evaluate(() => __nbHelper.state.busy), `${wait} 就读完了`); await nb.evaluate(() => { NB.job = { log: [], done: false }; clicks.length = 0; }); p = await settled(); await ctx.clock.runFor(1500); p = await panel();
     A.match(p, /等它停了再点$/); A.doesNotMatch(p, /先点 NB 的「清空」/); A.deepEqual((await did()).filter(c => c !== '查看路线'), []); await nb.evaluate(() => { NB.job.done = true; nb.s.session = false; nb.s.checked = []; }); await ctx.clock.runFor(1500); A.doesNotMatch(await panel(), /等它停了再点/);
   }
   log('等 Claude 停');
 
   // ---- 它排完，最后一条留在地图上
-  await left({ extra: ['没存的'] }); await readAll(); A.match(await panel(), /NB 还在排单状态/); A.deepEqual([await did(), asked.length], [[], 0]); // 有没存的，是人在排
-  await left({ draw: [60, 61] }); await readAll(); A.match(await panel(), /NB 还在排单状态/); A.deepEqual([await did(), asked.length], [[], 0]); // 圈的和它存的不一样
-  yes = false; await left({}); await readAll(); A.match(asked.pop(), /勾着的 121 单都存好了，看着是 Claude 排完留下的/); A.match(await panel(), /NB 还在排单状态/); A.deepEqual(await did(), []); yes = true;
+  await left({ extra: ['没存的'] }); await readAll(); A.match(await panel(), /NB 里勾着 122 单/); A.deepEqual([await did(), asked.length], [[], 0]); // 有没存的，是人在排
+  await left({ draw: [60, 61] }); await readAll(); A.match(await panel(), /「区域框选」还开着/); A.deepEqual([await did(), asked.length], [[], 0]); // 圈的和它存的不一样
+  yes = false; await left({}); await readAll(); A.match(asked.pop(), /勾着 121 单，都存好了，看着是 Claude 排完留下的/); A.match(await panel(), /NB 里勾着 121 单/); A.deepEqual(await did(), []); yes = true;
   await left({}); p = await readAll(); A.equal(asked.length, 1); asked.length = 0; A.match(p, /读好 4 条/); A.equal(await nb.evaluate(() => nb.s.checked.length + (nb.s.session ? 1 : 0)), 0);
-  await left({ none: true }); await readAll(); A.equal(asked.length, 0); A.match(await panel(), /读好 4 条/); // 核对过、已经清空的：没有要丢的，不用问
+  for (const o of [{ none: true, lock: true }, { lock: true, draw: [60, 61] }]) { await left(o); await readAll(); A.equal(asked.length, 0); A.match(await panel(), /读好 4 条/); A.deepEqual(await nb.evaluate(() => [nb.s.checked.length, nb.s.session, nb.s.draw]), [0, false, null]); } // NB 写着锁定了，就是都存好了，不用问
   await save([...NIGHT.slice(0, 3), kept('33025', [80, 121])]); await left({ draw: [80, 41] }); await readAll(); A.equal(asked.length, 0); A.equal(await nb.evaluate(() => nb.s.draw), null); A.match(await panel(), /读好 4 条/); // 圈的和它存的一样
   log('替它收掉最后一条');
 
@@ -66,8 +66,8 @@ const kept = (no, ends, more = [], auto = AT) => ends.map((b, i) => ({ k: `${no.
   A.match(t, /33014-1NB\t1-116\t116\t90008\t/); A.match(t, /33014-2NB\t117-233\t117\t90004001\t/); A.match(t, /33014-3NB\t234-349\t116\t\t/); A.match(t, /33019-1NB\t1-86\t86\t90019\t/); A.match(t, /33019-2NB\t87-173\t87\t\?\t/); A.match(t, /33019\t@\t90021\t87/);
   // 书签正在勾一段给人派，它又开始了：停手，勾的先留着，不去点「清空」
   await nb.evaluate(() => { const d = new DataTransfer(); d.setData('text/plain', 'NB派单\tTHIRD202612231200\n33018\t1-143\t90002\tAlawi'); document.querySelector('#nb-helper').shadowRoot.querySelector('[aria-label="粘贴派单表"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); });
-  for (const wait of [0, 400]) {
-    await nb.evaluate(() => { clicks.length = 0; }); await ui('button:text-is("选中")').click(); for (let i = 0; i < 50 && !(await did()).includes('查看路线'); i++) await ctx.clock.runFor(100); await ctx.clock.runFor(wait); A.ok(await nb.evaluate(() => __nbHelper.state.busy && nb.s.session)); await nb.evaluate(() => { window.NB = { job: { log: [], done: false } }; clicks.length = 0; }); await settled(); await ctx.clock.runFor(1500);
+  for (const on of [false, true]) { // 刚点了「查看路线」；整条已经勾上，书签还没来得及改成那一段
+    await nb.evaluate(() => { clicks.length = 0; }); await ui('button:text-is("选中")').click(); for (let i = 0; i < 300 && !(on ? await nb.evaluate(() => nb.s.checked.length) : (await did()).includes('查看路线')); i++) await ctx.clock.runFor(50); A.deepEqual(await nb.evaluate(() => [!!__nbHelper.state.busy, nb.s.checked.length]), [true, on ? 302 : 0]); await nb.evaluate(() => { window.NB = { job: { log: [], done: false } }; clicks.length = 0; }); await settled(); await ctx.clock.runFor(1500);
     A.match(await panel(), /等它停了再点$/); A.deepEqual((await did()).filter(c => c !== '查看路线'), []); await nb.evaluate(() => { NB.job.done = true; nb.s.session = false; nb.s.checked = []; }); await ctx.clock.runFor(1500);
   }
   await ui('button:text-is("选中")').click(); await settled(); A.match(await panel(), /勾好了 143 单/); A.equal(await nb.evaluate(() => nb.s.checked.length), 143);

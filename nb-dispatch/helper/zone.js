@@ -36,7 +36,7 @@
       const want = p.counts[z - 1] - c.miss, got = () => drawn()[z - 1]?.n; await until(() => Math.abs(got() - want) <= slack, 3000, Z); log(`${z} 区 ${c.boxes.length} 框，要 ${want}，圈到 ${got() ?? '读不到'}`);
       need(Math.abs(got() - want) <= slack, got() === undefined ? strange('NB 的框选面板没读懂', 'Could not read the zone panel in NB') : strange(`圈歪了：${z} 区应该圈到 ${want} 单，NB 里是 ${got()} 单`, `Zone ${z} was drawn wrong: expected ${want} orders, NB shows ${got()}`));
     }
-    await Z(800); if (looseNow()) { await press('自动分配未分组'); await Z(2500); btn('知道了')?.click(); await Z(1200); }
+    await Z(800); if (from1()) { await press('各区域连续'); await until(() => !from1(), 3000, Z); } if (looseNow()) { await press('自动分配未分组'); await Z(2500); btn('知道了')?.click(); await Z(1200); }
   };
   /** 圈好的区照次序改名，改过的不动。改名的框要是卡着，面板上就读不到那个区，所以个数也要对 */
   const nameZones = async (no, step, wait = S) => {
@@ -56,7 +56,8 @@
   /* ---- 点「圈好 n 个区」 ---- */
   /** 照分区图替人圈、替人改名，存由人点。没圈准就收掉再来一次，还不行就收掉，人照着图圈。圈准了、只是名字没改上，圈留着 */
   const zoneAll = no => act(T(`正在圈 ${no}，先别动 NB`, `Drawing the zones of ${no}. Do not touch NB`), async () => {
-    const k = kOf(no), on = new Set(props().checkedOrderIds), all = (route(no).orders || []).filter(o => on.has(o.id)), why = oddOf(no, all), os = all.filter((o, i) => !why[i]);
+    // 圈的、存的都是排进这条路线的单，后来才勾上的不算
+    const k = kOf(no), on = new Set(props().checkedOrderIds), plan = planned(no), all = plan.length ? plan : (route(no).orders || []).filter(o => on.has(o.id)), why = oddOf(no, all), os = all.filter((o, i) => !why[i]);
     if (!applied() && !drawn().length && here.sure !== no) { here.sure = no; throw new Error(T('没看到用上的路线。先点「深度优先」那张的「应用此结果」。点过了，就再点一次这个按钮', 'No route has been applied yet. Press 「应用此结果」 on the 「深度优先」 card first. If you already did, press this button again')); }
     need(!drawn().length, T('NB 里已经圈了区。接着圈完，或者点 NB 的「退出框选」再来', 'There are zones in NB already. Finish them, or press 「退出框选」 in NB and try again'));
     const few = T('单子太少，分不了这么多段。上面改少一段', 'Too few orders for this many zones. Choose fewer above'); need(os.length >= k, few);

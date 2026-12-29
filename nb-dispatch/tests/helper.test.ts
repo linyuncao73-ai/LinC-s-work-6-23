@@ -170,11 +170,11 @@ describe('书签本身', () => {
   it('不带司机名字和号码，不加载外面的代码，不点会改数据的按钮', () => {
     expect(code).not.toMatch(/9000[0-9]|Adam|Liban/); expect(code).not.toMatch(/createElement\(['"]script|\beval\(|import\(/);
     const all = (re: RegExp) => [...new Set([...code.matchAll(re)].map(m => m[1]))].sort();
-    // 提到过的 NB 按钮就这些。「应用此结果」只看在不在，结果窗口还开着就点「关闭」
-    expect(all(/\bbtns?\('([^']+)'/g)).toEqual(['查看路线', '刷新', '清空', '确定清空', '结束排单并清空', '退出框选', '全选', '取消全选', '地图选点', '改名', '应用此结果', '关闭', '区域框选', '新建', '知道了'].sort());
-    expect(code).toContain("if (btns('应用此结果').length) { btns('关闭')[0]?.click();");
+    // 提到过的 NB 按钮就这些。「应用此结果」只看在不在，结果窗口还开着就点那个窗口的「关闭」，页面别处的「关闭」不碰
+    expect(all(/\bbtns?\('([^']+)'/g)).toEqual(['查看路线', '刷新', '清空', '确定清空', '结束排单并清空', '退出框选', '全选', '取消全选', '地图选点', '改名', '应用此结果', '关闭', '区域框选', '新建', '知道了', '加载更多'].sort());
+    expect(code).toContain("const r = btn('应用此结果'); if (r) { btn('关闭', r.closest(WIN) || document)?.click();");
     // 圈区时才点的几个
-    expect(all(/\bpress\(([^)]*)\)/g)).toEqual(["i ? '加选' : '新建'", "'自动分配未分组'"].sort());
+    expect(all(/\bpress\(([^)]*)\)/g)).toEqual(["i ? '加选' : '新建'", "'自动分配未分组'", "'各区域连续'"].sort());
     // 排单、存、派、转，都由人点
     expect(code).not.toMatch(/(?:saveBtn|isSave|best|stage)\([^)]*\)[^;]{0,12}\.click|(?:排单|应用此结果|应用路径|确认并入库|分配司机|确认派单|转单|确定|取消|重置|清除排单|撤销)'[^);]*\)[^;]{0,20}\.click/);
   });
@@ -187,9 +187,9 @@ it('装完点一下：认得出是哪个书签、是不是旧的', () => {
   const as = (trial: boolean, old: boolean, behind: boolean) => ({ trial, old, behind });
   expect(whichBookmark(BOOKMARK_VERSION)).toEqual(as(false, false, false)); expect(whichBookmark(TRIAL_VERSION)).toEqual(as(true, false, false));
   expect(whichBookmark('12-20')).toEqual(as(false, true, false)); expect(whichBookmark('12-24b-auto1')).toEqual(as(true, true, false));
-  // 上一版还能用：只说有新版，不催着换
-  for (const v of ['12-28', '12-28b', '12-29']) expect(whichBookmark(v), v).toEqual(as(false, false, true)); expect(whichBookmark('12-27b')).toEqual(as(false, false, true)); expect(whichBookmark('12-27-auto5')).toEqual(as(true, false, true));
-  for (const v of ['12-27', '12-27b', '12-28', '12-28b', '12-29', '12-27-auto5']) expect(otherBookmark(`NB派线\tTHIRD202612241200\t书签 ${v}`), v).toBe(false);
+  // NB 12/29 改版，以前的书签圈不了区、认不出派给了谁：都要换。它们自己的面板上也写着「太旧了，先别用」（min）
+  for (const v of ['12-27', '12-27b', '12-28', '12-28b', '12-29', '12-29b']) { expect(whichBookmark(v), v).toEqual(as(false, true, false)); expect(otherBookmark(`NB派线\tTHIRD202612241200\t书签 ${v}`), v).toBe(true); }
+  expect(whichBookmark('12-29b-auto6')).toEqual(as(true, true, false)); expect(news.min).toBe(5);
 });
 
 it('有新版时书签面板上说一句：文件里的字不长，号是整数', () => {
@@ -234,5 +234,5 @@ it('普通书签的内容变了，版本号也要跟着变：员工装的是旧�
   // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：src/data/bookmark.json 的 v 换新的、n 加 1、写一句多了什么，再把下面的指纹换成报错里的
   // 指纹里不算「多了什么」那句话；只改注释、空格、版本号本身，也不算
   const body = bookmarkSource().replace(`VER = ${JSON.stringify(news.v)}, BUILD = ${news.n}`, '');
-  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([4, '12-29b', 'f98c76bcfeb9']);
+  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([5, '12-29c', '384c604bb2d7']);
 });

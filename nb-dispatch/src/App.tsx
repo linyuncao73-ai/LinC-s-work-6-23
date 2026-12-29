@@ -2150,7 +2150,7 @@ const App: React.FC = () => {
   const card = useMemo<Card>(() => ({
     batch: routes.length ? cardBatch : '', k: Object.fromEntries(buildLines(routes).filter(l => l.total > 0).map(l => [l.base, zonesOf(l).length])), jobs: routes.length ? assignList(routes, registry, offDriverIdsFinal, cardBatch, true).text : undefined, ask: '',
   }), [routes, registry, offDriverIdsFinal, cardBatch]);
-  const link = useNbLink({ ...card, ask: notices.find(n => n.ask)?.text ?? '' }, { onHello: onNbHello, onTable: onNbTable }), linked = link === 'on' || link === 'other';
+  const [link, nbBookmark] = useNbLink({ ...card, ask: notices.find(n => n.ask)?.text ?? '' }, { onHello: onNbHello, onTable: onNbTable }), linked = link === 'on' || link === 'other';
   useSameBoard({
     nb_dispatch_routes: v => setRoutes(JSON.parse(v)), nb_dispatch_batch: v => setBatchInfo(JSON.parse(v)), nb_dispatch_registry: v => setRegistry(JSON.parse(v)), nb_dispatch_deleted: v => setDeletedDriverIds(JSON.parse(v)), nb_temp_deleted: v => setTempTombstones(JSON.parse(v)),
     nb_dispatch_overrides: v => setEbinderManualOverrides(JSON.parse(v)), nb_off_date: setOffDate, nb_dispatch_ebinder: v => setEbinderData(JSON.parse(v)), nb_team_contacts: v => setTeamContacts(JSON.parse(v)), nb_shares: v => setLearned(JSON.parse(v)), nb_link_totals: v => setNbSeen(JSON.parse(v)),
@@ -2436,7 +2436,7 @@ const App: React.FC = () => {
         )}
 
         <main className="max-w-7xl mx-auto px-4 md:px-8 mt-8">
-            {view !== 'drivers' && view !== 'bookmarks' && !loading && <LinkStrip state={link} line={nbLast} notices={link === 'on' ? notices : notices.filter(n => /^(odd|plan|cloud|undo)$/.test(n.id))} onInstall={() => { setView('bookmarks'); window.scrollTo(0, 0); }} />}
+            {view !== 'drivers' && view !== 'bookmarks' && !loading && <LinkStrip state={link} version={nbBookmark} line={nbLast} notices={link === 'on' ? notices : notices.filter(n => /^(odd|plan|cloud|undo)$/.test(n.id))} onInstall={() => { setView('bookmarks'); window.scrollTo(0, 0); }} />}
             {otherDay && view !== 'drivers' && view !== 'bookmarks' && !loading && !(link === 'on' && step.go === 'ask') && (
               <div role="alert" className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-amber-950">
                 <b>{t(`这张表是 ${batchInfo.date} 的班，现在该排 ${dispatchDate} 的了。`, `This board is for ${batchInfo.date}. The next shift to plan is ${dispatchDate}.`)}{linked && t('在 NB 换到新批次，就自己开始。', ' Pick the new batch in NB and it starts by itself.')}</b>

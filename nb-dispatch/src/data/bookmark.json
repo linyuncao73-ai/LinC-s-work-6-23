@@ -1,8 +1,8 @@
 {
-  "n": 4,
-  "min": 1,
-  "v": "12-29b",
-  "zh": "点一下替你圈好区、改好区名；下一步点 NB 的哪个按钮，有个圈指着",
-  "en": "one click draws and names the zones, and a ring shows which NB button to press next",
-  "auto": 6
+  "n": 5,
+  "min": 5,
+  "v": "12-29c",
+  "zh": "跟上 NB 12/29 的改版。旧书签圈不了区，会指错按钮",
+  "en": "works with the new NB of 12/29. Older ones cannot draw zones and point at the wrong button",
+  "auto": 7
 }
