@@ -20,11 +20,12 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
       /** 在网站空白处按 Ctrl + V */
       drop: async t => { await site.bringToFront(); await site.evaluate(v => navigator.clipboard.writeText(v), t); await site.locator('body').click({ position: { x: 5, y: 5 } }); await site.keyboard.press('Control+V'); await site.waitForTimeout(150); },
       ui: f => nb.locator('#nb-helper').locator(f), panel: () => nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.box').innerText), clip: () => nb.evaluate(() => navigator.clipboard.readText()),
-      press: async t => { await nb.bringToFront(); await x.ui(`button:text-is("${t}")`).click(); for (let i = 0; i < 400; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) return; } throw new Error('读太久'); },
+      idle: async () => { for (let i = 0; i < 400; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) return; } throw new Error('读太久'); },
+      press: async t => { await nb.bringToFront(); await x.ui(`button:text-is("${t}")`).click(); await x.idle(); },
       table: async (read = '读号段', copy = '复制号段表') => { if (read) await x.press(read); await x.press(copy); return x.clip(); },
       /** 说「还没排」的地方，有没有用红的、橙的字 */
       alarm: () => site.evaluate(() => [...document.querySelectorAll('p,span')].filter(e => /还没排，排好再读/.test(e.textContent) && !e.children.length).map(e => { for (let q = e; q; q = q.parentElement) { const m = getComputedStyle(q).color.match(/\d+/g).map(Number); return m[0] > m[2] + 40 ? `${e.textContent.slice(0, 12)} ${m}` : ''; } }).filter(Boolean)),
-      report: () => site.getByRole('status').first().innerText(), bases: () => site.evaluate(() => JSON.parse(localStorage.nb_dispatch_routes || '[]').map(r => [r.routeNum, r.orderVolume, r.nbAssigned ?? null, r.nbRange ?? ''])),
+      report: () => site.getByRole('status', { name: /号段表的结果|What the ranges table did/ }).innerText(), bases: () => site.evaluate(() => JSON.parse(localStorage.nb_dispatch_routes || '[]').map(r => [r.routeNum, r.orderVolume, r.nbAssigned ?? null, r.nbRange ?? ''])),
     };
     if (board) { await x.drop(totals(board)); await site.getByRole('button', { name: english ? 'Create the board' : '生成排线' }).click(); }
     await nb.route('https://nb.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset=utf-8><div id=app></div>' })); await nb.goto('https://nb.test/'); if (english) await nb.evaluate(() => localStorage.setItem('nbh_v1', '{"lang":"en"}'));
@@ -41,7 +42,7 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
       A.match(p, /5 条还没排\n/); A.match(p, /这个批次在 NB 里还没排，没有号段可读/); A.doesNotMatch(p, /读好|有问题/); A.equal(await x.ui('button:text-is("复制号段表")').count(), 0); await calm(x); A.deepEqual(await x.nb.evaluate(() => clicks), []);
       await x.press('排过了还在这里？复制细节发给 Lin'); const d = await x.clip(); A.match(d, /线头：33014 349 \/ 349 \/ 0，33017 199 \/ 199 \/ 0/); A.match(d, /存过的单：Set 0/); A.doesNotMatch(d, /N26|Main St|K2J|某人/);
       await x.nb.evaluate(() => { nb.schedule('33017'); nb.draw('33017'); }); await x.ctx.clock.runFor(2600); await x.nb.getByRole('button', { name: '确认并入库' }).click();
-      await x.press('33017'); p = await x.panel(); A.match(p, /读好 1 条，4 条还没排/); A.match(p, /33017\s*199 单，2 段/); A.doesNotMatch(p, /这个批次在 NB 里还没排/); await x.press('33018'); A.match(await x.panel(), /33018在 NB 里还没排|33018 在 NB 里还没排/); await x.shot(x.nb, 'one');
+      await x.press('33017'); p = await x.panel(); A.match(p, /读好 1 条，4 条还没排/); A.match(p, /33017\s*199 单，2 段/); A.doesNotMatch(p, /这个批次在 NB 里还没排/); await x.nb.evaluate(() => { __nbHelper.read('33018'); }); await x.idle(); A.match(await x.panel(), /33018 在 NB 里还没排，没有号段可读/); await x.shot(x.nb, 'one'); // 读过的线，在 NB 里又清掉了
       const t = await x.table(''); A.match(t, /33017\t33017-1NB\t1-98\t/); A.match(t, /33014\t!\t还没排/); const before = await x.bases(); await x.drop(t); const r = await x.report(); await x.shot(x.site, 'site');
       A.match(r, /^1 条线的号段填好了。[^]*还有 4 条在 NB 里没排：33014、33018、33019、33025。\s+在 NB 一条一条排好、圈好区/); A.deepEqual((await x.bases()).filter(b => !b[0].startsWith('33017')), before.filter(b => !b[0].startsWith('33017'))); A.deepEqual(x.said, []);
       // 开着过夜：早上 6 点以后，昨晚的结果收掉，只剩「该排下一班了」

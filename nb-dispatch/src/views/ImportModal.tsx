@@ -70,7 +70,7 @@ export default function ImportModal({ prefill, error, shift, board, onClose, onI
       <div role="dialog" aria-label={t('粘贴单量', 'Paste volumes')} className="relative flex max-h-[92vh] w-full max-w-4xl flex-col rounded-3xl border border-slate-100 bg-white shadow-2xl">
         <div className="flex-shrink-0 border-b border-slate-100 p-6">
           <h3 className="text-xl font-black text-slate-800">{updating ? t(`更新 ${date} 的单量`, `Update volumes for ${date}`) : t(`${date} 的单量`, `Volumes for ${date}`)}</h3>
-          <p className="mt-1 text-sm text-slate-600">{t('在 NB「路径规划」点书签「NB 排线助手」→「复制单量」，粘到下面。已经在 NB 派完的，点「读派单结果」→「复制派单结果」，也粘到这里。没有书签就照着 NB 在格子里打数。', 'In NB 「路径规划」 click the "NB helper" bookmark → "Copy volumes", then paste below. If drivers are already assigned in NB, use "Read assignments" → "Copy assignments" and paste that here. Without the bookmark, type the numbers from NB into the boxes.')}{updating && t('司机不会动，只换单数。', ' Drivers stay as they are. Only the numbers change.')}</p>
+          <p className="mt-1 text-sm text-slate-600">{t('连着 NB 的时候不用贴，单量自己过来。连不上，就在 NB「路径规划」点书签「NB 排线助手」→「复制单量」，粘到下面。已经在 NB 派完的，点「读派单结果」→「复制派单结果」，也粘到这里。没有书签就照着 NB 在格子里打数。', 'When this site is linked to NB the volumes come over by themselves. Not linked? In NB 「路径规划」 click the "NB helper" bookmark → "Copy volumes", then paste below. If drivers are already assigned in NB, use "Read assignments" → "Copy assignments" and paste that here. Without the bookmark, type the numbers from NB into the boxes.')}{updating && t('司机不会动，只换单数。', ' Drivers stay as they are. Only the numbers change.')}</p>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
           <textarea

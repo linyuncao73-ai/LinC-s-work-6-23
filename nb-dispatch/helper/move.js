@@ -7,6 +7,8 @@
   const nameOf = id => String(panelList().find(d => String(d.driverNum) === id)?.name || '').replace(/[\u200b-\u2060]/g, '').trim();
   /** 页面和想的不一样，不是人填错了：面板上多一个「复制出错细节」 */
   const strange = (zh, e) => Object.assign(new Error(T(zh, e)), { strange: true });
+  /** 一块东西长什么样：只有标签和样式名，没有字 */
+  const shape = (e, d = 0) => `${e.tagName.toLowerCase()}${[...e.classList].slice(0, 3).map(c => `.${c}`).join('')}${e.children.length && d < 4 ? `(${[...e.children].slice(0, 5).map(c => shape(c, d + 1)).join(' ')})` : ''}`;
   const MISS = () => strange('NB 的「司机」面板没读懂，自己去转', 'Could not read the 「司机」 panel in NB. Transfer it by hand');
   /** 打开「司机」面板，等人都加载出来。NB 上的数是 5 分钟以前的，先点一次「刷新」：白天单子一直在送，别人也可能正在转 */
   const openPanel = async (id, force) => {
@@ -45,7 +47,6 @@
     const fresh = () => marks().map(c => [c, ...cardOf(c)]).filter(([, id]) => id && !seen.has(id));
     const rolls = e => e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY), inner = [...box.querySelectorAll('*')].find(rolls);
     let roll = inner; for (let e = box.parentElement; e && !roll; e = e.parentElement) if (rolls(e)) roll = e;
-    const shape = (e, d = 0) => `${e.tagName.toLowerCase()}${[...e.classList].slice(0, 3).map(c => `.${c}`).join('')}${e.children.length && d < 4 ? `(${[...e.children].slice(0, 5).map(c => shape(c, d + 1)).join(' ')})` : ''}`;
     const lost = (zh, e) => { st.trace = `卡片 ${marks().length} 张，认出 ${seen.size} / ${all.length} 单，要勾 ${want.length}，勾着 ${ticks().length}，第 ${how + 1} 种点法。滚动 ${roll ? `${shape(roll, 9)} ${roll.clientHeight}/${roll.scrollHeight}` : '没有'}。${first ? `卡片长这样 ${shape(first)}` : `规划号里 ${shape(box)}`}`; return strange(zh, e); };
     const tap = async (c, card, o) => {
       const to = wish.has(keyOf(o));
@@ -107,7 +108,7 @@
       await putId(job.id); await release(); guard();
       need(!st.jobBatch || !batchNo() || st.jobBatch === batchNo(), T(`派单表是 ${st.jobBatch} 的，NB 现在开着 ${batchNo()}`, `The list is for ${st.jobBatch}, but NB shows ${batchNo()}`));
       const n = job.to - job.from + 1, find = id => C.spanOf(panelList(), id, { no: job.no, spans: [[job.from, job.to]] }).filter(p => p.want.length === n && !p.dup.length), hit = await seek(job.main, () => { const full = find(job.main); return full.find(p => p.all.length === n) || (full.length === 1 && full[0]); });
-      if (!hit) { if (find(job.id).length) { job.state = 'ok'; job.got = job.id; throw new Error(T('这段已经在他名下了', 'They already have these orders')); } throw new Error(T(`${job.main} 名下没有完整的 ${job.no} ${job.from}-${job.to}，可能已经转过。先「读派单结果」，贴回网站`, `${job.main} does not have all of ${job.no} ${job.from}-${job.to}. It may be transferred already. Read the assignments and paste them on the site first`)); }
+      if (!hit) { if (find(job.id).length) { job.state = 'ok'; job.got = job.id; throw new Error(T('这段已经在他名下了', 'They already have these orders')); } throw new Error(T(`${job.main} 名下没有完整的 ${job.no} ${job.from}-${job.to}，可能已经转过。先「读派单结果」`, `${job.main} does not have all of ${job.no} ${job.from}-${job.to}. It may be transferred already. Read the assignments first`) + (linked() ? '' : T('，贴回网站', ' and paste them on the site'))); }
       await tickMove(job.main, job.id, hit); job.state = 'picked';
     } catch (e) { fail(e); }
     st.busy = ''; draw(true);
@@ -159,7 +160,7 @@
   /** 勾好以后人要点的几步。派单表里的转单、转几单都用它 */
   const moveSteps = (g, name) => [
     el('ol', {}, el('li', {}, T('点这个规划号上面的「转单」。旁边的「撤销」别点，点了这段就没人派了。', 'Press 「转单」 above this plan. Do not press 「撤销」 next to it: that takes the orders away from everyone.')),
-      el('li', {}, T(`在「司机号」里粘贴，选 ${g.to}，${name}。`, `Paste into 「司机号」 and pick ${g.to}. ${name}.`)),
+      el('li', {}, putText() || T(`司机号自己填好，选的是 ${g.to}，${name}。`, `The driver fills in by itself: ${g.to}. ${name}.`)),
       el('li', {}, T(`对了才点「确定」。窗口里要是写着别的单数，不是 ${g.n}，就点「取消」。`, `Press 「确定」 only if it is right. If the window shows a count other than ${g.n}, press 「取消」.`))),
     st.sent > 0 && el('p', {}, T('点过「确定」了，正在等 NB 更新。过几秒还没打勾，就点「核对」。', 'You pressed 「确定」. Waiting for NB to update. If there is no tick mark after a few seconds, press "Check".')),
     el('div', { className: 'bar' }, st.sent > 0 && el('button', { className: 'main', disabled: !!st.busy, onclick: recheck }, T('核对', 'Check')), el('button', { disabled: !!st.busy, onclick: untick }, T('取消勾选', 'Untick')))];

@@ -212,5 +212,16 @@ const NBCore = (() => {
     const ls = String(text).replace(/\r/g, '').split('\n').map(l => l.split('\t')), head = ls.find(l => l[0].trim() === 'NB派单'); if (!head) return null;
     return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), main: /^\d{5}$/.test((l[4] || '').trim()) ? l[4].trim() : '', state: '' }] : []; }) };
   };
-  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, planCuts, rowsOf, withGaps, boardOf, cutsClash, plansOf, runs, parseWant, parseMove, spanOf, chooseMove, holders, under, totalsText, rangesText, boardText, parseJobs };
+  /** 派好一段、派错一段，马上告诉网站：线 号段 现在在谁名下，看不出是谁写 ? */
+  const givenText = (batch, jobs, ver) => [`NB已派\t${batch}\t书签 ${ver}`, ...jobs.map(j => [j.no, `${j.from}-${j.to}`, j.got || '?'].join('\t'))].join('\n');
+  /**
+   * 网站送来新的派单表，和手里的并起来：同一段、同一个人的，做到哪了留着；派好的、派错的，新表里没有了也留着给人看。
+   * gone：正勾着的那段，新表里换了人或者没有了；now 是换成的那一条。
+   */
+  const mergeJobs = (old, fresh) => {
+    const key = j => [j.no, j.from, j.to, j.id, j.main].join(), had = new Map(old.map(j => [key(j), j])), next = fresh.map(j => had.get(key(j)) || j), over = (a, b) => a.no === b.no && a.from <= b.to && a.to >= b.from;
+    const gone = old.find(j => j.state === 'picked' && !next.includes(j));
+    return { jobs: [...next, ...old.filter(j => /ok|bad/.test(j.state) && !next.includes(j) && !next.some(q => over(q, j)))].sort((a, b) => a.no - b.no || a.from - b.from), gone, now: gone && next.find(q => over(q, gone)) };
+  };
+  return { cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, planCuts, rowsOf, withGaps, boardOf, cutsClash, plansOf, runs, parseWant, parseMove, spanOf, chooseMove, holders, under, totalsText, rangesText, boardText, parseJobs, givenText, mergeJobs };
 })();

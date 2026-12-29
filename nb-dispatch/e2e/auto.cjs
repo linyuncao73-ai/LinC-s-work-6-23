@@ -96,14 +96,14 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   log('没存上、停、整条一个人');
 
   // ---- 先点了普通书签再点试用的：要先刷新 NB
-  await open(); await run(normal); await run(href); await ctx.clock.runFor(300); await look(); A.match(await panel(), /先刷新 NB 页面/); A.deepEqual(await did(), []); A.doesNotMatch(decodeURIComponent(normal), /自动排线|应用此结果/);
+  await open(); await run(normal); await run(href); await ctx.clock.runFor(300); await look(); A.match(await panel(), /先刷新 NB 页面/); A.deepEqual(await did(), []); A.doesNotMatch(decodeURIComponent(normal), /自动排线|NBPlan/);
   // 英文面板没有漏翻的（「」里是 NB 自己的按钮）
   await open(); await ui('button:text-is("EN")').click(); await ui('button:has-text("Show me the zones first")').click(); await until(idle, '看太久'); const zh = async () => (await panel()).replace(/「[^」]*」/g, '').match(/[\u4e00-\u9fff]+/g)?.filter(w => w !== '中文') ?? []; A.deepEqual(await zh(), []); await shot(nb, 'a8-en');
   await hit('33030'); await until(async () => /Waiting for you/.test(await busy()), '没停下来'); A.deepEqual(await zh(), []); await ui('button:text-is("Wrong, do not save")').click(); await until(idle, '收太久'); A.deepEqual(await zh(), []);
   // 试用书签复制的单量表，网站照收，不说书签旧
   await site.getByRole('button', { name: '粘贴单量' }).first().click(); await site.locator('textarea').fill(table.split('\n')[0].replace('NB号段', 'NB单量') + '\n33014\t349'); A.match(await site.innerText('body'), /1 条线，共 349 单/); A.doesNotMatch(await site.innerText('body'), /书签是旧的/);
   // 试用书签在网站上点一下也认得；旧的试用书签，「去重装」直接到试用那一块
-  await site.goto('http://localhost:4182/'); const tap = c => site.evaluate(x => { (0, eval)(x); }, c), trial = decodeURIComponent(href.slice(11)); await tap(trial); A.match(await site.getByRole('status').innerText(), /✓ 试用书签装好了[\s\S]*先刷新页面/);
+  await site.goto('http://localhost:4182/'); const tap = c => site.evaluate(x => { (0, eval)(x); }, c), trial = decodeURIComponent(href.slice(11)); await tap(trial); A.match(await site.getByRole('status', { name: '书签装对没有' }).innerText(), /✓ 试用书签装好了[\s\S]*先刷新页面/);
   await tap(trial.replace(/VER="[^"]+"/, 'VER="12-24b-auto1"')); A.match(await site.getByRole('alert').innerText(), /这个书签是旧的[\s\S]*12-24b-auto1，最新的是 \S+-auto\d/); await site.getByRole('button', { name: '去重装' }).click(); A.equal(await site.locator('a', { hasText: 'NB 自动排线（试用）' }).count(), 1); A.equal(await site.locator('#nb-helper').count(), 0);
   A.deepEqual(errs, []); await br.close(); server.close(); console.log('自动排线跑通');
 })().catch(e => { console.error(e); process.exit(1); });

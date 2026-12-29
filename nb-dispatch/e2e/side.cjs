@@ -31,8 +31,8 @@ const kept = (no, ends, more = [], auto = AT) => ends.map((b, i) => ({ k: `${no.
   await save(NIGHT); await nb.evaluate(() => { window.NB = { job: { log: [], done: false } }; clicks.length = 0; }); await mark(); A.match(await panel(), /侧边栏的 Claude 正在用 NB，等它停了再点/); await readAll(); A.deepEqual(await did(), []); A.equal(await nb.evaluate(() => Object.keys(nb.s.on).length), 0);
   await ui('button:text-is("先看会怎么圈（不动 NB）")').click(); await settled(); A.deepEqual(await did(), []); await nb.evaluate(() => { NB.job.done = true; }); await ctx.clock.runFor(3000); let p = await panel(); A.doesNotMatch(p, /等它停了再点/); A.match(p, /侧边栏的 Claude 排过 33014、33018、33019、33025。等它都做完，点上面的「读号段」/); await shot(nb, 'c1-found');
   // 它一段一段跑，中间停的时候人点了「读号段」，它又开始了：书签马上停手，不收尾，也不叫人去点「清空」
-  for (const wait of [1500, 2500, 4200]) {
-    await ui('button:text-is("读号段")').click(); await ctx.clock.runFor(wait); await nb.evaluate(() => { NB.job = { log: [], done: false }; clicks.length = 0; }); p = await settled(); await ctx.clock.runFor(1500); p = await panel();
+  for (const wait of [700, 1500, 2400]) {
+    await ui('button:text-is("读号段")').click(); await ctx.clock.runFor(wait); A.ok(await nb.evaluate(() => __nbHelper.state.busy), `${wait} 就读完了`); await nb.evaluate(() => { NB.job = { log: [], done: false }; clicks.length = 0; }); p = await settled(); await ctx.clock.runFor(1500); p = await panel();
     A.match(p, /等它停了再点$/); A.doesNotMatch(p, /先点 NB 的「清空」/); A.deepEqual((await did()).filter(c => c !== '查看路线'), []); await nb.evaluate(() => { NB.job.done = true; nb.s.session = false; nb.s.checked = []; }); await ctx.clock.runFor(1500); A.doesNotMatch(await panel(), /等它停了再点/);
   }
   log('等 Claude 停');

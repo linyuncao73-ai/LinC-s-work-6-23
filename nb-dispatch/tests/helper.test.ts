@@ -141,19 +141,39 @@ describe('书签读派单表', () => {
   });
 });
 
+describe('连着网站时，派单表一变就并进面板', () => {
+  const job = (no: string, from: number, to: number, id: string, state = '', main = '') => ({ no, from, to, id, name: '', main, state }), brief = (l: any[]) => l.map(j => `${j.no} ${j.from}-${j.to} ${j.main ? `${j.main}→` : ''}${j.id}${j.state ? ` ${j.state}` : ''}`);
+  it('勾着的、派好的留着；网站上没有了的，没派的去掉；次序照线、照号', () => {
+    const old = [job('33018', 1, 143, '90002', 'ok'), job('33014', 1, 116, '90008', 'picked'), job('33014', 117, 233, '90020')];
+    const r = C.mergeJobs(old, [job('33019', 1, 86, '90019'), job('33014', 1, 116, '90008')]);
+    expect(brief(r.jobs)).toEqual(['33014 1-116 90008 picked', '33018 1-143 90002 ok', '33019 1-86 90019']); expect(r.gone).toBeUndefined();
+  });
+  it('勾着的那段换了人、不用派了：说得出是哪段、换成谁', () => {
+    const old = [job('33014', 1, 116, '90008', 'picked')], swap = C.mergeJobs(old, [job('33014', 1, 116, '90020')]);
+    expect([swap.gone.id, swap.now.id, brief(swap.jobs)]).toEqual(['90008', '90020', ['33014 1-116 90020']]);
+    const none = C.mergeJobs(old, []); expect([none.gone.id, none.now, none.jobs]).toEqual(['90008', undefined, []]);
+  });
+  it('挂在大号上的，中介报了司机就换成转单，原来那条不再算派好', () => {
+    expect(brief(C.mergeJobs([job('33018', 1, 143, '90002', 'ok'), job('33018', 144, 302, '90017', 'ok')], [job('33018', 1, 143, '90002001', '', '90002')]).jobs)).toEqual(['33018 1-143 90002→90002001', '33018 144-302 90017 ok']);
+  });
+});
+
 describe('书签本身', () => {
   // 成品是去掉空格的，查规矩看拼好的原样
   const code = bookmarkSource(), out = bookmarkCode();
-  it('拼好的代码没有语法错，占位都填上了', () => { for (const c of [code, out]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|AUTO|SIDE)/); } });
+  it('拼好的代码没有语法错，占位都填上了', () => { for (const c of [code, out]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|LINE|LINK|WHO|AUTO|SIDE)/); } });
   it('成品只是去掉了空格：要紧的字都在，比原样小', () => { for (const w of ['NB 排线助手', '转几单给别人', '全选', '取消全选', news.v]) expect(out).toContain(w); expect(out.length).toBeLessThan(code.length); expect(out).not.toContain('\n'); });
   it('放进链接再取出来一字不差', () => {
-    const href = bookmarkHref(); expect(href.startsWith('javascript:')).toBe(true); expect(decodeURIComponent(href.slice('javascript:'.length))).toBe(out); expect(href.length).toBeLessThan(125_000);
+    const href = bookmarkHref(); expect(href.startsWith('javascript:')).toBe(true); expect(decodeURIComponent(href.slice('javascript:'.length))).toBe(out); expect(href.length).toBeLessThan(200_000); // Chrome 的上限是 2 MB，这里只防着无意中变得太大
   });
   it('不带司机名字和号码，不加载外面的代码，不点会改数据的按钮', () => {
     expect(code).not.toMatch(/9000[0-9]|Adam|Liban/); expect(code).not.toMatch(/createElement\(['"]script|\beval\(|import\(/);
-    const clicks = [...code.matchAll(/btn\('([^']+)'[^)]*\)\??\)?\.?\s*\??\.click|btn\('([^']+)'/g)].map(m => m[1] ?? m[2]);
-    expect([...new Set(clicks)].sort()).toEqual(['查看路线', '刷新', '清空', '确定清空', '结束排单并清空', '退出框选', '全选', '取消全选'].sort());
-    for (const no of ['清除排单', '重置', '确定重置', '分配司机', '确认派单', '应用此结果', '撤销', '转单', '确定']) expect(code, no).not.toMatch(new RegExp(`btn\\('${no}'`));
+    // 提到过的 NB 按钮就这些。「应用此结果」只看在不在，结果窗口还开着就点「关闭」
+    const named = [...code.matchAll(/btns?\('([^']+)'/g)].map(m => m[1]);
+    expect([...new Set(named)].sort()).toEqual(['查看路线', '刷新', '清空', '确定清空', '结束排单并清空', '退出框选', '全选', '取消全选', '地图选点', '改名', '应用此结果', '关闭'].sort());
+    expect(code.match(/btns?\('应用此结果'\)/g)).toHaveLength(1); expect(code).toContain("if (btns('应用此结果').length) { btns('关闭')[0]?.click();");
+    // 排单、存、派、转，都由人点
+    expect(code).not.toMatch(/press\(|(?:saveBtn|isSave)\([^)]*\)\??\.click|(?:排单|应用路径|确认并入库|分配司机|确认派单|转单|确定)'\)[^;]{0,20}\.click/);
   });
 });
 
@@ -162,8 +182,8 @@ it('装完点一下：认得出是哪个书签、是不是旧的', () => {
   expect(whichBookmark(BOOKMARK_VERSION)).toEqual(as(false, false, false)); expect(whichBookmark(TRIAL_VERSION)).toEqual(as(true, false, false));
   expect(whichBookmark('12-20')).toEqual(as(false, true, false)); expect(whichBookmark('12-24b-auto1')).toEqual(as(true, true, false));
   // 上一版还能用：只说有新版，不催着换
-  expect(whichBookmark('12-28')).toEqual(as(false, false, true)); expect(whichBookmark('12-27b')).toEqual(as(false, false, true)); expect(whichBookmark('12-27-auto5')).toEqual(as(true, false, true));
-  for (const v of ['12-27', '12-27b', '12-28', '12-27-auto5']) expect(otherBookmark(`NB派线\tTHIRD202612241200\t书签 ${v}`), v).toBe(false);
+  for (const v of ['12-28', '12-28b']) expect(whichBookmark(v), v).toEqual(as(false, false, true)); expect(whichBookmark('12-27b')).toEqual(as(false, false, true)); expect(whichBookmark('12-27-auto5')).toEqual(as(true, false, true));
+  for (const v of ['12-27', '12-27b', '12-28', '12-28b', '12-27-auto5']) expect(otherBookmark(`NB派线\tTHIRD202612241200\t书签 ${v}`), v).toBe(false);
 });
 
 it('有新版时书签面板上说一句：文件里的字不长，号是整数', () => {
@@ -173,11 +193,11 @@ it('有新版时书签面板上说一句：文件里的字不长，号是整数'
 describe('试用书签', () => {
   const code = bookmarkSource(true), normal = bookmarkSource();
   it('拼得起来，占位都填上了；放进链接再取出来一字不差', () => {
-    for (const c of [code, bookmarkCode(true)]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|AUTO|SIDE)/); expect(c).toContain(TRIAL_VERSION); }
+    for (const c of [code, bookmarkCode(true)]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|LINE|LINK|WHO|AUTO|SIDE)/); expect(c).toContain(TRIAL_VERSION); }
     expect(decodeURIComponent(bookmarkHref(true).slice('javascript:'.length))).toBe(bookmarkCode(true));
   });
   it('普通书签里没有自动排线；试用的也不派司机、不点「重置」', () => {
-    for (const w of ['应用此结果', '自动排线', 'NBPlan', '清除排单\'', 'NBSide', 'yowT', 'Claude', '/*SIDE']) expect(normal, w).not.toContain(w);
+    for (const w of ['自动排线', 'NBPlan', '清除排单\'', 'NBSide', 'yowT', 'Claude', '/*SIDE']) expect(normal, w).not.toContain(w);
     expect(code).not.toContain('/*SIDE');
     expect(code).not.toMatch(/(press|btns?)\('(分配司机|确认派单|重置|确定重置)'/);
   });
@@ -208,5 +228,5 @@ it('普通书签的内容变了，版本号也要跟着变：员工装的是旧�
   // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：src/data/bookmark.json 的 v 换新的、n 加 1、写一句多了什么，再把下面的指纹换成报错里的
   // 指纹里不算「多了什么」那句话；只改注释、空格、版本号本身，也不算
   const body = bookmarkSource().replace(`VER = ${JSON.stringify(news.v)}, BUILD = ${news.n}`, '');
-  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([2, '12-28b', '9d67422981df']);
+  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([3, '12-29', '8b958d766000']);
 });

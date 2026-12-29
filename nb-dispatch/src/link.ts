@@ -1,0 +1,67 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { t } from './i18n';
+
+/**
+ * 和 NB 页面里的书签直接说话，不用来回复制。书签那半边是 helper/link.js，两边的写法要一起改。
+ * 只认 NB 那个网址：收的时候看来源，发的时候写死收件人。来回的都是和复制粘贴一样的表，没有代码，收到的只当文字用。
+ * 从这里打开 NB，或者在书签面板上点「连上排线网站」，都连得上。每 2.5 秒打一次招呼，哪边刷新了都能再接上。
+ */
+export const NB_URL = 'https://manage.neighbourexpress.com/#/m-basic/planning/index';
+const NB_HOME = new URL(NB_URL).origin, BEAT = 2500, ME = 'yow-nb-site';
+
+/** 告诉书签的：这张表是哪个批次、每条线分几段、能派的派单表（没有表就不带）、网站上有没有要人点一下的 */
+export interface Card { batch: string; k: Record<string, number>; jobs?: string; ask: string }
+/** 收到一张表怎么回。wait：先放在书签那边，过一会儿再送；say：写在书签面板上的一句话 */
+export interface Reply { wait?: boolean; say: string }
+interface Heard { /** NB 开着的批次和每条线的单量，2.5 秒一次 */ onHello: (batch: string, totals: string) => void; onTable: (text: string, id: string) => Reply }
+/** on 连着；lost 连过，断了；other 网站开了两页，连着的是另一页；off 没连过 */
+export type LinkState = 'on' | 'lost' | 'other' | 'off';
+
+const alive = (w: Window | null): w is Window => { try { return !!w && !w.closed; } catch { return false; } };
+let nbWindow: Window | null = null;
+/** NB 开着就切过去，没开就打开。认名字，不会打开第二个，也不会让开着的 NB 重新加载。不能加 noopener，加了书签就找不到这一页 */
+export function showNb(): void {
+  const w = window.open('', 'yow-nb');
+  if (!w) return window.alert(t('浏览器拦住了新标签页。点地址栏右边的小图标，选「始终允许」，再点一次。', 'The browser blocked the new tab. Click the small icon at the right of the address bar, allow it, then press again.'));
+  try { if (w.location.href === 'about:blank') w.location.href = NB_URL; } catch { /* 已经开着，读不到它的地址 */ }
+  nbWindow = w; w.focus();
+}
+
+export function useNbLink(card: Card, heard: Heard): LinkState {
+  const [state, setState] = useState<LinkState>('off'), peer = useRef<Window | null>(null), now = useRef({ card, heard }), key = JSON.stringify(card);
+  now.current = { card, heard };
+  const post = useCallback((w: Window | null, m: object) => { try { if (alive(w)) w.postMessage({ yow: 1, ...m }, NB_HOME); } catch { /* 那边刚关 */ } }, []);
+
+  useEffect(() => {
+    let missed = 9, elsewhere = 0; const done = new Map<string, Reply>(), pages = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('nb-link');
+    const see = () => setState(was => (alive(peer.current) && missed < 4 ? 'on' : Date.now() - elsewhere < 15000 ? 'other' : was === 'on' || was === 'lost' ? 'lost' : 'off'));
+    const hear = (e: MessageEvent) => {
+      const m = e.data; if (e.origin !== NB_HOME || m?.nb !== 1 || !e.source) return;
+      peer.current = e.source as Window; missed = 0; pages?.postMessage('on');
+      // 一张一张来：上一张换好了表再收下一张，不然两张都照旧的表改，会丢一张
+      flushSync(() => {
+        see(); if (m.t !== 'table') return now.current.heard.onHello(String(m.batch || ''), String(m.totals || ''));
+        const id = String(m.id), old = done.get(id), r = old ?? now.current.heard.onTable(String(m.text || ''), id); if (!old && !r.wait) done.set(id, r); post(peer.current, { t: 'got', id, ...r });
+      });
+      if (m.t === 'hi') post(peer.current, { t: 'me', ...now.current.card });
+    };
+    const beat = () => { missed++; for (const w of new Set([peer.current, nbWindow, window.opener as Window | null])) if (w !== window) post(w, { t: 'hi', ...now.current.card }); see(); };
+    if (pages) pages.onmessage = () => { elsewhere = Date.now(); see(); };
+    window.name = ME; window.addEventListener('message', hear); beat(); const timer = setInterval(beat, BEAT);
+    return () => { window.removeEventListener('message', hear); clearInterval(timer); pages?.close(); };
+  }, [post]);
+  // 派单表、分几段、要人点的，一变就告诉书签，不等下一次招呼
+  useEffect(() => { if (state === 'on') post(peer.current, { t: 'me', ...now.current.card }); }, [key, state, post]);
+  return state;
+}
+
+/** 网站开了两页时，一页改了，另一页跟着换，不会拿旧的盖掉新的。take 按本机存储的名字分 */
+export function useSameBoard(take: Record<string, (saved: string) => void>): void {
+  const now = useRef(take); now.current = take;
+  useEffect(() => {
+    // 晚到的旧消息不跟：两页差不多同时改，会你盖我、我盖你，停不下来
+    const on = (e: StorageEvent) => { if (e.storageArea === localStorage && e.key && e.newValue !== null && localStorage.getItem(e.key) === e.newValue) try { now.current[e.key]?.(e.newValue); } catch { /* 读不懂就不跟 */ } };
+    window.addEventListener('storage', on); return () => window.removeEventListener('storage', on);
+  }, []);
+}

@@ -23,7 +23,12 @@ h3{margin:0 0 4px;font-size:14px;display:flex;align-items:center;gap:8px}h3 butt
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0}
 .cuts{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:12px;color:#586473}.cuts input{flex:1;min-width:0}
 input,select,textarea{font:inherit;font-size:13px;color:inherit;background:#fff;border:1px solid #aab4bf;border-radius:5px;padding:4px 6px;box-sizing:border-box}
-.bad{border-color:#b3261e;background:#fdecea}
+.bad{border-color:#b3261e;background:#fdecea}b.bad{color:#b3261e;background:none}
 details{font-size:12px;margin-top:4px}details p{margin:2px 0}
-footer:empty{display:none}footer{padding:8px 12px;margin:0;border-top:1px solid #dfe4e9;border-radius:0 0 8px 8px;font-size:13px}.busy{background:#e8f1fa}footer button{margin-left:10px}
+footer:empty{display:none}footer{padding:8px 12px;margin:0;border-top:1px solid #dfe4e9;border-radius:0 0 8px 8px;font-size:13px}.busy{background:#e8f1fa}.calm{background:#f1f4f7}footer button{margin-left:10px}
 button:disabled{opacity:.45;cursor:not-allowed}
+.veil{position:fixed;inset:0;z-index:2147482999;background:rgba(20,30,45,.16);cursor:progress}.veil[hidden],.card[hidden]{display:none}
+.card{position:fixed;left:50%;top:12vh;transform:translateX(-50%);z-index:2147483001;width:340px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:16px 20px;background:#fff;color:#1b2430;border:1px solid #b9c2cc;border-radius:10px;box-shadow:0 10px 36px rgba(20,30,45,.28);font:14px/1.5 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+.card h2{margin:0;font-size:16px}.card p{margin:6px 0}.big b{font-size:32px;line-height:1.2}
+.track{height:8px;margin:8px 0;border-radius:8px;background:#dfe4e9;overflow:hidden}.track i{display:block;height:100%;border-radius:8px;background:#0b62b8;transition:width .2s}.run i{width:35%;animation:run 1.3s ease-in-out infinite alternate}@keyframes run{to{transform:translateX(186%)}}
+.over{border:2px solid #0f6b4f;pointer-events:none}.over h2{color:#0f6b4f}

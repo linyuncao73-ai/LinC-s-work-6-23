@@ -18,6 +18,8 @@ interface Props {
   /** 侧边栏的 Claude 分的人和这里不一样的段。true = 照它的改 */
   planDiff: ReturnType<typeof planDiffs>; onPlan: (yes: boolean) => void;
   onSetK: (base: string, k: number) => void;
+  /** 和 NB 连着：起点终点、区名、号段、派单表都在书签面板里，这一页只用来看 */
+  linked: boolean;
 }
 interface Item { label: string; text: string; hint: string; setup: boolean; /** 单数、号段或人变了，key 就变，要重做 */ key: string; done: boolean }
 /** 每条线点过复制的步骤 */
@@ -33,7 +35,8 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
   const setup = (label: string, text: string, hint: string) => { const key = `${label}|${text}|${line.total}`; out.push({ label, text, hint, setup: true, key, done: confirmed || clicked.has(key) }); };
   if (ends) {
     setup(t('起点', 'Start'), point(ends.start), t(`在 NB 勾上 ${line.base}，粘到「起点」。`, `In NB tick ${line.base} and paste into 「起点」 (start).`));
-    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，算法选「深度优先」，点「排单」，选「单区域排单」→「开始排单」。弹出几种结果时，点「深度优先」那个的「应用此结果」。`, `Paste into 「终点」 (end). Pick the method 「深度优先」, press 「排单」 (schedule), choose 「单区域排单」 → 「开始排单」. When the results pop up, press 「应用此结果」 (apply) on the 「深度优先」 one.`));
+    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，算法选「深度优先」，点「排单」，选「单区域排单」→「开始排单」。弹出几种结果时，点「深度优先」那个的「应用此结果」。`, `Paste into 「终点」 (end). Pick the method 「深度优先」, press 「排单」 (schedule), choose 「单区域排单」 → 「开始排单」. When the results pop up, press 「应用此结果」 (apply) on the 「深度优先」 one.`)
+      + (zones.length > 1 ? '' : t('再点「应用路径」，出现「已入库」后，点「结束排单并清空」→「确定清空」，做下一条线。', ' Then press 「应用路径」. After 「已入库」 (saved), press 「结束排单并清空」 → 「确定清空」 and go to the next line.')));
   }
   if (zones.length > 1) zones.forEach((z, i) => setup(t(`第 ${z.zone} 区的名字`, `Zone ${z.zone} name`), z.name,
     t(`点「区域框选」→「新建」，照下面的地图圈第 ${z.zone} 区，再点它的「改名」粘贴。`, `Press 「区域框选」 (zones) → 「新建」 (new). Draw zone ${z.zone} from the map below, press its 「改名」 (rename) and paste.`)
@@ -50,7 +53,7 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
   return out;
 }
 
-export default function NbView({ routes, registry, off, batchId, onPatch, onOpenEditor, onReply, onTable, report, planDiff, onPlan, onSetK }: Props) {
+export default function NbView({ routes, registry, off, batchId, onPatch, onOpenEditor, onReply, onTable, report, planDiff, onPlan, onSetK, linked }: Props) {
   const lines = useMemo(() => buildLines(routes).filter(l => l.total > 0), [routes]);
   const [base, setBase] = useState('');
   const [progress, setProgress] = useState<Progress>(() => { try { return JSON.parse(localStorage.getItem('nb_steps2') || '{}'); } catch { return {}; } });
@@ -90,13 +93,21 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
   const paste = (text: string) => { setNotTable(onTable(text) === null); setOldBookmark(otherBookmark(text)); };
   const tally = info.flatMap(x => x.states.filter((_, i) => !x.segs[i].hold));
   const count = (s: string) => tally.filter(x => x === s).length;
-  const list = assignList(routes, registry, off, batchId);
+  const list = assignList(routes, registry, off, batchId, linked);
   const copy = async (text: string, key: string) => {
     try { await navigator.clipboard.writeText(text); } catch { window.prompt(t('浏览器不让自动复制，按 Ctrl+C：', 'Press Ctrl+C to copy:'), text); }
     setCopied(key); setTimeout(() => setCopied(c => (c === key ? '' : c)), 2500);
   };
-  const pasteBox = (
-    <section className="grid gap-x-8 gap-y-5 rounded-2xl border border-slate-200 bg-white px-5 py-4 md:grid-cols-[3fr_2fr]">
+  const reportBox = report && !notTable && (
+    <div role="status" aria-label={t('号段表的结果', 'What the ranges table did')} className="text-sm text-slate-800 md:col-span-2">
+      <p className={`font-bold ${report.good ? 'text-teal-800' : report.calm ? 'text-slate-900' : 'text-amber-900'}`}>{report.title}{report.good > 0 && count('ok') + count('wrong') + count('unsure') + count('parked') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('parked') ? `，挂在中介大号上 ${count('parked')} 段` : ''}${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, ` In NB: ${count('ok')} assigned right${count('parked') ? `, ${count('parked')} parked on a broker main ID` : ''}${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
+      {report.filled > 0 && <p className="mt-1">{t(`${report.filled} 段的司机照侧边栏 Claude 分的填了。`, `${report.filled} ranges use the drivers Claude in the side panel planned.`)}</p>}
+      {report.notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : r.kind === 'todo' ? '' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
+      {report.next && <p className="mt-1 whitespace-pre-line leading-relaxed">{report.next}</p>}
+    </div>
+  );
+  const byHand = (
+    <div className="grid gap-x-8 gap-y-5 md:grid-cols-[3fr_2fr]">
       <div>
         <label htmlFor="nb-table" className="block font-bold text-slate-900">{t('圈完区、派完司机，都把号段表贴到这里', 'Paste the ranges here after drawing zones, and again after assigning')}</label>
         <p className="mt-0.5 text-sm text-slate-600">{t('NB 里点书签 →「读号段」→「复制号段表」，回来点下面的框，按 Ctrl + V。全部派完了，用「读派单结果」更快，也贴这里。', 'In NB click the bookmark → "Read ranges" → "Copy ranges". Come back, click the box and press Ctrl + V. When everything is assigned, "Read assignments" is faster. Paste that here too.')}</p>
@@ -110,14 +121,17 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
       </div>
       {oldBookmark && <OldBookmark className="rounded-xl border px-4 py-3 text-sm font-bold md:col-span-2" />}
       {notTable && <p role="alert" className="text-sm font-bold text-red-700 md:col-span-2">{t('这不是号段表。在 NB 点书签，先「读号段」，再「复制号段表」。', 'This is not the ranges table. In NB click the bookmark, "Read ranges", then "Copy ranges".')}</p>}
-      {report && !notTable && (
-        <div role="status" className="text-sm text-slate-800 md:col-span-2">
-          <p className={`font-bold ${report.good ? 'text-teal-800' : report.calm ? 'text-slate-900' : 'text-amber-900'}`}>{report.title}{report.good > 0 && count('ok') + count('wrong') + count('unsure') + count('parked') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('parked') ? `，挂在中介大号上 ${count('parked')} 段` : ''}${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, ` In NB: ${count('ok')} assigned right${count('parked') ? `, ${count('parked')} parked on a broker main ID` : ''}${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
-          {report.filled > 0 && <p className="mt-1">{t(`${report.filled} 段的司机照侧边栏 Claude 分的填了。`, `${report.filled} ranges use the drivers Claude in the side panel planned.`)}</p>}
-          {report.notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : r.kind === 'todo' ? '' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
-          {report.next && <p className="mt-1 whitespace-pre-line leading-relaxed">{report.next}</p>}
-        </div>
-      )}
+      {!linked && reportBox}
+    </div>
+  );
+  const pasteBox = (
+    <section className="space-y-2 rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm">
+      {linked ? <>
+        <p className="text-base font-bold text-slate-900">{t('在 NB 的书签面板上做，这里跟着变', 'Work in the bookmark panel in NB. This page follows')}</p>
+        <p className="text-slate-700">{t('点线号，一条一条排。存好一条，号段自己过来。', 'Press a line number there and schedule line by line. When a line is saved, its ranges come here by themselves.')} {list.count ? <b>{t(`要派的 ${list.count} 段已经在面板的「派司机」里。`, `${list.count} range${list.count > 1 ? 's are' : ' is'} ready under "Assign drivers" in the panel.`)}</b> : t('号段到了、司机也定了，要派的就自己出现在面板的「派司机」里。', 'Once a line has its ranges and drivers, it shows up under "Assign drivers" in the panel.')}</p>
+        {reportBox}
+        <details><summary className="cursor-pointer font-bold text-slate-600">{t('没收到？自己复制、粘贴', 'Nothing came over? Copy and paste')}</summary><div className="mt-3">{byHand}</div></details>
+      </> : byHand}
     </section>
   );
   const shown = info.find(x => x.line.base === base) ?? info.find(x => !x.done) ?? info[0], k = shown ? lineInfo(shown.line.base, shown.line.rows.map(r => r.row)).k : 0, mapKey = shown ? `${shown.line.base}-${k}` : '';
@@ -148,6 +162,30 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
     return st === 'ok' ? <b className="text-teal-800">{t('✓ 派对了', '✓ right')}</b> : st === 'wrong' ? <b className="text-red-700">{s.row.nbAssigned!.startsWith('?') ? t('没派完整', 'partly') : s.row.nbAssigned}</b> : st === 'unsure' ? <b className="text-amber-900">{t('派了，不知道是谁', 'assigned, not clear')}</b> : st === 'parked' ? <span className="text-amber-900">{t(`在大号 ${s.row.nbAssigned} 上`, `on ${s.row.nbAssigned}`)}</span> : st === 'none' ? <span className="text-slate-600">{t('还没派', 'not yet')}</span> : null;
   };
   const big = 'w-full rounded-2xl px-6 py-5 text-left text-xl font-black';
+  /** 不用书签时，一步一步复制 */
+  const stepBox = (
+    <>
+      {next ? (
+        <div>
+          <button onClick={copyNext} className={`${big} flex items-center gap-4 bg-teal-700 text-white hover:bg-teal-800`}>
+            <i className="fa-regular fa-copy"></i>
+            <span><span className="block text-sm font-normal">{t(`复制：${next.label}（${at + 1}/${items.length}）`, `Copy: ${next.label} (${at + 1}/${items.length})`)}</span><span className="block font-mono text-2xl">{next.text}</span></span>
+          </button>
+          <p className="mt-3 min-h-[2.5rem] text-sm leading-relaxed text-slate-800" aria-live="polite">
+            {last ? <><b className="text-teal-800">{t(`刚复制了${last.label}：${last.text}。`, `You copied ${last.label}: ${last.text}. `)}</b>{last.hint}</> : next.setup ? t('打开 NB「路径规划 → 派送规划」，右上角选「新版」，点一下书签，让面板一直开着。然后点上面的按钮，去 NB 粘贴，再回来点下一个。', 'Open NB 「路径规划 → 派送规划」, pick 「新版」 at the top right, and click the bookmark. Keep its panel open. Then press the button above, paste in NB, and come back for the next one.')
+              : t('号段好了，可以派司机。最快的是用上面的「复制派单表」。书签用不了时，点这个按钮一个一个复制。', 'Ranges are ready, so you can assign. The fastest way is "Copy assign list" above. If the bookmark does not work, copy the IDs one by one with this button.')}
+          </p>
+        </div>
+      ) : (
+        <div>
+          {last && !cur.done && <p className="mb-3 text-sm leading-relaxed text-slate-800"><b className="text-teal-800">{t(`刚复制了${last.label}：${last.text}。`, `You copied ${last.label}: ${last.text}. `)}</b>{last.hint}</p>}
+          {!cur.checked ? <p className={`${big} bg-slate-900 text-white`}>{t('圈好了。先做下一条线，全部圈完再贴号段表', 'Zones drawn. Do the next line. Paste the ranges when all lines are done')}<button onClick={goNext} className="mt-3 block rounded-xl bg-white px-4 py-2 text-sm font-bold text-slate-900 hover:bg-slate-100">{t('下一条线', 'Next line')}</button></p>
+            : <button onClick={goNext} className={`${big} bg-slate-900 text-white hover:bg-slate-800`}>{finished >= info.length ? t('全部做完了', 'All lines are done') : cur.done ? t(`${line.base} 做完了，下一条线`, `${line.base} is done. Next line`) : t('先做下一条线', 'Go to the next line')}</button>}
+        </div>
+      )}
+      {clickedAny && !cur.done && <div className="flex gap-5 text-xs font-bold text-slate-600">{last && <button onClick={back} className="underline underline-offset-4">{t('退回上一个', 'Back one step')}</button>}<button onClick={() => keys(() => [])} className="underline underline-offset-4">{t('这条线从头来', 'Start this line over')}</button></div>}
+    </>
+  );
 
   return (
     <div className="space-y-6 pb-20">
@@ -196,25 +234,9 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
             {segs.length > 1 && !cur.checked && segs[0].driverId && segs.every(s => s.driverId === segs[0].driverId) && !idOf(segs[0], registry).team && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t(`这 ${segs.length} 段都是 ${segs[0].row.driverName} 跑。上面改成分 1 段，号从头连到尾，中间不会断开跳一大截。`, `${segs[0].row.driverName} runs all ${segs.length} zones. Change it to 1 zone above so the numbers run on without a big jump.`)}</p>}
             {cur.stale && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t('这条线在 NB 做过之后，单数、号段或司机又改了，从下面这一步起重做。', 'The orders, ranges or driver changed after you did this line in NB. Redo it from the step below.')}</p>}
 
-            {next ? (
-              <div>
-                <button onClick={copyNext} className={`${big} flex items-center gap-4 bg-teal-700 text-white hover:bg-teal-800`}>
-                  <i className="fa-regular fa-copy"></i>
-                  <span><span className="block text-sm font-normal">{t(`复制：${next.label}（${at + 1}/${items.length}）`, `Copy: ${next.label} (${at + 1}/${items.length})`)}</span><span className="block font-mono text-2xl">{next.text}</span></span>
-                </button>
-                <p className="mt-3 min-h-[2.5rem] text-sm leading-relaxed text-slate-800" aria-live="polite">
-                  {last ? <><b className="text-teal-800">{t(`刚复制了${last.label}：${last.text}。`, `You copied ${last.label}: ${last.text}. `)}</b>{last.hint}</> : next.setup ? t('打开 NB「路径规划 → 派送规划」，右上角选「新版」，点一下书签，让面板一直开着。然后点上面的按钮，去 NB 粘贴，再回来点下一个。', 'Open NB 「路径规划 → 派送规划」, pick 「新版」 at the top right, and click the bookmark. Keep its panel open. Then press the button above, paste in NB, and come back for the next one.')
-                    : t('号段好了，可以派司机。最快的是用上面的「复制派单表」。书签用不了时，点这个按钮一个一个复制。', 'Ranges are ready, so you can assign. The fastest way is "Copy assign list" above. If the bookmark does not work, copy the IDs one by one with this button.')}
-                </p>
-              </div>
-            ) : (
-              <div>
-                {last && !cur.done && <p className="mb-3 text-sm leading-relaxed text-slate-800"><b className="text-teal-800">{t(`刚复制了${last.label}：${last.text}。`, `You copied ${last.label}: ${last.text}. `)}</b>{last.hint}</p>}
-                {!cur.checked ? <p className={`${big} bg-slate-900 text-white`}>{t('圈好了。先做下一条线，全部圈完再贴号段表', 'Zones drawn. Do the next line. Paste the ranges when all lines are done')}<button onClick={goNext} className="mt-3 block rounded-xl bg-white px-4 py-2 text-sm font-bold text-slate-900 hover:bg-slate-100">{t('下一条线', 'Next line')}</button></p>
-                  : <button onClick={goNext} className={`${big} bg-slate-900 text-white hover:bg-slate-800`}>{finished >= info.length ? t('全部做完了', 'All lines are done') : cur.done ? t(`${line.base} 做完了，下一条线`, `${line.base} is done. Next line`) : t('先做下一条线', 'Go to the next line')}</button>}
-              </div>
-            )}
-            {clickedAny && !cur.done && <div className="flex gap-5 text-xs font-bold text-slate-600">{last && <button onClick={back} className="underline underline-offset-4">{t('退回上一个', 'Back one step')}</button>}<button onClick={() => keys(() => [])} className="underline underline-offset-4">{t('这条线从头来', 'Start this line over')}</button></div>}
+            {linked && <p className="rounded-2xl bg-slate-50 px-5 py-4 leading-relaxed text-slate-800"><b className="text-slate-900">{cur.done ? t(`${line.base} 做完了。`, `${line.base} is done.`) : isConfirmed(line) ? t('号段到了。', 'The ranges are in.') : t(`在书签面板上点 ${line.base}。`, `Press ${line.base} in the bookmark panel.`)}</b>{cur.done ? '' : isConfirmed(line) ? t('要派的在面板的「派司机」里，一段一段点「选中」。', ' Assign them under "Assign drivers" in the panel, pressing "Tick" one by one.')
+              : t(`整条线勾好，起点终点填好，分区图也描在 NB 的地图上。${zoneList.length > 1 ? '照着圈区、改好名字，点「确认并入库」' : '排好单点「应用路径」'}，号段自己过来。`, ` It ticks the line, sets start and end${zoneList.length > 1 ? ' and draws the zones on the NB map. Draw them, name them and press 「确认并入库」' : '. Schedule it and press 「应用路径」'}. The ranges come here by themselves.`)}</p>}
+            {linked ? <details><summary className="cursor-pointer text-sm font-bold text-slate-600">{t('书签点不动？从这里一个一个复制', 'Bookmark not working? Copy one by one here')}</summary><div className="mt-3 space-y-5">{stepBox}</div></details> : stepBox}
 
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

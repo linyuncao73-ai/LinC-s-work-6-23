@@ -3,18 +3,15 @@
    * 再排：排单（起终点自己定，固定用深度优先，Lin 2026-12-25 定）→ 照算好的圈区 → 改名 → 确认并入库 → 读回来核对。第一条圈好先停住，人看过地图才存。
    * 不碰已经有司机的线。已经排过的线先问，人点了才清掉重排。不派司机。
    * 存之前单数、号段、区名有一样对不上就不存。单子的位置和地址只留在内存里，关掉页面就没了。 */
-  const A = NBPlan, COLOR = ['#2563eb', '#dc2626', '#16a34a', '#c026d3', '#d97706', '#0891b2'], FAR = /^330(45|50|55)$/;
+  const A = NBPlan, FAR = /^330(45|50|55)$/;
   const au = { sub: '', view: {}, rows: {}, keep: new Set(), show: '', big: false, ok: false, ask: null, sum: '', log: [], report: '', map: null, wiped: false, other: !!window.__nbHelper };
-  /** off：灰着点不了的也算 */
-  const btns = (t, r = document, off = false) => [...r.querySelectorAll('button')].filter(b => b.innerText.trim() === t && vis(b) && (off || !b.disabled));
   /** 等一下。人切到别的标签页时 Chrome 会放慢页面，停住等切回来；点了「停」就在这里停 */
   const Z = async ms => {
     await S(ms);
-    if (document.hidden && !st.stop) { const t = document.title; document.title = T('⏸ 切回 NB 才接着排', '⏸ Come back to NB to go on'); while (document.hidden && !st.stop) await S(500); document.title = t; }
+    if (document.hidden && !st.stop) { const t = st.title; st.title = T('⏸ 切回 NB 才接着排', '⏸ Come back to NB to go on'); cover(); while (document.hidden && !st.stop) await S(500); st.title = t; cover(); }
     if (st.stop) throw new Error(T('停了', 'Stopped'));
   };
   const till = async (f, ms, m) => { for (let t = 0; t < ms; t += 250) { const v = f(); if (v) return v; await Z(250); } if (m) throw new Error(m); return null; };
-  const says = () => [...document.querySelectorAll('.el-message-box,.el-dialog,.el-message,.el-notification')].filter(vis).map(e => e.innerText.replace(/\s+/g, ' ')).join('|');
   /** 点 NB 的按钮。还灰着就等一会儿 */
   const press = async (t, root) => {
     const b = await till(() => btns(t, root)[0], 6000); if (b) return b.click();
@@ -24,40 +21,11 @@
   const stopLine = (m, o) => { throw Object.assign(new Error(m), o); };
 
   /* ---- NB 的地图 ---- */
-  /** 翻一遍页面组件 */
-  const eachPart = f => {
-    const seen = new Set(), walk = (v, d) => {
-      if (!v || typeof v !== 'object' || d > 400 || seen.has(v)) return; seen.add(v);
-      if (v.component) { f(v.component); walk(v.component.subTree, d + 1); }
-      if (Array.isArray(v.children)) v.children.forEach(x => walk(x, d + 1)); if (v.suspense) walk(v.suspense.activeBranch, d + 1);
-    };
-    walk(document.querySelector('#app')?.__vue_app__?._container?._vnode, 0);
-  };
-  const sizeOf = m => { const r = m.getDiv().getBoundingClientRect(); return r.width * r.height; };
-  /** NB 没把地图对象放在全局，从页面组件里找。可能不止一个，要最大的那个 */
-  const maps = () => {
-    const all = new Map();
-    eachPart(c => { for (const o of [c.props, c.setupState, c.exposed, c.ctx, c.provides]) for (const k of Reflect.ownKeys(o || {})) { try { let x = o[k]; if (x && x.__v_isRef) x = x.value; if (x && typeof x === 'object' && typeof x.fitBounds === 'function' && typeof x.getZoom === 'function' && typeof x.getDiv === 'function' && document.contains(x.getDiv())) all.set(x.getDiv(), x); } catch { /* 读不了的跳过 */ } } });
-    return [...all.values()].sort((a, b) => sizeOf(b) - sizeOf(a));
-  };
-  let gmap = null;
-  const theMap = () => { if (!gmap || !document.contains(gmap.getDiv()) || !sizeOf(gmap)) gmap = maps()[0]; return need(gmap, T('没找到 NB 的地图', 'Cannot find the NB map')); };
   const screen = p => { const m = theMap(), c = m.getCenter(), r = m.getDiv().getBoundingClientRect(); return A.pixel(p, { zoom: m.getZoom(), lat: c.lat(), lng: c.lng(), left: r.x, top: r.y, width: r.width, height: r.height }); };
   const lasso = async b => {
     const at = need(theMap().getDiv().querySelector('.gm-style > div') || document.querySelector('.gm-style div'), T('没找到 NB 的地图', 'Cannot find the NB map')), pts = A.path(b);
     const fire = (t, p, buttons) => { const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: p[0], clientY: p[1], button: t === 'move' ? -1 : 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true }; at.dispatchEvent(new PointerEvent('pointer' + t, o)); at.dispatchEvent(new MouseEvent('mouse' + t, { ...o, button: 0 })); };
     fire('down', pts[0], 1); for (const p of pts.slice(1)) fire('move', p, 1); await S(60); fire('up', pts[pts.length - 1], 0); await S(900);
-  };
-  /** 框选面板上的字。还有单没分进区时，「确认并入库」可能是灰的，也要认得。存完面板还在，写着「已锁定」 */
-  const saveBtn = off => [...document.querySelectorAll('button')].find(b => isSave(b) && vis(b) && (off || !b.disabled) && !b.closest('.el-message-box,.el-dialog')), locked = () => /已锁定/.test(zoneText());
-  const zoneText = () => { let p = saveBtn(true); while (p && !/区域顺序/.test(p.innerText)) p = p.parentElement; return p ? p.innerText.replace(/\s+/g, ' ') : ''; };
-  /** 圈好的区：[{ name, n, from, to }]，「未分组」也在里面 */
-  const drawn = () => regions().filter(r => r.name !== '未分组');
-  const regions = () => [...zoneText().matchAll(/(区域 \d+|33\d{3}-\d ?NB|未分组)\s*(?:改名)?\s*(\d+) 单(?:\s*(?:号段|序号)?\s*(\d+)\s*[–\-—]\s*(\d+))?/g)].map(m => ({ name: m[1], n: +m[2], from: +m[3], to: +m[4] }));
-  /** 自己打开的都收掉：算法结果、框选、排单状态、勾着的单 */
-  const tidy = async () => {
-    await S(0); if (btns('应用此结果').length) { btns('关闭')[0]?.click(); await S(500); }
-    await settle(); btns('退出框选')[0]?.click(); await S(300); await settle();
   };
 
   /* ---- 接上侧边栏的 Claude（计算在 side.js）。它排过的线，切点、派了谁照它存的；它正在跑就不碰 NB。
@@ -108,7 +76,6 @@
   }, 1000);
 
   /* ---- 算分区。先看和真排用同一套 ---- */
-  const kOf = no => st.k[no] ?? K_DEFAULT[no] ?? 1;
   const loadMap = async () => {
     for (let i = 0; i < 2 && !au.map; i++) { try { const j = await (await fetch(ZONES_URL, { signal: AbortSignal.timeout(8000) })).json(); if (j.templates && j.routes) au.map = j; } catch { await S(1200); } }
     need(au.map, T('分区图没下载下来，再点一次', 'The zone map did not load. Try again')); zoneMap = au.map.templates;
@@ -147,12 +114,12 @@
   const askMan = async (no, n, check) => {
     let bad = '', last = [];
     for (;;) {
-      au.ask = { no, bad, say: '' }; mini = false; veil.hidden = true; st.busy = T(`${no} 圈好了，还没存，等你看`, `${no} is drawn but not saved. Waiting for you`); document.title = T(`等你看 ${no}`, `Check ${no}`); note('等人看'); draw();
+      au.ask = { no, bad, say: '' }; mini = false; st.hands = true; st.busy = T(`${no} 圈好了，还没存，等你看`, `${no} is drawn but not saved. Waiting for you`); st.title = T(`等你看 ${no}`, `Check ${no}`); note('等人看'); draw();
       while (!au.ask.say && !st.stop) {
-        const now = drawn(); if (now.length) last = now; if (last.length && (locked() || (!now.length && sorted(no) === n))) { au.ask = null; veil.hidden = false; note('人自己点了应用'); return last; }
+        const now = drawn(); if (now.length) last = now; if (last.length && (locked() || (!now.length && sorted(no) === n))) { au.ask = null; st.hands = false; note('人自己点了应用'); return last; }
         await S(200);
       }
-      const say = au.ask.say; au.ask = null; veil.hidden = false; if (st.stop) throw new Error('');
+      const say = au.ask.say; au.ask = null; st.hands = false; if (st.stop) throw new Error('');
       if (say === 'no') stopLine(T('你看了说不对，没存。改个段数再试，或者在 NB 里自己圈', 'You said it was wrong, so nothing was saved. Try another number of zones, or draw it yourself in NB'), { skip: true, no: true });
       bad = check(); if (!bad) return null;
     }
@@ -183,9 +150,7 @@
     const isOn = id => [...props().checkedOrderIds].includes(id);
     for (const o of orders(no)) if (isOn(o.id) !== ids.has(o.id)) { orderPanel().vnode.props.onToggleOrder(o.id, o.coord); await Z(700); }
     await till(() => picked() === os.length, 3000); need(picked() === os.length, T(`应该勾 ${os.length} 单，NB 里是 ${picked()} 单`, `Expected ${os.length} ticked orders, NB shows ${picked()}`)); await Z(600);
-    const E = A.ends(pts), g = window.google.maps, spot = btns('地图选点'); need(spot.length >= 2, T('NB 里没看到「地图选点」', 'Cannot find 「地图选点」 in NB'));
-    for (const i of [0, 1]) { spot[i].click(); await Z(400); g.event.trigger(theMap(), 'click', { latLng: new g.LatLng(E[i][0], E[i][1]), stop() {} }); await Z(600); }
-    const typed = [...document.querySelectorAll('input')].filter(i => /经纬度/.test(i.placeholder)).map(i => i.value.split(',').map(Number)); need(E.every(e => typed.some(t => Math.hypot(t[0] - e[0], t[1] - e[1]) < 0.0005)), T('起点终点没填上', 'Start and end were not set'));
+    const g = window.google.maps; await spots(A.ends(pts), Z);
 
     let far = 0;
     for (let i = 0; !far; i++) {
@@ -210,11 +175,7 @@
     }
     await Z(800);
     if (regions().some(r => r.name === '未分组' && r.n)) { await press('自动分配未分组'); await Z(2500); btns('知道了')[0]?.click(); await Z(1200); }
-    for (let z = 1; z <= k; z++) {
-      step(T(`${z} 区改名`, `naming zone ${z}`)); const e = need([...document.querySelectorAll('button')].filter(x => x.innerText.trim() === '改名' && vis(x)).find(x => { let q = x; while (q && !/区域 \d+|\dNB/.test(q.innerText)) q = q.parentElement; return q && new RegExp(`区域 ${z}(?!\\d)`).test(q.innerText); }), T(`没找到 ${z} 区的「改名」`, `Cannot find 「改名」 for zone ${z}`));
-      e.scrollIntoView({ block: 'center' }); e.click(); const i = await till(() => [...document.querySelectorAll('input')].find(x => vis(x) && /^区域 \d+$/.test(x.value)), 3000, T('改名的框没出来', 'The name box did not open'));
-      i.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, `${no}-${z}NB`); i.dispatchEvent(new Event('input', { bubbles: true })); await Z(200); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true })); await Z(250); if (document.contains(i)) i.blur(); await Z(500);
-    }
+    for (let z = 1; z <= k; z++) { step(T(`${z} 区改名`, `naming zone ${z}`)); await rename(z, `${no}-${z}NB`, Z); }
 
     // 存之前核对：一单不多一单不少，号从 1 接到底，区名对，每区单数和算的差不多（人改过圈就不比这一项）
     const check = man => {
@@ -248,16 +209,16 @@
   /** 动手前后一样的部分：NB 里有没做完的就不开始，页面缺东西就一步都不动 */
   const work = async f => {
     if (st.busy) return; Object.assign(st, { note: '', stop: false, busy: T('准备…', 'Starting…') }); Object.assign(au, { log: [], report: '', sum: '', t0: Date.now() }); draw();
-    const title = document.title; let lock = null;
+    let lock = null;
     try {
-      need(!au.other, T('这个页面还开着另一个书签。先刷新 NB 页面，再点这个试用书签', 'Another bookmark is open on this page. Reload the NB page, then click this trial bookmark')); veil.hidden = false;
+      need(!au.other, T('这个页面还开着另一个书签。先刷新 NB 页面，再点这个试用书签', 'Another bookmark is open on this page. Reload the NB page, then click this trial bookmark'));
       await release(); guard(); await showArea(); guard(); if (!look()) throw new Error(st.note);
       if (au.sub !== st.sub) Object.assign(au, { sub: st.sub, view: {}, rows: {}, keep: new Set(), show: '', ok: false }); // 换批次了
       await loadMap(); lock = await navigator.wakeLock?.request('screen').catch(() => null); await f();
     } catch (e) { st.note = e.message; if (!st.stop && !running()) au.report = report(e.message); }
-    lock?.release?.(); document.title = title; st.busy = ''; veil.hidden = true; draw();
+    lock?.release?.(); st.title = st.busy = ''; st.hands = false; draw();
   };
-  const tell = (no, i, n, zh, e) => { document.title = `${i + 1}/${n} ${no} · NB`; st.busy = T(`${zh}。别动 NB`, `${e}. Do not touch NB`); draw(); };
+  const tell = (no, i, n, zh, e) => { st.title = `${i + 1}/${n} ${no} · NB`; st.busy = T(`${zh}。别动 NB`, `${e}. Do not touch NB`); draw(); };
 
   const preview = nos => work(async () => {
     for (const [i, no] of nos.entries()) {
@@ -284,14 +245,14 @@
         }
       }
       if (done) {
-        au.rows[no] = { ok: true, ...done }; au.ok = true; au.report = was; bad = 0; good.push(no); await tidy(); step(T('读回来核对', 'reading it back')); st.lines[no] = await readLine(no); au.view[no].old = sorted(no);
+        au.rows[no] = { ok: true, ...done }; au.ok = true; au.report = was; bad = 0; good.push(no); await tidy(); step(T('读回来核对', 'reading it back')); st.lines[no] = await readLine(no); sendLines([no]); au.view[no].old = sorted(no);
         if (i < nos.length - 1) await settle(); else if (!st.stop) st.job = { ids: orders(no).map(o => o.id) }; // 最后一条留在地图上给人看，下一步操作时书签自己收
       }
       if (st.stop) { st.note = T('停了', 'Stopped'); break; }
       if (bad === 2) { st.note = T('连着两条没排成，先停下', 'Two lines failed in a row, so it stopped'); break; }
     }
     const not = nos.filter(no => !good.includes(no) && au.rows[no]), n = good.reduce((a, no) => a + au.rows[no].cuts.at(-1)[1], 0);
-    if (nos.length > 1) { au.show = ''; au.sum = T(`排好 ${good.length} 条，${n} 单`, `${good.length} lines scheduled, ${n} orders`) + (not.length ? T(`，没排成：${not.join('、')}`, `. Not scheduled: ${not.join(', ')}`) : '') + T('。点上面的「复制号段表」，贴回网站', '. Press "Copy ranges" above and paste it on the site'); }
+    if (nos.length > 1) { au.show = ''; au.sum = T(`排好 ${good.length} 条，${n} 单`, `${good.length} lines scheduled, ${n} orders`) + (not.length ? T(`，没排成：${not.join('、')}`, `. Not scheduled: ${not.join(', ')}`) : '') + (linked() ? T('。号段已经送去排线网站', '. The ranges are on the dispatch site') : T('。点上面的「复制号段表」，贴回网站', '. Press "Copy ranges" above and paste it on the site')); }
   });
 
   /* ---- 面板 ---- */
@@ -342,6 +303,3 @@
       au.report && el('div', { className: 'bar' }, el('button', { onclick: async e => { await copy(au.report, e.currentTarget); if (/^(已复制|Copied)/.test(st.note)) { st.note = T('已复制，贴到和 Claude 的对话里', 'Copied. Paste it into the chat with Claude'); foot(true); } } }, T('复制问题，发给 Claude', 'Copy the problem for Claude')), el('span', { className: 'dim' }, T('里面没有地址、单号、人名', 'No addresses, order numbers or names in it'))),
       n > 0 && picture(), n > 0 && st.totals.map(l => autoRow(l, ready)))];
   };
-  /** 做事的时候盖住 NB，免得鼠标碰到地图。书签自己的点击不受影响 */
-  const veil = el('div', { className: 'veil', hidden: true }); for (const t of ['wheel', 'pointerdown', 'mousedown', 'pointermove', 'mousemove']) veil.addEventListener(t, e => { e.stopPropagation(); if (t === 'wheel') e.preventDefault(); }, { passive: false });
-  root.prepend(veil);

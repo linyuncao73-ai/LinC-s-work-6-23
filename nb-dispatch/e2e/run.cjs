@@ -32,14 +32,14 @@ const LINES = [
   {
     const own = await br.newContext({ viewport: { width: 1360, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'], deviceScaleFactor: shots ? 2 : 1 }), g = await own.newPage(); g.on('pageerror', e => errs.push(`验书签: ${e.message}`)); await own.route(/supabase\.co|tile\.openstreetmap/, r => r.abort());
     const open = () => g.goto('http://localhost:4181/'), tap = c => g.evaluate(x => { (0, eval)(x); }, c), code = decodeURIComponent(href.slice(11)), left = () => g.evaluate(() => [document.querySelectorAll('#nb-helper').length, '__nbHelper' in window, localStorage.getItem('nb_bookmark_tried')]), btn = n => g.getByRole('button', { name: n, exact: true });
-    await open(); for (let i = 0; i < 2; i++) { await tap(code); await g.getByRole('status').getByText('✓ 书签装好了').waitFor(); A.deepEqual(await left(), [0, false, null]); if (!i) { await btn('关掉').click(); A.equal(await g.getByRole('status').count(), 0); } }
+    await open(); for (let i = 0; i < 2; i++) { await tap(code); await g.getByRole('status', { name: '书签装对没有' }).getByText('✓ 书签装好了').waitFor(); A.deepEqual(await left(), [0, false, null]); if (!i) { await btn('关掉').click(); A.equal(await g.getByRole('status', { name: '书签装对没有' }).count(), 0); } }
     await shot(g, '01b-bookmark-ok'); await tap(code.replace(/VER="[^"]+"/, 'VER="12-20"')); await g.getByRole('alert').getByText('这个书签是旧的').waitFor(); A.deepEqual(await left(), [0, false, null]); await btn('关掉').click();
     // 上一版还能用：说有新版，不催着换
-    await tap(code.replace(/VER="[^"]+"/, 'VER="12-27b"')); await g.getByRole('status').getByText('这个书签还能用，有新版了').waitFor(); await shot(g, '01b2-bookmark-behind'); await btn('先用着').click(); await tap(code.replace(/VER="[^"]+"/, 'VER="12-20"')); await g.getByRole('alert').getByText('这个书签是旧的').waitFor();
+    await tap(code.replace(/VER="[^"]+"/, 'VER="12-27b"')); await g.getByRole('status', { name: '书签装对没有' }).getByText('这个书签还能用，有新版了').waitFor(); await shot(g, '01b2-bookmark-behind'); await btn('先用着').click(); await tap(code.replace(/VER="[^"]+"/, 'VER="12-20"')); await g.getByRole('alert').getByText('这个书签是旧的').waitFor();
     // 刚装过、没验过，网站又被打开一遍：问是不是点了书签。刷新不问，验过不问，说了不是就不再问
     const asks = () => g.getByText('刚才点的是书签吗？').count(), copyCode = async () => { await btn('去重装').click(); await btn('复制书签代码').click(); await btn('已复制 ✓').waitFor(); };
     await copyCode(); A.equal(await g.evaluate(() => navigator.clipboard.readText()), href); await g.reload(); A.equal(await asks(), 0); await open(); A.equal(await asks(), 1); await shot(g, '01c-bookmark-jumped');
-    await copyCode(); await shot(g, '01d-install', { fullPage: true }); await tap(code); await g.getByRole('status').waitFor(); await open(); A.equal(await asks(), 0);
+    await copyCode(); await shot(g, '01d-install', { fullPage: true }); await tap(code); await g.getByRole('status', { name: '书签装对没有' }).waitFor(); await open(); A.equal(await asks(), 0);
     const tried = (hours = 0) => g.evaluate(h => localStorage.setItem('nb_bookmark_tried', String(Date.now() - h * 3600000)), hours);
     await tried(); await open(); await btn('不是，关掉').click(); await open(); A.equal(await asks(), 0); await tried(25); await open(); A.equal(await asks(), 0);
     // 白天装、晚上才用也问；贴过书签复制的表就不问了
@@ -143,7 +143,8 @@ const LINES = [
 
   // ---- 再读一次核对
   await nb.evaluate(() => { clicks.length = 0; }); await readAll(); p = await panel(); await shot(nb, '12-helper-after');
-  A.deepEqual(await nb.evaluate(() => [...new Set(clicks)].filter(c => !['刷新', '查看路线', '清空', '确定清空', '结束排单并清空'].includes(c))), []); A.equal(await nb.evaluate(() => clicks.filter(c => c === '刷新').length), 1); A.equal(await nb.evaluate(() => nb.s.tab), '区域'); // 看完回到「区域」
+  A.deepEqual(await nb.evaluate(() => [...new Set(clicks)].filter(c => !['刷新', '查看路线', '清空', '确定清空', '结束排单并清空'].includes(c))), []); A.equal(await nb.evaluate(() => clicks.filter(c => c === '刷新').length), 0); A.equal(await nb.evaluate(() => nb.s.tab), '区域'); // 刚刷新过、没再派，不用再等一遍；看完回到「区域」
+  await ctx.clock.runFor(181000); await readAll(); A.equal(await nb.evaluate(() => clicks.filter(c => c === '刷新').length), 1); A.equal(await panel(), p); // 过了三分钟就先刷新，读出来一样
   A.match(p, /读好 6 条，1 条有问题/); A.match(p, /33014\s*349 单，已派 233 单[\s\S]*1-116 90008[\s\S]*117-233 90010\s*234-349\n/); A.match(p, /33018\s*302 单，已派 302 单[\s\S]*144-302 已派/); A.equal(p.match(/号码不连续/g).length, 1);
   await click('复制号段表'); const after = await clip(); A.match(after, /33014-1NB\t1-116\t116\t90008/); A.match(after, /33014-3NB\t234-349\t116\t\t/); A.match(after, /33018-2NB\t144-302\t159\t\?\t/); A.match(after, /33018\t@\t90017003\t159/);
   await paste('#nb-table', after); t = await text(site); await shot(site, '12-checked', { fullPage: true }); A.doesNotMatch(t, /书签是旧的/);
