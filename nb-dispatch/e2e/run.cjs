@@ -135,7 +135,7 @@ const LINES = [
   await nb.bringToFront(); await site.evaluate(() => 0); await ui('[aria-label="粘贴派单表"]').click(); await nb.evaluate(() => { nb.s.checked = []; clicks.length = 0; });
   await nb.evaluate(v => { const d = new DataTransfer(); d.setData('text/plain', v); document.querySelector('#nb-helper').shadowRoot.querySelector('[aria-label="粘贴派单表"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, list);
   const tick = async (no, from) => { await ui('.job', { hasText: `${no} ${from}-` }).filter({ hasText: `${no} ${from}-` }).getByRole('button').click(); await until(idle, '勾太久'); };
-  const confirm = async id => { await nb.locator('.bottom-bar__assign-btn').click(); await nb.getByPlaceholder('司机号', { exact: true }).fill(id); await nb.getByRole('button', { name: '确认派单' }).click(); await ctx.clock.runFor(5200); };
+  const confirm = async id => { await nb.locator('.bottom-bar__assign-btn').click(); await nb.getByPlaceholder('搜索司机姓名或完整司机号').fill(id); await nb.getByRole('button', { name: '确认派单' }).click(); await ctx.clock.runFor(5200); };
   await tick('33014', 1); A.deepEqual(await nb.evaluate(() => [nb.s.checked.length, nb.s.checked.every(i => nb.all[0].list.find(o => o.id === i).stop < 116)]), [116, true]); A.match(await panel(), /勾好了 116 单，号已复制/); await shot(nb, '11-helper-tick');
   A.deepEqual((await nb.evaluate(() => [...new Set(clicks)])).filter(c => /分配|确认派单|刷新|重置|清除/.test(c)), []); // 书签自己不点派单
   await confirm('90008'); A.ok((await jobs()).includes('33014 1 ok')); await tick('33014', 117); await confirm('90010'); // 派完一段接着勾下一段，不用自己清

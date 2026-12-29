@@ -203,7 +203,7 @@ describe('试用书签', () => {
     expect(decodeURIComponent(bookmarkHref(true).slice('javascript:'.length))).toBe(bookmarkCode(true));
   });
   it('普通书签里没有自动排线；试用的也不派司机、不点「重置」', () => {
-    for (const w of ['自动排线', '清除排单\'', 'NBSide', 'yowT', 'Claude', '/*SIDE']) expect(normal, w).not.toContain(w);
+    for (const w of ['自动排线', '^清除排单', 'NBSide', 'yowT', 'Claude', '/*SIDE']) expect(normal, w).not.toContain(w);
     expect(code).not.toContain('/*SIDE');
     expect(code).not.toMatch(/(press|btns?)\('(分配司机|确认派单|重置|确定重置)'/);
   });

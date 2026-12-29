@@ -78,7 +78,8 @@
   const note = s => { au.log.push(`${Math.round((Date.now() - au.t0) / 1000)}s ${s}`); if (au.log.length > 60) au.log.splice(0, 10); };
   const report = (m, no) => { try { return tellAll(m, no); } catch (e) { return `NB 自动排线的问题　书签 ${VER}\n${no || ''} ${m}\n报告没写全：${e.message}`; } };
   const tellAll = (m, no) => {
-    const talk = [...document.querySelectorAll(`${WIN},.el-message,.el-notification`)].filter(e => vis(e) && (!e.matches('.el-dialog') || /总里程|清除|撤销|区域/.test(e.innerText))).map(e => e.innerText.replace(/\s+/g, ' ')).join('|');
+    // 写着司机的整块不抄；「疑似飞单」只抄到单子列表前面
+    const talk = [...document.querySelectorAll(`${WIN},.el-message,.el-notification`)].filter(e => vis(e) && !/司机|派单|分配给|转给|Transfer/.test(e.innerText) && (!e.matches('.el-dialog') || /总里程|清除|撤销|区域/.test(e.innerText))).map(e => e.innerText.replace(/\s+/g, ' ').split('订单号')[0]).join('|');
     const mask = s => s.replace(/\S*\d{6,}\S*/g, '#'), cut = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s), get1 = f => { try { return f(); } catch (e) { return `读不了：${e.message}`; } }, names = new Set();
     eachPart(c => { const n = c.type.__name || c.type.name; if (n && !/^El[A-Z]|Transition|^Base|^Router/.test(n)) names.add(n); });
     const v = no && au.view[no], shown = [...document.querySelectorAll('button')].filter(vis).map(b => b.innerText.trim().replace(/\s+/g, ' ') + (b.disabled ? '(灰)' : '')).filter(t => /[\u4e00-\u9fff]/.test(t) && t.length < 18);
@@ -113,8 +114,10 @@
     if (v.given) stopLine(T('已经有司机了，没动', 'Drivers are already assigned. Not touched'), { skip: true });
     if ((v.old || v.virtual) && !redo) stopLine(v.old ? T(`已经排过 ${v.old} 单，没动`, `${v.old} orders are already scheduled. Not touched`) : T(`有 ${v.virtual} 条虚拟路线，没动`, `${v.virtual} virtual routes. Not touched`), { skip: true, redo: true });
     if (v.old) {
-      step(T('清掉旧的排单', 'clearing the old schedule')); await press('清除排单', boxOf());
-      const ask = await till(() => [...document.querySelectorAll('.el-message-box,.el-dialog')].find(e => vis(e) && /确定清除该路线的/.test(e.innerText)), 5000, T('清除排单的窗口没出来', 'The clear window did not open'));
+      // 12/29 起按钮后面带着单数，写成「清除排单(302)」。有勾着的单时 NB 只清勾着的，所以单数要对得上整条线
+      step(T('清掉旧的排单', 'clearing the old schedule')); const b = need(await till(() => [...boxOf().querySelectorAll('button')].find(q => vis(q) && !q.disabled && /^清除排单/.test(q.innerText.trim())), 6000), T('NB 里没看到「清除排单」', 'Cannot find 「清除排单」 in NB')), n = +(b.innerText.match(/\d+/) || [v.old])[0];
+      need(n === v.old, T(`这条排过 ${v.old} 单，NB 说只能清 ${n} 单，没动`, `${v.old} orders are scheduled, but NB would clear ${n}. Not touched`)); b.click();
+      const ask = await till(() => [...document.querySelectorAll('.el-message-box,.el-dialog')].find(e => vis(e) && /确定清除/.test(e.innerText)), 5000, T('清除排单的窗口没出来', 'The clear window did not open'));
       await press('确定', ask); await till(() => !sorted(no), 15000, T('旧的排单没清掉', 'The old schedule was not cleared')); au.wiped = true; await S(900); await tidy(); await openAll(no);
     }
     for (let i = 0; i < 8 && virtual(no); i++) {

@@ -50,7 +50,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   await nb.evaluate(() => { nb.all.find(a => a.no === '33030').list.slice(0, 20).forEach(o => nb.real.set(o.id, '90008')); clicks.length = 0; });
   await ui('button:has-text("排剩下的 2 条")').click(); await until(idle, '太久', 900); p = await panel(); await shot(nb, 'a7-rest');
   A.match(p, /33014[\s\S]*✓ 排好了/); A.match(p, /33030[\s\S]*已经有司机了，没动/); A.match(p, /排好 1 条，349 单，没排成：33030。点上面的「复制号段表」/); A.deepEqual((await applied()).map(a => a[0]), ['33019', '33014']); A.doesNotMatch(p, /复制问题/);
-  for (const c of ['清除排单', '确定撤销', '分配司机', '确认派单', '重置']) A.ok(!(await did()).includes(c), c);
+  for (const c of ['清除排单', '确定撤销', '分配司机', '确认派单', '重置']) A.ok(!(await did()).some(t => t.startsWith(c)), c);
   A.deepEqual((await applied())[1].slice(1).map((n, j) => Math.abs(n - [116, 117, 116][j]) < 8), [true, true, true]); // 圈出来的就是分区图的三块
   await ui('button:text-is("复制号段表")').click(); const table = await nb.evaluate(() => got); A.match(table, /33014\t33014-1NB\t1-1\d\d\t/); A.match(table, /33019-2NB\t/); // 不用再读一遍
   log('排剩下的');
@@ -89,8 +89,11 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   await nb.evaluate(() => { nb.s.skew = 60; }); await go('33018'); A.match(await panel(), /没存。旧的排单已经清掉了，这条要重新排/); await nb.evaluate(() => { nb.s.skew = 0; });
   // 整条给一个人；不排的不在「剩下的」里
   await row('33025').locator('select').selectOption('1'); await go('33025'); A.deepEqual((await applied()).at(-1), ['33025', 121]);
-  // 派司机的窗口开着：不碰，也不抄窗口里的字（里面有人名）
-  await nb.evaluate(() => { nb.s.dialog = '派单'; clicks.length = 0; }); await go('33019'); p = await panel(); A.match(p, /NB 里有弹窗开着/); await ui('button:text-is("复制问题，发给 Claude")').click(); A.doesNotMatch(await nb.evaluate(() => got), /本次分配/); A.deepEqual(await did(), []); await nb.evaluate(() => { nb.s.dialog = ''; });
+  // 派司机的窗口、疑似飞单的窗口开着：不碰，也不抄窗口里的人名、地址、单号
+  for (const win of ['派单', '飞单']) {
+    await ctx.clock.runFor(2000); await nb.evaluate(w => { const os = nb.all.find(l => l.no === '33019').list.slice(0, 2).map(o => o.id); clicks.length = 0; if (w === '派单') Object.assign(nb.s, { dialog: w, give: os, rows: ['90019'], names: { 90019: '某人' } }); else nb.s.flying = os; }, win); await go('33019'); A.match(await panel(), /NB 里有弹窗开着/, win);
+    A.match(await nb.evaluate(() => document.querySelector('#app').innerText), win === '派单' ? /某人 \(90019\)/ : /Main St/); await ui('button:text-is("复制问题，发给 Claude")').click(); const told = await nb.evaluate(() => got); A.doesNotMatch(told, /某人|Main St|N26|本次分配/); if (win === '飞单') A.match(told, /检测到疑似飞单/); A.deepEqual(await did(), []); await nb.evaluate(() => { nb.s.dialog = ''; nb.s.flying = null; nb.s.names = {}; });
+  }
   // 人正排到一半：不碰
   await nb.evaluate(() => { __nbHelper.state.job = null; nb.s.checked = ['a', 'b']; clicks.length = 0; }); await go('33019'); A.match(await panel(), /NB 里勾着 2 单/); A.deepEqual(await nb.evaluate(() => clicks), []);
   log('没存上、停、整条一个人');
