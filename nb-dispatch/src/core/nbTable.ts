@@ -128,6 +128,10 @@ export const takePlan = (routes: RouteData[], asks: PlanAsk[], reg: DriverRegist
   return routes.map(r => (to.has(r.id) ? { ...r, ...driverFields(to.get(r.id)!, reg), isHold: false, isDriverOff: false } : r));
 };
 
+/** NB 派给 id 了，而这一行还没定人，或者只写着哪家中介、NB 里正是他家的人：照 NB 补上就行，不算派错 */
+const fills = (row: RouteData, id: string, reg: DriverRegistry): boolean =>
+  !row.isHold && /^\d/.test(id) && (!row.driverId || (!!nbDriver(row.driverId, row.driverGroup, reg).team && (teamOfNbId(id) === row.driverGroup || reg[id]?.group === row.driverGroup)));
+
 /**
  * 把号段表套到排班表上。号段和单数以 NB 为准；司机以网站为准，
  * 只有网站还没定人（空的或只有中介主号）而 NB 已经派了同一家的人时，才照 NB 补上。
@@ -160,9 +164,7 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
     next = next.map(r => {
       const nbAssigned = byId.get(r.id);
       if (nbAssigned === undefined) return r;
-      const mine = nbDriver(r.driverId || '', r.driverGroup, reg), same = teamOfNbId(nbAssigned) === r.driverGroup || reg[nbAssigned]?.group === r.driverGroup;
-      const fill = nbAssigned && !nbAssigned.startsWith('?') && !r.isHold && (!r.driverId || (mine.team && same));
-      return { ...r, nbAssigned, ...(fill ? { ...driverFields(nbAssigned, reg), isDriverOff: false } : {}) };
+      return { ...r, nbAssigned, ...(fills(r, nbAssigned, reg) ? { ...driverFields(nbAssigned, reg), isDriverOff: false } : {}) };
     });
     // Claude 分好的人：这条线刚照 NB 起的，司机只是默认的，直接换成它分的；本来就在表里的，留着，先问
     const asks = planAsks(buildLines(next).find(l => l.base === line.base)!, line.plan, reg), fresh = kind !== 'ranges';
@@ -199,7 +201,8 @@ export function sayTable(results: LineResult[], { batchId, date, due = '', live 
 
 /* ---- 书签「复制派单结果」：把 NB 里真实的派法整张搬过来 ---- */
 export interface BoardRow { from: number; to: number; n: number; id: string; name: string; extra: boolean; loose: boolean; /** 最后这几单送掉了，说不准是他的还是下一个人的 */ edge?: number }
-export interface NbBoard { batchId: string; date: string; lines: { base: string; total: number; /** NB 写着整条派完了 */ full: boolean; rows: BoardRow[] }[] }
+export interface BoardLine { base: string; total: number; /** NB 写着整条派完了 */ full: boolean; rows: BoardRow[] }
+export interface NbBoard { batchId: string; date: string; lines: BoardLine[] }
 /** 书签「复制单量」的表 */
 export const isNbTotals = (text: string) => /(^|\n)NB单量\t/.test(text);
 export const isNbBoard = (text: string) => /(^|\n)NB派线\t/.test(text);
@@ -218,6 +221,13 @@ export function parseNbBoard(text: string): NbBoard | null {
   return { batchId: batch?.batchId ?? '', date: batch?.date ?? '', lines: [...lines.values()].filter(l => l.rows.length) };
 }
 
+/** 整条线的几段，飞单不算。交界那几单送掉了、说不准是谁的：网站上核对过的切点落在里面，就照网站的切 */
+const mainRows = ({ rows }: BoardLine, old: Line | undefined): BoardRow[] => {
+  const main = rows.filter(r => !r.extra).map(r => ({ ...r }));
+  main.forEach((r, i) => { const q = main[i + 1], cut = r.edge && q && old && isChecked(old) ? old.rows.find(o => !isExtra(o.row) && o.end >= r.to - r.edge! && o.end < r.to)?.end : 0; if (cut) { q.n += r.to - cut; r.n -= r.to - cut; r.to = cut; q.from = cut + 1; } });
+  return main;
+};
+
 /**
  * 表里有的线，人、单数、号段都照 NB 换掉；没有的线不动。
  * 留着网站的有两种：NB 里还挂在中介大号上，而这一段已经填了他家报的司机，那是等着转单的；整段送完了、NB 里看不到是谁的（号写 ?）。
@@ -226,10 +236,8 @@ export function parseNbBoard(text: string): NbBoard | null {
 export function applyNbBoard(routes: RouteData[], table: NbBoard, reg: DriverRegistry, date: string): { routes: RouteData[]; left: { base: string; n: number }[]; sent: { base: string; n: number }[]; loose: string[] } {
   const has = new Set(table.lines.map(l => l.base)), out = routes.filter(r => !has.has(baseOf(r.routeNum))), left: { base: string; n: number }[] = [], sent: typeof left = [], loose: string[] = [];
   const was = buildLines(routes);
-  for (const { base, total, full, rows } of table.lines) {
-    const main = rows.filter(r => !r.extra).map(r => ({ ...r })), extra = rows.filter(r => r.extra), k = main.length || 1, old = was.find(l => l.base === base);
-    // 交界那几单送掉了、说不准是谁的：网站上核对过的切点落在里面，就照网站的切
-    main.forEach((r, i) => { const q = main[i + 1], cut = r.edge && q && old && isChecked(old) ? old.rows.find(o => !isExtra(o.row) && o.end >= r.to - r.edge! && o.end < r.to)?.end : 0; if (cut) { q.n += r.to - cut; r.n -= r.to - cut; r.to = cut; q.from = cut + 1; } });
+  for (const line of table.lines) {
+    const { base, total, full, rows } = line, old = was.find(l => l.base === base), main = mainRows(line, old), extra = rows.filter(r => r.extra), k = main.length || 1;
     const make = (r: BoardRow, routeNum: string, routeLocation: string): RouteData => {
       const range = `${r.from}-${r.to}`, before = old?.rows.find(o => isExtra(o.row) === r.extra && o.start === r.from && o.end === r.to)?.row;
       const keep = before?.driverId && (r.id === '?' || (isTeamMain(r.id) && before.driverGroup === teamOfNbId(r.id))) ? { driverId: before.driverId, driverName: before.driverName, driverGroup: before.driverGroup, driver: before.driver } : null;
@@ -253,6 +261,38 @@ export function doneOnly(table: NbBoard, routes: RouteData[]): { table: NbBoard;
   const on = new Set(routes.map(r => baseOf(r.routeNum))), kept = table.lines.flatMap(l => { const n = l.full ? 0 : l.total - l.rows.reduce((s, r) => s + (r.id ? r.n : 0), 0); return n > 40 && on.has(l.base) ? [{ base: l.base, n }] : []; });
   return { table: { ...table, lines: table.lines.filter(l => !kept.some(k => k.base === l.base)) }, kept };
 }
+
+/** 派单结果里，人和这张表不一样的一处 */
+export interface BoardDiff { base: string; text: string }
+/**
+ * 派单结果和表上排的，哪几段不是一个人。分不出是派错了，还是特意在 NB 里换的，所以列出来让人看，不自己换。
+ * 表上的号段照 NB 核对过，就按号比；还是估的，只能按次序比，段数都不一样就整条列出来。
+ * 不算的：表上还没定人；中介还没报司机，NB 里是他家的人；还挂在他家大号上；送完了，看不出是谁。
+ */
+export function boardDiffs(routes: RouteData[], table: NbBoard, reg: DriverRegistry): BoardDiff[] {
+  const odd = (row: RouteData, id: string) => /^(wrong|extra)$/.test(assignState({ ...row, nbAssigned: id }, reg)) && !fills(row, id, reg);
+  const here = (r: RouteData) => (r.isHold ? 'HOLD' : r.driverName || r.driverId || t('没定', 'nobody')), there = (r: BoardRow) => { const f = driverFields(r.id, reg); return r.id === '?' ? t('看不出是谁', 'unclear') : r.id ? `${r.id} ${(!reg[f.driverId!] && r.name) || f.driverName}` : t('没派', 'nobody'); };
+  const lines = buildLines(routes);
+  return table.lines.flatMap(line => {
+    const { base } = line, old = lines.find(l => l.base === base), nb = mainRows(line, old).filter(r => !r.loose), rows = old?.rows.filter(r => !isExtra(r.row) && r.end >= r.start) ?? [];
+    if (!old || !nb.length || rows.every(r => !r.row.driverId && !r.row.isHold)) return [];
+    const say = (from: number, to: number, r: RouteData, q: BoardRow): BoardDiff => ({ base, text: t(`${base} 的 ${from}-${to} 表上是 ${here(r)}，NB 里是 ${there(q)}`, `${base} ${from}-${to} is ${here(r)} here, ${there(q)} in NB`) });
+    if (isChecked(old)) return rows.flatMap(r => nb.flatMap(q => { const from = Math.max(r.start, q.from), to = Math.min(r.end, q.to); return from <= to && odd(r.row, q.id) ? [say(from, to, r.row, q)] : []; }));
+    // 一个人连着跑两段的，NB 里可能合成一段
+    const mine = rows.filter((r, i) => !i || here(r.row) !== here(rows[i - 1].row)), given = nb.reduce<BoardRow[]>((all, q) => { const p = all[all.length - 1]; if (p && p.id === q.id) p.to = q.to; else all.push({ ...q }); return all; }, []);
+    if (mine.length === given.length) return mine.flatMap((r, i) => (odd(r.row, given[i].id) ? [say(given[i].from, given[i].to, r.row, given[i])] : []));
+    return [{ base, text: t(`${base} 表上是 ${mine.map(r => here(r.row)).join('、')}，NB 里是 ${given.map(there).join('、')}`, `${base} is ${mine.map(r => here(r.row)).join(', ')} here, ${given.map(there).join(', ')} in NB`) }];
+  });
+}
+/** 派单结果当成号段表用：号段照 NB，人留着表上的，派错的标红（applyNbTable）。表上核对过的切点不动 */
+export const asNbTable = (board: NbBoard, routes: RouteData[]): NbTable => {
+  const lines = buildLines(routes);
+  return { batchId: board.batchId, date: board.date, lines: board.lines.map(line => {
+    const old = lines.find(l => l.base === line.base), parts = mainRows(line, old).filter(r => !r.loose).map(r => ({ from: r.from, to: r.to, driver: r.id })), end = parts[parts.length - 1]?.to ?? 0;
+    const own = old && isConfirmed(old) ? zonesOf(old).map(z => ({ from: z.start, to: z.end })) : [], last = own[own.length - 1]; if (last && end >= last.from) last.to = end;
+    return { base: line.base, zones: own, soft: [], parts, drivers: [], plan: [], note: '' };
+  }) };
+};
 
 /** 书签刚派好、派错的几段：线 号段 现在在谁名下，看不出是谁写 ? */
 export const isNbGiven = (text: string) => /(^|\n)NB已派\t/.test(text);

@@ -126,7 +126,15 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
       // 做完以后人自己去转别的单：不替他填，免得填成上一次的人
       await nb.evaluate(() => { nb.s.picks = nb.all.find(l => l.no === '33018').list.slice(200, 203).map(o => o.id); document.querySelector('main').click(); Object.assign(nb.s, { dialog: '转单', to: '', toSel: '', drop: false }); }); await x.run(3500); A.equal(await nb.evaluate(() => nb.s.to + nb.s.toSel), ''); await h.tap('取消'); await nb.evaluate(() => { nb.s.picks = []; }); log('派错、转单');
       // 读派单结果：自己送过去，没派完的线留着网站的，能换回来
-      await h.press('读派单结果'); await x.run(4000); A.match(await say(site), /派单结果到了，1 条线[^]*照 NB 填好了：1 条线，302 单。没派完的线没动：33019 87 单没派。?\s*换回原来的/); A.equal((await board(site)).length, 10); await x.shot(site, '6-board'); await site.getByRole('button', { name: '换回原来的' }).click(); await x.run(1000); A.equal((await board(site)).length, 10); A.doesNotMatch(await say(site), /换回原来的/); await x.close(); log('读派单结果');
+      await h.press('读派单结果'); await x.run(4000); A.match(await say(site), /派单结果到了，1 条线[^]*照 NB 填好了：1 条线，302 单。没派完的线没动：33019 87 单没派。?\s*换回原来的/); A.equal((await board(site)).length, 10); await x.shot(site, '6-board'); await site.getByRole('button', { name: '换回原来的' }).click(); await x.run(1000); A.equal((await board(site)).length, 10); A.doesNotMatch(await say(site), /换回原来的/);
+      // 全派完了，可是有一段派错过：别的照 NB 填，这一段留着表上的人、标红，列出来让人看。中介的消息不跟着变
+      await nb.evaluate(() => { nb.s.names['90023'] = 'Ismail Test'; }); await pick('33019 87-173'); await h.assign((await jobs()).find(j => j.startsWith('33019 87-173')).split(' ')[2], 87); await h.press('重读'); await x.run(4000);
+      A.match(await say(site), /派单结果到了，2 条线 [^]*NB 里派的人，有 1 处和这张表不一样：33019 的 1-86 表上是 Julio，NB 里是 90011 Chong。特意换的，点「照 NB 的改」。不是的话就是派错了，告诉 Lin。\s*照 NB 的改\s*先不改/); A.match(await h.panel(), /网站上要你点一下：NB 里派的人，有 1 处和这张表不一样/);
+      A.match((await board(site)).find(r => r.startsWith('33019-2-1')), /86 1-86 90011$/); A.equal(await site.evaluate(() => JSON.parse(localStorage.getItem('nb_dispatch_routes')).find(r => r.routeNum === '33019-2-1').driverName), 'Julio'); await nav(site, '2 NB 排单'); await site.getByRole('button', { name: /33019/ }).first().click(); await x.shot(site, '7-odd', { fullPage: true }); A.match(await body(site), /1-86 在 NB 里派的是 90011，这里是 90019 Julio/);
+      await site.getByRole('button', { name: '先不改' }).click(); await x.run(3000); A.doesNotMatch(await say(site), /照 NB 的改/); A.doesNotMatch(await h.panel(), /网站上要你点一下/); A.match(await body(site), /1-86 在 NB 里派的是 90011，这里是 90019 Julio/);
+      // 再读一次还会问；点了「照 NB 的改」就换成 NB 里的人，也能换回来
+      await h.press('重读'); await x.run(4000); await site.getByRole('button', { name: '照 NB 的改' }).click(); await x.run(1000); A.equal(await site.evaluate(() => JSON.parse(localStorage.getItem('nb_dispatch_routes')).find(r => r.routeNum === '33019-2-1').driverName), 'Chong'); A.match(await say(site), /照 NB 填好了：1 条线，173 单。\s*换回原来的/); A.doesNotMatch(await say(site), /照 NB 的改/);
+      await h.press('重读'); await x.run(4000); A.match(await say(site), /派单结果到了，2 条线，人都对得上/); await x.close(); log('读派单结果');
     },
     // ---- NB 不让别的页面连：不报错，写清楚；复制粘贴照旧
     async () => {

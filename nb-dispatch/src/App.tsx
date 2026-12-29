@@ -9,7 +9,7 @@ import LinkStrip, { type Notice } from './views/LinkStrip';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
 import { baseOf, buildFromTotals, buildLines, defaultK, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
-import { applyNbBoard, applyNbGiven, applyNbTable, assignList, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
+import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, boardDiffs, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
 import { linkStep, readNow, sameBatch, seenAfter, type NbNow, type Seen } from './core/nbLink';
 import { NB_URL, showNb, useNbLink, useSameBoard, type Card, type Reply } from './link';
 import { parseNbRoster } from './core/roster';
@@ -1811,7 +1811,7 @@ const App: React.FC = () => {
     // 本机多出来的人留着（比如刚贴过总表），那边删掉的去掉
     const reg = snap.registry ? withCodeDrivers({ ...registry, ...keepNames(snap.registry, registry) }, liveTombstones(snap.deletedDriverIds || [])) : registry;
     if (!snap.batchInfo || boardDay(snap.batchInfo) !== boardDay(batchInfo)) forgetProgress();
-    setRoutes(tidyRows(snap.routes, reg)); setNbReport(null); setNbSeen(freshSeen);
+    setRoutes(tidyRows(snap.routes, reg)); setNbReport(null); setNbOdd(null); setNbSeen(freshSeen);
     if (snap.batchInfo) setBatchInfo(snap.batchInfo);
     setRegistry(reg);
     setEbinderData(snap.ebinderData ?? null);
@@ -1948,7 +1948,7 @@ const App: React.FC = () => {
     if (routes.length && [batchInfo.date, boardDay(batchInfo)].includes(info.date) && !window.confirm(t(`已经有一张 ${info.date} 的表了，改过的司机会丢。还是要换掉吗？`, `There is already a board for ${info.date}. Your driver changes will be lost. Replace it?`))) return null;
     const next = autoAssign(tidyRows(list, registry));
     if (offDate !== info.date) { setEbinderManualOverrides({}); setOffDate(info.date); }
-    forgetProgress(); setNbReport(null); setNbSeen(freshSeen);
+    forgetProgress(); setNbReport(null); setNbOdd(null); setNbSeen(freshSeen);
     setRoutes(next);
     setBatchInfo(info);
     setHasStarted(true);
@@ -1984,9 +1984,13 @@ const App: React.FC = () => {
   const [nbReport, setNbReport] = useState<TableSay | null>(null);
   useEffect(() => setNbReport(null), [dispatchDate]);
 
-  /** 照 NB 真实的派法换表。fresh：从头起一张。kept 是连着 NB 时没派完、先留着网站的线。返回要说的话 */
-  const putBoard = (board: NbBoard, fresh: boolean, kept: { base: string; n: number }[] = []) => {
-    const date = board.date || dispatchDate, out = applyNbBoard(fresh ? [] : routes, board, registry, date), next = out.routes.map(withCapacity), left = (l: { base: string; n: number }) => t(`${l.base} ${l.n} 单`, `${l.base} ${l.n}`);
+  /**
+   * 照 NB 真实的派法换表。fresh：从头起一张。返回要说的话。连着 NB 时自己换，所以有两种线不照换：
+   * kept 没派完的，先留着网站的；odd 人和表上不一样的，人留着表上的，派错的标红，等人看过再定。
+   */
+  const putBoard = (all: NbBoard, fresh: boolean, kept: { base: string; n: number }[] = [], odd = new Set<string>()) => {
+    const pick = (yes: boolean): NbBoard => ({ ...all, lines: all.lines.filter(l => odd.has(l.base) === yes) }), board = pick(false);
+    const date = board.date || dispatchDate, out = applyNbBoard(fresh ? [] : routes, board, registry, date), next = (odd.size ? applyNbTable(out.routes, asNbTable(pick(true), out.routes), registry, () => []).routes : out.routes).map(withCapacity), left = (l: { base: string; n: number }) => t(`${l.base} ${l.n} 单`, `${l.base} ${l.n}`);
     if (fresh) {
       forgetProgress();
       if (offDate !== date) { setEbinderManualOverrides({}); setOffDate(date); }
@@ -1997,7 +2001,7 @@ const App: React.FC = () => {
     setBatchInfo(prev => ({ ...(fresh ? { date, batchId: '' } : prev), ...(board.batchId ? { batchId: board.batchId } : {}), totalVolume: volumeOf(next) }));
     setHasStarted(true);
     const got = board.lines.length, sum = board.lines.reduce((n, l) => n + l.rows.reduce((s, r) => s + r.n, 0), 0);
-    return { next, bad: out.left.length > 0 || out.loose.length > 0, say: [t(`照 NB 填好了：${got} 条线，${sum} 单`, `Filled in from NB: ${got} lines, ${sum} orders`),
+    return { next, bad: out.left.length > 0 || out.loose.length > 0, say: [got ? t(`照 NB 填好了：${got} 条线，${sum} 单`, `Filled in from NB: ${got} lines, ${sum} orders`) : '',
       out.sent.length ? t(`司机已经在送了，${out.sent.map(l => `${l.base} 少了 ${l.n} 单`).join('、')}，是送掉的，不是没派`, `Drivers are already delivering. ${out.sent.map(l => `${l.base} shows ${l.n} fewer`).join(', ')}: those are delivered, not unassigned`) : '',
       out.left.length ? t(`还没派的没放进来：${out.left.map(left).join('、')}`, `Not assigned yet, left out: ${out.left.map(left).join(', ')}`) : '',
       kept.length ? t(`没派完的线没动：${kept.map(left).join('、')}没派`, `Lines not fully assigned were left alone: ${kept.map(left).join(', ')} still open`) : '',
@@ -2007,10 +2011,11 @@ const App: React.FC = () => {
   const handleNbBoard = (text: string): true | null => {
     const board = parseNbBoard(text);
     if (!board?.lines.length) return null;
-    const other = routes.length > 0 && !!board.date && boardDay(batchInfo) !== board.date;
+    const other = routes.length > 0 && !!board.date && boardDay(batchInfo) !== board.date, diffs = other ? [] : boardDiffs(routes, doneOnly(board, routes).table, registry);
     if (other ? !window.confirm(t(`派单结果是 ${board.date} 的班，网站上这张是 ${batchInfo.date} 的。\n换成 ${board.date} 的？`, `These assignments are for ${board.date}, but the board is for ${batchInfo.date}.\nReplace it with ${board.date}?`))
-      : routes.length > 0 && !window.confirm(t('照 NB 里真实的派法，换掉这张表的司机、单数和号段？', 'Replace the drivers, counts and ranges on this board with what is really assigned in NB?'))) return true;
-    const { bad, say } = putBoard(board, other || !routes.length);
+      : routes.length > 0 && !window.confirm(t('照 NB 里真实的派法，换掉这张表的司机、单数和号段？', 'Replace the drivers, counts and ranges on this board with what is really assigned in NB?')
+        + (diffs.length ? t(`\n\n有 ${diffs.length} 处和表上的人不一样，先看看是不是派错了：\n`, `\n\n${diffs.length} drivers differ from this board. Check that these are not wrong assignments:\n`) + diffs.slice(0, 15).map(d => d.text).join('\n') : ''))) return true;
+    const { bad, say } = putBoard(board, other || !routes.length); setNbOdd(null);
     setShowPasteTableModal(false);
     setView('main');
     setCloudStatus({ type: bad ? 'error' : 'success', message: say });
@@ -2059,6 +2064,12 @@ const App: React.FC = () => {
   /** 这个批次的单量上次拿到哪了 */
   const [nbSeen, setNbSeen] = useState<Seen | null>(() => { try { return JSON.parse(localStorage.getItem('nb_link_totals') || 'null'); } catch { return null; } });
   useEffect(() => { if (nbSeen) localStorage.setItem('nb_link_totals', JSON.stringify(nbSeen)); }, [nbSeen]);
+  /** 派单结果里，人和表上不一样的线。人看过才照 NB 改 */
+  const [nbOdd, setNbOdd] = useState<NbBoard | null>(null), oddNow = useMemo(() => (nbOdd ? boardDiffs(routes, nbOdd, registry) : []), [nbOdd, routes, registry]);
+  const takeOdd = () => {
+    const { next, say } = putBoard({ ...nbOdd!, lines: nbOdd!.lines.filter(l => oddNow.some(d => d.base === l.base)) }, false);
+    setNbOdd(null); setUndo(undoOf(next, `${say}${t('。', '.')}`, t('换回原来的', 'Put it back')));
+  };
   /** 最近收到了什么 */
   const [nbLast, setNbLast] = useState('');
   /** 别的批次送来的表，先放在书签那边等人点。refused 是人说了不要的 */
@@ -2069,7 +2080,7 @@ const App: React.FC = () => {
 
   const undoOf = (after: RouteData[], text: string, label: string): Undo => ({ text, label, after, routes, batchInfo, off: ebinderManualOverrides, offDate, progress: PROGRESS.map(k => localStorage.getItem(k)) });
   const takeBack = (u: Undo) => {
-    setRoutes(u.routes); setBatchInfo(u.batchInfo); setEbinderManualOverrides(u.off); setOffDate(u.offDate); setUndo(null); setNbReport(null); setPlanAsk([]);
+    setRoutes(u.routes); setBatchInfo(u.batchInfo); setEbinderManualOverrides(u.off); setOffDate(u.offDate); setUndo(null); setNbReport(null); setNbOdd(null); setPlanAsk([]);
     u.progress.forEach((v, i) => { if (v !== null) localStorage.setItem(PROGRESS[i], v); });
   };
   const rowsFor = (now: NbNow, bases: string[], zones: Record<string, number> = {}) => buildFromTotals(Object.fromEntries(bases.map(b => [b, { total: now.totals[b], k: zones[b] || defaultK(b) }])), now.date, learned);
@@ -2107,7 +2118,9 @@ const App: React.FC = () => {
     }
     if (isNbBoard(text)) {
       const { table, kept } = doneOnly(parseNbBoard(text)!, routes); if (!table.lines.length) return { say: t('还没有哪条线派完，网站没动', 'No line is fully assigned yet. The site was not changed') };
-      const { next, say } = putBoard(table, false, kept); setUndo(undoOf(next, `${say}${t('。', '.')}`, t('换回原来的', 'Put it back'))); setNbLast(t(`派单结果到了，${table.lines.length} 条线`, `Assignments are in, ${table.lines.length} lines`)); return { say };
+      const diffs = boardDiffs(routes, table, registry), odd = new Set(diffs.map(d => d.base)), { next, say } = putBoard(table, false, kept, odd);
+      setNbOdd(odd.size ? { ...table, lines: table.lines.filter(l => odd.has(l.base)) } : null); setUndo(odd.size < table.lines.length ? undoOf(next, `${say}${t('。', '.')}`, t('换回原来的', 'Put it back')) : null);
+      setNbLast(t(`派单结果到了，${table.lines.length} 条线${odd.size ? '' : '，人都对得上'}`, `Assignments are in, ${table.lines.length} lines${odd.size ? '' : '. All drivers match'}`)); return { say };
     }
     const say = handleNbTable(text, true); if (!say || say === true) return { say: '' };
     const mine = say.all.filter(r => r.kind !== 'todo'), look = mine.filter(r => /bad|rebuilt/.test(r.kind)).map(r => `${r.base} ${r.note}`), good = say.good ? (mine.length === 1 ? t(`${mine[0].base} 的号段填好了`, `${mine[0].base} is filled in`) : t(`${say.good} 条线的号段填好了`, `${say.good} lines are filled in`)) : '';
@@ -2127,6 +2140,8 @@ const App: React.FC = () => {
     notices.push({ id: 'risky', ask: true, text: t(`NB 的单量变了：${list}。换上的话，这几条的号段和剪过的单要重来。`, `Volumes changed in NB: ${list}. If you take them, redo the ranges and splits on these lines.`),
       acts: [{ label: t('换上', 'Take them'), go: () => { takeVolumes(nbNow, step.risky); setNbSeen(seenAfter(nbNow, nbSeen)); } }, { label: t('先不换', 'Not now'), go: () => setNbSeen(seenAfter(nbNow, nbSeen)) }] });
   }
+  if (oddNow.length) notices.push({ id: 'odd', ask: true, text: t(`NB 里派的人，有 ${oddNow.length} 处和这张表不一样：${oddNow.slice(0, 4).map(d => d.text).join('；')}${oddNow.length > 4 ? '……' : ''}。特意换的，点「照 NB 的改」。不是的话就是派错了，告诉 Lin。`, `${oddNow.length} drivers in NB differ from this board: ${oddNow.slice(0, 4).map(d => d.text).join('; ')}${oddNow.length > 4 ? '…' : ''}. If that was on purpose, press "Use what NB has". If not, it is a wrong assignment: tell Lin.`),
+    acts: [{ label: t('照 NB 的改', 'Use what NB has'), go: takeOdd }, { label: t('先不改', 'Not now'), go: () => setNbOdd(null) }] });
   if (planDiff.length > 0 && view !== 'allocations') notices.push({ id: 'plan', ask: true, text: t(`侧边栏的 Claude 分的人，有 ${planDiff.length} 段和这里不一样。`, `Claude in the side panel planned other drivers for ${planDiff.length} ranges.`), acts: [{ label: t('去看', 'Show me'), go: () => setView('allocations') }] });
   if (cloudCopy && cloudCopy.day === boardDay(batchInfo)) notices.push({ id: 'cloud', text: t(`云端有同事 ${formatSavedTime(cloudCopy.at)} 存的这一班，可能已经排过了。`, `The cloud has this shift, saved at ${formatSavedTime(cloudCopy.at)}. A colleague may have planned it already.`),
     acts: [{ label: t('打开云端的', 'Open the cloud copy'), go: () => { applySnapshot(cloudCopy.data); markCloudSeen(cloudCopy.at); setCloudCopy(null); } }, { label: t('用这张', 'Keep this one'), go: () => setCloudCopy(null) }] });
@@ -2421,7 +2436,7 @@ const App: React.FC = () => {
         )}
 
         <main className="max-w-7xl mx-auto px-4 md:px-8 mt-8">
-            {view !== 'drivers' && view !== 'bookmarks' && !loading && <LinkStrip state={link} line={nbLast} notices={link === 'on' ? notices : notices.filter(n => /^(plan|cloud|undo)$/.test(n.id))} onInstall={() => { setView('bookmarks'); window.scrollTo(0, 0); }} />}
+            {view !== 'drivers' && view !== 'bookmarks' && !loading && <LinkStrip state={link} line={nbLast} notices={link === 'on' ? notices : notices.filter(n => /^(odd|plan|cloud|undo)$/.test(n.id))} onInstall={() => { setView('bookmarks'); window.scrollTo(0, 0); }} />}
             {otherDay && view !== 'drivers' && view !== 'bookmarks' && !loading && !(link === 'on' && step.go === 'ask') && (
               <div role="alert" className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-amber-950">
                 <b>{t(`这张表是 ${batchInfo.date} 的班，现在该排 ${dispatchDate} 的了。`, `This board is for ${batchInfo.date}. The next shift to plan is ${dispatchDate}.`)}{linked && t('在 NB 换到新批次，就自己开始。', ' Pick the new batch in NB and it starts by itself.')}</b>

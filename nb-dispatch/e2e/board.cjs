@@ -35,7 +35,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   // 网站上先有一张默认的表，再照 NB 换掉
   await paste('THIRD202612231200\n33014 349\n33018 302\n33020 136'); await site.getByRole('button', { name: '生成排线' }).click(); A.notEqual(await who('33014-1NB'), '3261');
   await paste(t1); await shot(site, 'b2-modal'); await site.getByRole('button', { name: '照 NB 填' }).click();
-  A.match(asked.join(), /照 NB 里真实的派法/); A.deepEqual([await who('33014-1NB'), await who('33014-2NB'), await who('33014-3NB'), await who('33018-1NB'), await who('33020-1NB')], ['3261', '90004', '13952', '90002', '90003']);
+  A.match(asked.join(), /照 NB 里真实的派法/); A.match(asked.join('\n'), /处和表上的人不一样，先看看是不是派错了：\n33014 /); A.deepEqual([await who('33014-1NB'), await who('33014-2NB'), await who('33014-3NB'), await who('33018-1NB'), await who('33020-1NB')], ['3261', '90004', '13952', '90002', '90003']);
   A.deepEqual([await num('33014-2NB'), await num('33018-2NB')], ['117', '159']); let t = await text(); A.match(t, /33020 66 单/); A.doesNotMatch(t, /≈\d/);
   // 中介报了号：派单表变成转单。书签在「司机」面板选好那个规划号，「转单」「确定」由人点
   await site.getByLabel('33018-1NB 谁跑', { exact: true }).evaluate(e => { const o = document.createElement('option'); o.value = '90002001'; e.append(o); }); await site.getByLabel('33018-1NB 谁跑', { exact: true }).selectOption('90002001');

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { linkStep, readNow, sameBatch, seenAfter, type NbNow } from '../src/core/nbLink';
-import { applyNbBoard, applyNbGiven, applyNbTable, assignList, doneOnly, isNbGiven, parseNbBoard, parseNbTable, sayTable } from '../src/core/nbTable';
-import { buildFromTotals, buildLines, driverFields, refreshTotals } from '../src/core/nb';
+import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, assignState, boardDiffs, doneOnly, isNbGiven, parseNbBoard, parseNbTable, sayTable } from '../src/core/nbTable';
+import { buildFromTotals, buildLines, driverFields, nbDriver, refreshTotals } from '../src/core/nb';
 import { INITIAL_DRIVER_REGISTRY as reg, PLACEHOLDER_MAPPING, type BatchInfo, type RouteData } from '../src/types';
 
 const day = '12/24/2026', ID = 'THIRD202612231200', info: BatchInfo = { date: day, batchId: ID, totalVolume: 0 };
@@ -99,6 +99,40 @@ describe('自己送来的表', () => {
     expect(doneOnly(p, []).kept).toEqual([]); // 网站上没有的线照收
     // 只剩几单飞单没派：算派完了
     const some = parseNbBoard(`NB派线\t${ID}\t书签 x\n33025\t=\t121\n33025\t1-118\t118\t90020\tHamal`)!; expect(doneOnly(some, board).kept).toEqual([]);
+  });
+  describe('派单结果里的人和表上不一样：列出来让人看，不自己换', () => {
+    const put = (list: RouteData[], who: Record<string, string>) => list.map(r => (who[r.routeNum] !== undefined ? { ...r, ...driverFields(who[r.routeNum], reg) } : r));
+    const mine = put(board, { '33014-3-1': '3261', '33014-3-2': '90004', '33014-3-3': '13952' }), [sam, , hamal] = mine.map(r => r.driverId!), id = (who: string) => nbDriver(who, '', reg).id;
+    const nb = (rows: string, base = '33014', total = 349) => parseNbBoard(`NB派线\t${ID}\t书签 x\n${base}\t=\t${total}\tfull\n${rows.split('|').map(x => { const [range, who, name = ''] = x.split(' '), [a, b] = range.split('-').map(Number); return `${base}\t${range}\t${b - a + 1}\t${who}\t${name}`; }).join('\n')}`)!;
+    const diffs = (list: RouteData[], t: ReturnType<typeof nb>) => boardDiffs(list, t, reg).map(d => d.text);
+    it('一样的、挂大号的、照中介补上的、看不出是谁的，都不算', () => {
+      for (const mid of ['90004', '90004001', '?']) expect(diffs(mine, nb(`1-116 ${id(sam)}|117-233 ${mid}|234-349 ${id(hamal)}`)), mid).toEqual([]);
+      expect(diffs(put(mine, { '33014-3-1': '', '33014-3-2': '', '33014-3-3': '' }), nb(`1-349 90011`))).toEqual([]); // 表上一个人都没定
+      expect(diffs(mine, nb('1-121 90011', '33099', 121))).toEqual([]); // 表上没有的线
+    });
+    it('号段核对过：按号比，重新圈过的也看得出来', () => {
+      expect(diffs(mine, nb(`1-116 ${id(sam)}|117-233 90002003 Danny|234-349 90011`))).toEqual([expect.stringMatching(/^33014 的 117-233 表上是 .+，NB 里是 90002003 Danny$/), expect.stringMatching(/^33014 的 234-349 表上是 Hamal，NB 里是 90011 Chong$/)]);
+      expect(diffs(mine, nb(`1-130 ${id(sam)}|131-233 90004|234-349 ${id(hamal)}`))).toEqual([expect.stringMatching(/^33014 的 117-130 表上是 .+，NB 里是 90026 Sam$/)]);
+      const hold = mine.map(r => (r.routeNum === '33014-3-3' ? { ...r, isHold: true } : r)); expect(diffs(hold, nb(`1-116 ${id(sam)}|117-233 90004|234-349 ${id(hamal)}`))).toEqual(['33014 的 234-349 表上是 HOLD，NB 里是 90020 Hamal']);
+      // 交界的单送掉了，说不准是谁的：照表上核对过的切，不当成派错
+      const edge = parseNbBoard(`NB派线\t${ID}\t书签 x\n33014\t=\t349\tfull\n33014\t1-118\t118\t${id(sam)}\t\t2\n33014\t119-233\t115\t90004\t\n33014\t234-349\t116\t${id(hamal)}\t`)!; expect(diffs(mine, edge)).toEqual([]);
+    });
+    it('号段还是估的：按次序比；段数不一样就整条列出来', () => {
+      const est = put(start({ '33014': { total: 349, k: 3 } }), { '33014-3-1': '3261', '33014-3-2': '90004', '33014-3-3': '13952' });
+      expect(diffs(est, nb(`1-120 ${id(sam)}|121-230 90004002|231-349 ${id(hamal)}`))).toEqual([]);
+      expect(diffs(est, nb(`1-120 ${id(sam)}|121-230 90004002|231-349 90011`))).toEqual(['33014 的 231-349 表上是 Hamal，NB 里是 90011 Chong']);
+      expect(diffs(est, nb(`1-200 ${id(sam)}|201-349 ${id(hamal)}`))).toEqual([expect.stringMatching(/^33014 表上是 Sam、.+、Hamal，NB 里是 90026 Sam、90020 Hamal$/)]);
+      const two = put(est, { '33014-3-2': '3261' }); expect(diffs(two, nb(`1-230 ${id(sam)}|231-349 ${id(hamal)}`))).toEqual([]); // 一个人连着跑两段，NB 里是一段
+    });
+    it('先不改：号段照 NB，人留着表上的，只有派错的那段标出来', () => {
+      const table = nb(`1-116 ${id(sam)}|117-233 90004|234-349 90011`), keep = (list: RouteData[]) => applyNbTable(list, asNbTable(table, list), reg, () => []).routes.filter(r => r.routeNum.startsWith('33014'));
+      for (const list of [mine, put(start({ '33014': { total: 349, k: 3 } }), { '33014-3-1': '3261', '33014-3-2': '90004', '33014-3-3': '13952' })]) {
+        const out = keep(list); expect(out.map(r => [r.driverId, r.nbRange])).toEqual([['3261', '1-116'], ['90004', '117-233'], ['13952', '234-349']]); expect(out.map(r => assignState(r, reg))).toEqual(['ok', 'parked', 'wrong']);
+        expect(diffs(out, table)).toHaveLength(1); // 标过以后再看，还是那一处
+      }
+      // NB 里重新圈过：核对过的切点留着，跨了两个人的那段看得出来
+      expect(applyNbTable(mine, asNbTable(nb(`1-130 ${id(sam)}|131-233 90004|234-349 ${id(hamal)}`), mine), reg, () => []).routes.slice(0, 3).map(r => [r.nbRange, assignState(r, reg)])).toEqual([['1-116', 'ok'], ['117-233', 'wrong'], ['234-349', 'ok']]);
+    });
   });
   it('一条一条送来的结果并在一起说', () => {
     const one = applyNbTable(board, parseNbTable(`NB号段\t${ID}\n${T14}`)!, reg, build), two = applyNbTable(one.routes, parseNbTable(`NB号段\t${ID}\n${T25}`)!, reg, build), here = { batchId: ID, date: day };
