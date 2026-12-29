@@ -11,7 +11,9 @@ export const BOOKMARK_VERSION: string = news.v, BOOKMARK_NEWS: { zh: string; en:
 export const TRIAL_VERSION = `${BOOKMARK_VERSION}-auto${news.auto}`;
 /** 这几版旧的还能用：复制出来的表和现在一样，只是少几个功能，网站不催着换。表的写法、核对的办法一变，就从这里拿掉。NB 12/29 改版，以前的都圈不了区、认不出派给了谁，全拿掉了 */
 const STILL_FINE: string[] = [];
-const works = (version: string) => [BOOKMARK_VERSION, ...STILL_FINE].includes(version.replace(/-auto\d*$/, ''));
+/** 侧边栏的 Claude 搬过来的表，写的是 Claude-几。不是书签，不催着换 */
+const fromClaude = (version: string) => version.startsWith('Claude-');
+const works = (version: string) => fromClaude(version) || [BOOKMARK_VERSION, ...STILL_FINE].includes(version.replace(/-auto\d*$/, ''));
 
 /** 贴进来的单量表、号段表，是不是用不了的旧书签复制的。那种派完司机后核对不了，要提醒换 */
 export const otherBookmark = (text: string): boolean => {
@@ -20,7 +22,7 @@ export const otherBookmark = (text: string): boolean => {
 };
 
 /** 点出来的是哪个书签。old：用不了了，要换；behind：还能用，不过有新版 */
-export const whichBookmark = (version: string) => ({ trial: version.includes('-auto'), old: !works(version), behind: works(version) && version !== BOOKMARK_VERSION && version !== TRIAL_VERSION });
+export const whichBookmark = (version: string) => ({ trial: version.includes('-auto'), old: !works(version), behind: works(version) && !fromClaude(version) && version !== BOOKMARK_VERSION && version !== TRIAL_VERSION });
 
 /** 整段程序，打包时由 helper/compose.ts 拼好 */
 export const bookmarkCode = (trial = false): string => (trial ? trialCode : normal);

@@ -190,6 +190,7 @@ it('装完点一下：认得出是哪个书签、是不是旧的', () => {
   // NB 12/29 改版，以前的书签圈不了区、认不出派给了谁：都要换。它们自己的面板上也写着「太旧了，先别用」（min）
   for (const v of ['12-27', '12-27b', '12-28', '12-28b', '12-29', '12-29b']) { expect(whichBookmark(v), v).toEqual(as(false, true, false)); expect(otherBookmark(`NB派线\tTHIRD202612241200\t书签 ${v}`), v).toBe(true); }
   expect(whichBookmark('12-29b-auto6')).toEqual(as(true, true, false)); expect(news.min).toBe(5);
+  expect(whichBookmark('Claude-1229')).toEqual(as(false, false, false)); expect(otherBookmark('NB派线\tTHIRD202612241200\t书签 Claude-1229')).toBe(false); // 侧边栏的 Claude 搬过来的，不是书签
 });
 
 it('有新版时书签面板上说一句：文件里的字不长，号是整数', () => {
