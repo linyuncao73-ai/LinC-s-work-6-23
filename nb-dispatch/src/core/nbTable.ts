@@ -172,8 +172,8 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
   return { routes: next, results };
 }
 
-/** 贴完号段表要说的话：title 一句结果，notes 是要单独看的线，next 是接下来做什么，一件事一行 */
-export interface TableSay { good: number; filled: number; title: string; notes: LineResult[]; next: string }
+/** 贴完号段表要说的话：title 一句结果，notes 是要单独看的线，next 是接下来做什么，一件事一行。calm：只是还没排，不是出错，别用提醒的颜色 */
+export interface TableSay { good: number; calm: boolean; filled: number; title: string; notes: LineResult[]; next: string }
 /**
  * 还没排的线并成一行说，不一条一条列。一条都没填上的，写明书签读的是哪个批次，人看得出是不是选错了。
  * here：这条线在不在网站的表里，不在的要先贴单量。kept：网站上是别的日子的表，写上它是哪天的，一条都没填上就没动它。
@@ -190,8 +190,8 @@ export function sayTable(results: LineResult[], { batchId, date, due = '' }: { b
     all && !lost && !due && t('已经排过的话，看看 NB 里选的是不是这个批次。', 'If you did schedule them, check that NB is on this batch.'),
   ];
   return {
-    good, filled: results.reduce((s, r) => s + (r.filled ?? 0), 0), notes: results.filter(r => r.note), next: next.filter(Boolean).join('\n'),
-    title: good ? t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} line${good > 1 ? 's' : ''}.`) : all ? (todo.some(r => r.note) ? t('NB 里这批线还没排完，没有号段可填。', 'This batch is not fully scheduled in NB yet, so there are no ranges to fill in.') : t('NB 里这批线还没排，没有号段可填。', 'Nothing in this batch is scheduled in NB yet, so there are no ranges to fill in.')) : t('号段没填上。', 'No ranges were filled in.'),
+    good, calm: !good && all, filled: results.reduce((s, r) => s + (r.filled ?? 0), 0), notes: results.filter(r => r.note), next: next.filter(Boolean).join('\n'),
+    title: good ? t(`${good} 条线的号段填好了。`, `Ranges filled in for ${good} line${good > 1 ? 's' : ''}.`) : all ? (todo.some(r => r.note) ? t('NB 里这批线还没排完，排好再读就有号段了。', 'This batch is not fully scheduled in NB yet. The ranges will be there once it is.') : t('NB 里这批线还没排，排好再读就有号段了。', 'This batch is not scheduled in NB yet. The ranges will be there once it is.')) : t('号段没填上。', 'No ranges were filled in.'),
   };
 }
 

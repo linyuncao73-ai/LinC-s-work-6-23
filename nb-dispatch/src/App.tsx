@@ -1550,7 +1550,7 @@ const App: React.FC = () => {
   useEffect(() => { localStorage.setItem('nb_shares', JSON.stringify(learned)); }, [learned]);
   const openImport = (p: Prefill | null = null) => { setPasteTableError(''); setPrefill(p); setShowPasteTableModal(true); };
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
-  const [cloudStatus, setCloudStatus] = useState<{ type: 'loading' | 'success' | 'error'; message: string } | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<{ type: 'loading' | 'success' | 'error' | 'info'; message: string } | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
 
   // 正在排哪天的班。页面常常开着不关，所以每分钟看一次
@@ -1593,8 +1593,8 @@ const App: React.FC = () => {
   useEffect(() => { localStorage.setItem('nb_team_contacts', JSON.stringify(teamContacts)); }, [teamContacts]);
   useEffect(() => { localStorage.setItem('nb_temp_deleted', JSON.stringify(tempTombstones)); }, [tempTombstones]);
   useEffect(() => {
-    if (cloudStatus?.type !== 'success') return;
-    const t = setTimeout(() => setCloudStatus(null), 5000);
+    if (cloudStatus?.type !== 'success' && cloudStatus?.type !== 'info') return;
+    const t = setTimeout(() => setCloudStatus(null), cloudStatus.type === 'info' ? 12000 : 5000);
     return () => clearTimeout(t);
   }, [cloudStatus]);
 
@@ -2033,7 +2033,7 @@ const App: React.FC = () => {
   /** 书签复制的表，贴在哪都行。细的写在「2 NB 排单」里，还没有表的时候那一页看不到，就在这里说全 */
   const pasteTable = (text: string) => {
     const say = handleNbTable(text), bad = say && say !== true ? say.notes.filter(x => x.kind === 'bad').map(x => x.base) : [];
-    if (say && say !== true) setCloudStatus({ type: say.good && !bad.length ? 'success' : 'error', message: [say.title, say.filled ? t(`${say.filled} 段的司机照侧边栏 Claude 分的填了。`, `${say.filled} ranges use the drivers Claude in the side panel planned.`) : '', bad.length ? t(`${bad.join('、')} 要看一下。`, `Check ${bad.join(', ')}.`) : '', say.good || routes.length ? '' : say.next].filter(Boolean).join(t('', ' ')) });
+    if (say && say !== true) setCloudStatus({ type: bad.length ? 'error' : say.good ? 'success' : say.calm ? 'info' : 'error', message: [say.title, say.filled ? t(`${say.filled} 段的司机照侧边栏 Claude 分的填了。`, `${say.filled} ranges use the drivers Claude in the side panel planned.`) : '', bad.length ? t(`${bad.join('、')} 要看一下。`, `Check ${bad.join(', ')}.`) : '', say.good || routes.length ? '' : say.next].filter(Boolean).join(t('', ' ')) });
   };
   const pasteRef = useRef(pasteTable); pasteRef.current = pasteTable;
   useEffect(() => {
@@ -2295,10 +2295,12 @@ const App: React.FC = () => {
           <div className={`fixed top-20 left-1/2 -translate-x-1/2 z-[1090] px-5 py-2.5 rounded-2xl text-xs flex items-center gap-2 shadow-lg border ${
             cloudStatus.type === 'loading' ? 'bg-blue-50 text-blue-700 border-blue-100'
             : cloudStatus.type === 'success' ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
+            : cloudStatus.type === 'info' ? 'bg-white text-slate-800 border-slate-200'
             : 'bg-red-50 text-red-700 border-red-100'
           }`}>
             {cloudStatus.type === 'loading' && <i className="fa-solid fa-spinner animate-spin text-xs"></i>}
             {cloudStatus.type === 'success' && <i className="fa-solid fa-circle-check text-xs"></i>}
+            {cloudStatus.type === 'info' && <i className="fa-solid fa-circle-info text-xs text-slate-500"></i>}
             {cloudStatus.type === 'error' && <i className="fa-solid fa-circle-xmark text-xs"></i>}
             <span className="font-medium">{cloudStatus.message}</span>
             {cloudStatus.type !== 'loading' && (

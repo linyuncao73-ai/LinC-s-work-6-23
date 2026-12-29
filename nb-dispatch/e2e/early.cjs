@@ -22,6 +22,8 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
       ui: f => nb.locator('#nb-helper').locator(f), panel: () => nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.box').innerText), clip: () => nb.evaluate(() => navigator.clipboard.readText()),
       press: async t => { await nb.bringToFront(); await x.ui(`button:text-is("${t}")`).click(); for (let i = 0; i < 400; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) return; } throw new Error('读太久'); },
       table: async (read = '读号段', copy = '复制号段表') => { if (read) await x.press(read); await x.press(copy); return x.clip(); },
+      /** 说「还没排」的地方，有没有用红的、橙的字 */
+      alarm: () => site.evaluate(() => [...document.querySelectorAll('p,span')].filter(e => /还没排，排好再读/.test(e.textContent) && !e.children.length).map(e => { for (let q = e; q; q = q.parentElement) { const m = getComputedStyle(q).color.match(/\d+/g).map(Number); return m[0] > m[2] + 40 ? `${e.textContent.slice(0, 12)} ${m}` : ''; } }).filter(Boolean)),
       report: () => site.getByRole('status').first().innerText(), bases: () => site.evaluate(() => JSON.parse(localStorage.nb_dispatch_routes || '[]').map(r => [r.routeNum, r.orderVolume, r.nbAssigned ?? null, r.nbRange ?? ''])),
     };
     if (board) { await x.drop(totals(board)); await site.getByRole('button', { name: english ? 'Create the board' : '生成排线' }).click(); }
@@ -80,8 +82,8 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
     // ---- 网站上是昨天的表，或者还没有表：贴了没排的号段表，表不动，不问要不要换，叫人先拿单量
     async () => {
       const x = await night('other', { off: NOS, board: 'THIRD202612261200' }), was = await x.bases(); await x.drop(`NB号段\tTHIRD202612271200\t书签 12-28\n${NOS.map(no => `${no}\t!\t还没排`).join('\n')}`); const r = await x.report(); await x.shot(x.site, 'site');
-      A.match(r, /NB 里这批线还没排，没有号段可填。\s*书签读的是 THIRD202612271200，12\/28\/2026 的班。\s+网站上这张 12\/27\/2026 的表没动。\s+先排司机：在书签点「复制单量」/); A.deepEqual(x.said, []); A.deepEqual(await x.bases(), was); await x.close();
-      const y = await night('empty', { off: NOS, board: '' }); await y.drop(`NB号段\tTHIRD202612271200\t书签 12-28\n${NOS.map(no => `${no}\t!\t还没排`).join('\n')}`); A.match(await y.text(), /NB 里这批线还没排，没有号段可填。书签读的是 THIRD202612271200，12\/28\/2026 的班。\s+先排司机：在书签点「复制单量」/); A.deepEqual(await y.bases(), []); await y.shot(y.site, 'site'); await y.close(); log('别的日子的表不动');
+      A.match(r, /NB 里这批线还没排，排好再读就有号段了。\s*书签读的是 THIRD202612271200，12\/28\/2026 的班。\s+网站上这张 12\/27\/2026 的表没动。\s+先排司机：在书签点「复制单量」/); A.deepEqual(x.said, []); A.deepEqual(await x.bases(), was); A.deepEqual(await x.alarm(), []); await x.close();
+      const y = await night('empty', { off: NOS, board: '' }); await y.drop(`NB号段\tTHIRD202612271200\t书签 12-28\n${NOS.map(no => `${no}\t!\t还没排`).join('\n')}`); A.match(await y.text(), /NB 里这批线还没排，排好再读就有号段了。书签读的是 THIRD202612271200，12\/28\/2026 的班。\s+先排司机：在书签点「复制单量」/); A.deepEqual(await y.bases(), []); A.deepEqual(await y.alarm(), []); await y.shot(y.site, 'site'); await y.close(); log('别的日子的表不动');
     },
   ];
   const work = async () => { while (all.length) await all.shift()(); }; await Promise.all([work(), work(), work()]);
