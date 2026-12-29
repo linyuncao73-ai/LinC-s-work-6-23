@@ -1,4 +1,4 @@
-/* 自动排线的计算部分：不碰页面，能单独测。只拼进试用书签。做法照 /yow-nb-dispatch 技能里的脚本 */
+/* 分区、画框的计算部分：不碰页面，能单独测。圈区（zone.js）和自动排线（auto.js）用。做法照 /yow-nb-dispatch 技能里的脚本 */
 const NBPlan = (() => {
   const km = (a, b) => Math.hypot((a.x - b.x) * 78.3, (a.y - b.y) * 111.2);
   const mean = a => ({ x: a.reduce((s, p) => s + p.x, 0) / a.length, y: a.reduce((s, p) => s + p.y, 0) / a.length });
@@ -8,17 +8,18 @@ const NBPlan = (() => {
   /** 点到线段几公里 */
   const off = (p, a, b) => { const k = [78.3, 111.2], [x, y, dx, dy] = [(p.x - a[0]) * k[0], (p.y - a[1]) * k[1], (b[0] - a[0]) * k[0], (b[1] - a[1]) * k[1]], t = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(x - t * dx, y - t * dy); };
   /**
-   * 哪些单先不排。test 测试单；none 没有坐标；far 坐标像是错的；'' 照排。
+   * 哪些单不对劲。test 测试单；none 没有坐标；away 离全线 150 公里以上，定位到外省、外国去了；far 坐标像是错的；'' 没事。
    * far：离同邮编的单 3 公里以上，又落在这条线外面 1 公里以上；或者离这条线 30 公里以上。
    * 只看 3 公里的话，加蒂诺、远郊每晚会多挑出好几单地址没错的。rings 是这条线的范围，没有就只看 3 公里。
    */
   const odd = (os, rings, inRing) => {
-    const fsa = o => (o.postalCode || '').replace(/\s/g, '').slice(0, 3).toUpperCase();
+    const F = os.map(o => (o.postalCode || '').replace(/\s/g, '').slice(0, 3).toUpperCase());
     const out = p => (!rings ? 1.1 : rings.some(r => inRing(p.x, p.y, r)) ? 0 : Math.min(...rings.flatMap(r => r.map((a, i) => off(p, a, r[(i + 1) % r.length])))));
-    return os.map(o => {
-      if (/\btest\b/i.test(o.address || '')) return 'test'; if (!o.coord) return 'none'; const d = out(o.coord); if (d > 30) return 'far'; if (d <= 1) return '';
+    const at = k => { const v = os.filter(o => o.coord).map(o => o.coord[k]).sort((a, b) => a - b); return v[v.length >> 1]; }, mid = os.length > 9 && { x: at('x'), y: at('y') };
+    return os.map((o, i) => {
+      if (/\btest\b/i.test(o.address || '')) return 'test'; if (!o.coord) return 'none'; if (mid && km(o.coord, mid) > 150) return 'away'; const d = out(o.coord); if (d > 30) return 'far'; if (d <= 1) return '';
       // 同一个错地方可能有两单，几乎叠在一起的不算数
-      const same = os.filter(q => q.coord && fsa(q) === fsa(o)).map(q => km(q.coord, o.coord)).filter(x => x > 0.05);
+      const same = os.filter((q, j) => q.coord && F[j] === F[i]).map(q => km(q.coord, o.coord)).filter(x => x > 0.05);
       return same.length >= 4 && Math.min(...same) > 3 ? 'far' : '';
     });
   };

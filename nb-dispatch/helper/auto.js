@@ -3,30 +3,11 @@
    * 再排：排单（起终点自己定，固定用深度优先，Lin 2026-12-25 定）→ 照算好的圈区 → 改名 → 确认并入库 → 读回来核对。第一条圈好先停住，人看过地图才存。
    * 不碰已经有司机的线。已经排过的线先问，人点了才清掉重排。不派司机。
    * 存之前单数、号段、区名有一样对不上就不存。单子的位置和地址只留在内存里，关掉页面就没了。 */
-  const A = NBPlan, FAR = /^330(45|50|55)$/;
+  const FAR = /^330(45|50|55)$/;
   const au = { sub: '', view: {}, rows: {}, keep: new Set(), show: '', big: false, ok: false, ask: null, sum: '', log: [], report: '', map: null, wiped: false, other: !!window.__nbHelper };
-  /** 等一下。人切到别的标签页时 Chrome 会放慢页面，停住等切回来；点了「停」就在这里停 */
-  const Z = async ms => {
-    await S(ms);
-    if (document.hidden && !st.stop) { const t = st.title; st.title = T('⏸ 切回 NB 才接着排', '⏸ Come back to NB to go on'); cover(); while (document.hidden && !st.stop) await S(500); st.title = t; cover(); }
-    if (st.stop) throw new Error(T('停了', 'Stopped'));
-  };
   const till = async (f, ms, m) => { for (let t = 0; t < ms; t += 250) { const v = f(); if (v) return v; await Z(250); } if (m) throw new Error(m); return null; };
-  /** 点 NB 的按钮。还灰着就等一会儿 */
-  const press = async (t, root) => {
-    const b = await till(() => btns(t, root)[0], 6000); if (b) return b.click();
-    throw new Error(btns(t, root, true).length ? T(`NB 的「${t}」一直是灰的，点不了`, `「${t}」 stays greyed out in NB`) : T(`NB 里没看到「${t}」`, `Cannot find 「${t}」 in NB`));
-  };
   const orders = no => route(no).orders || [], sorted = no => orders(no).filter(o => has(props().storedOrders, o.id)).length, virtual = no => (route(no).virtualRoutes || []).length;
   const stopLine = (m, o) => { throw Object.assign(new Error(m), o); };
-
-  /* ---- NB 的地图 ---- */
-  const screen = p => { const m = theMap(), c = m.getCenter(), r = m.getDiv().getBoundingClientRect(); return A.pixel(p, { zoom: m.getZoom(), lat: c.lat(), lng: c.lng(), left: r.x, top: r.y, width: r.width, height: r.height }); };
-  const lasso = async b => {
-    const at = need(theMap().getDiv().querySelector('.gm-style > div') || document.querySelector('.gm-style div'), T('没找到 NB 的地图', 'Cannot find the NB map')), pts = A.path(b);
-    const fire = (t, p, buttons) => { const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: p[0], clientY: p[1], button: t === 'move' ? -1 : 0, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true }; at.dispatchEvent(new PointerEvent('pointer' + t, o)); at.dispatchEvent(new MouseEvent('mouse' + t, { ...o, button: 0 })); };
-    fire('down', pts[0], 1); for (const p of pts.slice(1)) fire('move', p, 1); await S(60); fire('up', pts[pts.length - 1], 0); await S(900);
-  };
 
   /* ---- 接上侧边栏的 Claude（计算在 side.js）。它排过的线，切点、派了谁照它存的；它正在跑就不碰 NB。
    * 它是一段一段跑的，中间会停下来想。书签做到一半它又开始了，下一步（S）就停手，连收尾也不做，让它接着弄 ---- */
@@ -46,7 +27,7 @@
   /** 它自动圈完以后，有没有人在 NB 里改过圈：照同一套算法再分一次，看现在的号是不是还按那几区排。圈边上差几单不算 */
   const redrawn = (L, l) => {
     const k = l.length; if (k < 2 || L.gone || !zoneMap || !l.every(r => r.auto) || !L.xy.every(o => o.coord)) return false;
-    const g = C.inferCuts(A.split(L.xy.map(o => o.coord), k, zoneMap[`${L.no}-${k}`], C.inRing).zone, k), slack = Math.max(5, Math.round(L.items.length * 0.05));
+    const g = C.inferCuts(A.split(L.xy.map(o => o.coord), k, zoneMap[`${L.no}-${k}`], C.inRing).zone, k), slack = slackOf(L.items.length);
     return g.match < 0.9 || l.some((r, i) => Math.abs(r.cut[1] - g.cuts[i][1]) > slack);
   };
   /** 读完一条线，看它存过没有 */
@@ -78,7 +59,7 @@
   /* ---- 算分区。先看和真排用同一套 ---- */
   const loadMap = async () => {
     for (let i = 0; i < 2 && !au.map; i++) { try { const j = await (await fetch(ZONES_URL, { signal: AbortSignal.timeout(8000) })).json(); if (j.templates && j.routes) au.map = j; } catch { await S(1200); } }
-    need(au.map, T('分区图没下载下来，再点一次', 'The zone map did not load. Try again')); zoneMap = au.map.templates;
+    need(au.map, T('分区图没下载下来，再点一次', 'The zone map did not load. Try again')); zoneMap = au.map.templates; lineMap = au.map.routes;
   };
   const openAll = async no => { const { os } = await openLine(no); need(os, T('单子没加载出来，再试一次', 'Orders did not load. Try again')); await till(() => orders(no).length >= route(no).orderCount, 4000); await S(400); };
   /** 一条线现在的样子 */
@@ -150,7 +131,7 @@
     const isOn = id => [...props().checkedOrderIds].includes(id);
     for (const o of orders(no)) if (isOn(o.id) !== ids.has(o.id)) { orderPanel().vnode.props.onToggleOrder(o.id, o.coord); await Z(700); }
     await till(() => picked() === os.length, 3000); need(picked() === os.length, T(`应该勾 ${os.length} 单，NB 里是 ${picked()} 单`, `Expected ${os.length} ticked orders, NB shows ${picked()}`)); await Z(600);
-    const g = window.google.maps; await spots(A.ends(pts), Z);
+    await spots(A.ends(pts), Z);
 
     let far = 0;
     for (let i = 0; !far; i++) {
@@ -164,29 +145,10 @@
       step(T('NB 路网忙，等 20 秒再试', 'NB road network is busy, trying again in 20 seconds')); btns('关闭')[0]?.click(); await Z(20000);
     }
 
-    step(T('打开框选', 'opening the zone tool')); for (let i = 0; i < 12 && !btns('新建').length; i++) { btns('区域框选')[0]?.click(); await till(() => btns('新建').length, 3000); } need(btns('新建').length, T('「区域框选」没打开', '「区域框选」 did not open')); await Z(600);
-    const b = new g.LatLngBounds(); pts.forEach(q => b.extend({ lat: q.y, lng: q.x })); theMap().fitBounds(b, 15); await Z(1500); const slack = Math.max(5, Math.round(os.length * 0.05));
-    for (let z = 1; z <= k; z++) {
-      step(T(`圈 ${z} 区`, `drawing zone ${z}`)); const xy = pts.map(screen), c = A.cover(xy.filter((q, i) => p.zone[i] === z), xy.filter((q, i) => p.zone[i] !== z)); need(c.boxes.length, T(`${z} 区和别的区叠在一起，圈不出来`, `Zone ${z} overlaps the others`));
-      for (const [i, r] of c.boxes.entries()) { await press(i ? '加选' : '新建'); await Z(300); await lasso(r); }
-      // 圈一个看一个，圈歪了早点停
-      const want = p.counts[z - 1] - c.miss, got = () => drawn()[z - 1]?.n; await till(() => Math.abs(got() - want) <= slack, 3000); note(`${z} 区 ${c.boxes.length} 框，要 ${want}，圈到 ${got() ?? '读不到'}`);
-      need(Math.abs(got() - want) <= slack, got() === undefined ? T('NB 的框选面板没读懂', 'Could not read the zone panel in NB') : T(`圈歪了：${z} 区应该圈到 ${want} 单，NB 里是 ${got()} 单。没存`, `Zone ${z} was drawn wrong: expected ${want} orders, NB shows ${got()}. Nothing was saved`));
-    }
-    await Z(800);
-    if (regions().some(r => r.name === '未分组' && r.n)) { await press('自动分配未分组'); await Z(2500); btns('知道了')[0]?.click(); await Z(1200); }
-    for (let z = 1; z <= k; z++) { step(T(`${z} 区改名`, `naming zone ${z}`)); await rename(z, `${no}-${z}NB`, Z); }
+    try { await encircle(no, p, os, step, note); await nameZones(no, step, Z); } catch (e) { if (!st.stop) e.message += T('。没存', '. Nothing was saved'); throw e; }
 
-    // 存之前核对：一单不多一单不少，号从 1 接到底，区名对，每区单数和算的差不多（人改过圈就不比这一项）
-    const check = man => {
-      if (man && !zoneText()) return T('NB 的框选面板关掉了。点「不对，不存」，再排一次', 'The zone panel in NB is closed. Press "Wrong, do not save", then schedule again');
-      const rs = drawn(), loose = regions().find(r => r.name === '未分组')?.n || 0, n = rs.reduce((a, r) => a + r.n, 0);
-      if (rs.length !== k) return T(`应该是 ${k} 个区，NB 里有 ${rs.length} 个`, `Expected ${k} zones, NB has ${rs.length}`);
-      if (loose) return T(`还有 ${loose} 单没分进区`, `${loose} orders are not in any zone`);
-      if (n !== os.length || !C.cutsFit(rs.map(r => [r.from, r.to]), n)) return T(`应该一共 ${os.length} 单，号从 1 接到底，NB 里是 ${rs.map(r => `${r.from}-${r.to}`).join('、')}`, `Expected ${os.length} orders numbered from 1 with no gap, NB shows ${rs.map(r => `${r.from}-${r.to}`).join(', ')}`);
-      if (rs.some((r, i) => r.name.replace(' ', '') !== `${no}-${i + 1}NB`)) return T(`区名不对：${rs.map(r => r.name).join('、')}`, `Zone names are wrong: ${rs.map(r => r.name).join(', ')}`);
-      return !man && rs.some((r, i) => Math.abs(r.n - p.counts[i]) > slack) ? T(`圈歪了：应该是 ${p.counts.join('/')} 单，圈到 ${rs.map(r => r.n).join('/')} 单`, `Drawn wrong: expected ${p.counts.join('/')}, got ${rs.map(r => r.n).join('/')}`) : '';
-    };
+    // 存之前核对。人改过圈，每区单数就不比了
+    const check = man => (man && !zoneText() ? T('NB 的框选面板关掉了。点「不对，不存」，再排一次', 'The zone panel in NB is closed. Press "Wrong, do not save", then schedule again') : zoneFault(no, k, os.length, man ? null : p.counts));
     step(T('核对', 'checking')); const bad = check(); need(!bad, bad + T('。没存', '. Nothing was saved'));
     const byHand = au.ok ? null : await askMan(no, os.length, () => check(true)), cuts = (byHand || drawn()).map(r => [r.from, r.to]);
     if (!byHand) { await Z(0); step(T('存进 NB', 'saving in NB')); need(await till(() => saveBtn(), 6000), T('NB 的「确认并入库」点不了', '「确认并入库」 cannot be pressed in NB')).click();

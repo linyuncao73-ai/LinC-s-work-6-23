@@ -21,8 +21,8 @@
   const countIn = d => +(d?.innerText.match(/本次分配\s*(\d+)\s*单/) || [])[1] || 0;
   /** 没点「选中」就点了「分配司机」。was 是点之前勾着几单：一单没勾，NB 会把没派的全选上；刚存好一条线，整条都还勾着。看见了马上说。人自己勾的几单不管 */
   const bare = was => {
-    const n = countIn([...document.querySelectorAll('.el-dialog')].find(d => vis(d) && /确认派单/.test(d.innerText))); if (!n || st.busy || goal()) return;
-    const no = was && lineNow(), L = no && st.lines[no], k = L ? lineView(L).rows.length : 0; if (was && !(k > 1 && n >= L.items.length)) return;
+    const d = [...document.querySelectorAll('.el-dialog')].find(d => vis(d) && /确认派单/.test(d.innerText)), n = countIn(d); if (!n || st.busy || goal()) return;
+    const no = was && lineNow(), L = no && st.lines[no], k = L ? lineView(L).rows.length : 0; if (was && !(k > 1 && n >= L.items.length)) return; st.bare = d; // 圈着「取消」，见 point.js
     st.note = was ? T(`勾着的是 ${no} 整条 ${n} 单，要分 ${k} 段派。点「取消」，在「派司机」里一段一段点「选中」`, `All ${n} orders of ${no} are ticked, but it is split into ${k} ranges. Press 「取消」, then press "Tick" under "Assign drivers", one range at a time`)
       : T(`刚才一单都没勾，NB 把 ${n} 单全选上了。点「取消」，先在「派司机」里点「选中」`, `Nothing was ticked, so NB selected all ${n} orders. Press 「取消」, then press "Tick" under "Assign drivers" first`); foot();
   };

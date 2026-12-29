@@ -60,8 +60,8 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   await shot(nb, 'b9-no-yow'); await nb.evaluate(() => nb.swap('THIRD202612241200', 'YOWSBT20261224009')); await ctx.clock.runFor(8000); A.match(await panel(), /2 条线，651 单，THIRD202612241200/); A.doesNotMatch(await panel(), /没有渥太华/);
   // 停在「司机」页签时换批次：说清楚怎么办，点一下就好
   await nb.evaluate(() => { nb.s.tab = '司机'; nb.swap('THIRD202612251200', 'YOWSBT20261225001'); }); await ctx.clock.runFor(6000); A.match(await panel(), /点「再找一次」/); await click('再找一次'); await ctx.clock.runFor(5000); A.match(await panel(), /2 条线，651 单，THIRD202612251200/); A.doesNotMatch(await panel(), /再找一次/);
-  // 按住标题拖开，刷新后还在那里
-  const at = () => ui('.box').boundingBox(), p0 = await at(); await nb.mouse.move(p0.x + 200, p0.y + 15); await nb.mouse.down(); await nb.mouse.move(p0.x + 500, p0.y - 85, { steps: 4 }); await nb.mouse.up(); const p1 = await at(); A.deepEqual([Math.round(p1.x - p0.x), Math.round(p1.y - p0.y)], [300, -100]); A.deepEqual(await nb.evaluate(() => JSON.parse(localStorage.getItem('nbh_v1')).pos.map(Math.round)), [312, 112]);
+  // 转单窗口的「确定」在面板底下，面板自己让到右边过，记下的位置没变。按住标题拖开，才记新的，刷新后还在那里
+  const at = () => ui('.box').boundingBox(), p0 = await at(), kept = () => nb.evaluate(() => JSON.parse(localStorage.getItem('nbh_v1') || '{}').pos?.map(Math.round)); A.ok(p0.x > 400, `没让开 ${p0.x}`); A.equal(await kept(), undefined); await nb.mouse.move(p0.x + 200, p0.y + 15); await nb.mouse.down(); await nb.mouse.move(p0.x + 500, p0.y - 85, { steps: 4 }); await nb.mouse.up(); const p1 = await at(); A.deepEqual([Math.round(p1.x - p0.x), Math.round(p1.y - p0.y)], [300, -100]); A.deepEqual(await kept(), [p1.x, (await nb.evaluate(() => innerHeight)) - p1.y - p1.height].map(Math.round));
   if (real) {
     await paste(fs.readFileSync(real, 'utf8')); await site.getByRole('button', { name: '照 NB 填' }).click(); t = await text(); A.match(t, /2003 单/); A.match(t, /33017 飞单/); A.doesNotMatch(t, /≈\d/);
     await shot(site, 'b3-today', { fullPage: true });

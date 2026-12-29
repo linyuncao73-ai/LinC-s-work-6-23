@@ -40,7 +40,10 @@ describe('自动排线：哪些单先不排', () => {
     expect(why(add(add(os, wrong), { x: x + 0.0001, y: wrong.y }), R['33014']).slice(-2)).toEqual(['far', 'far']); // 两单标在同一个错地方，也都要挑出来
     expect(why(add(os, wrong, { postalCode: 'K9Z 1A1' }), R['33014']).at(-1)).toBe(''); // 同邮编的不够 4 单，没得比
   });
-  it('离这条线 30 公里以上，不用比邮编', () => { const os = line('33014-3'); expect(why(add(os, { x: -73.6, y: 45.5 }, { postalCode: 'H2X 1A1' }), R['33014']).at(-1)).toBe('far'); });
+  it('离这条线 30 公里以上，不用比邮编', () => { const os = line('33014-3'); expect(why(add(os, { x: -75.0, y: 45.3 }, { postalCode: 'K0A 1A1' }), R['33014']).at(-1)).toBe('far'); });
+  it('150 公里以外的是定位到外地去了；单子太少看不出线在哪，就只说位置像是错的', () => {
+    const os = line('33014-3'), paris = { x: 2.35, y: 48.85 }; expect(why(add(os, { x: -73.6, y: 45.5 }), R['33014']).at(-1)).toBe('away'); expect(why(add(os, paris), R['33014']).filter(Boolean)).toEqual(['away']); expect(why(add(os.slice(0, 8), paris), R['33014']).at(-1)).toBe('far');
+  });
   it('没有这条线的范围，就只看 3 公里', () => { const near = inZone('33014-3', 0, 1)[0], os = line('33014-3').map(o => ({ ...o, coord: { x: near.x + rnd() * 0.01, y: near.y + rnd() * 0.01 } })); expect(why(add(os, { x: near.x, y: near.y - 0.1 })).at(-1)).toBe('far'); expect(why(os).filter(Boolean)).toEqual([]); });
 });
 

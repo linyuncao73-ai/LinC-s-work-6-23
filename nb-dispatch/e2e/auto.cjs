@@ -38,7 +38,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
 
   // ---- 先排一条：圈好停下来等人看，没点「存」就没存
   await row('33019').getByRole('button', { name: '没错，照排' }).click(); A.match(await row('33019').innerText(), /先不排 1 单/); // 有一单人看过说没错
-  await hit('33019'); await until(() => nb.evaluate(() => nb.s.draw?.zones.length === 2), '没圈区'); A.match(await busy(), /正在排 33019（1\/1）：圈 2 区。别动 NB/); A.equal(await nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.veil').hidden), false); await shot(nb, 'a4-drawing');
+  await hit('33019'); await until(() => nb.evaluate(() => nb.s.draw?.zones.length === 2), '没圈区'); A.match(await busy(), /正在排 33019（1\/1）：圈第 2 区（共 2 区）。别动 NB/); A.equal(await nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.veil').hidden), false); await shot(nb, 'a4-drawing');
   await until(asking, '没停下来'); p = await panel(); A.match(p, /33019 圈好了，还没存/); A.doesNotMatch(p, /读号段/); A.deepEqual(await applied(), []); A.equal(await nb.title(), '等你看 33019'); A.equal(await nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.veil').hidden), true); await shot(nb, 'a5-ask');
   // 人在 NB 里改了圈：区名不对不给存，改好了，单数和算的不一样也照存
   await nb.evaluate(() => { const z = nb.s.draw.zones; z[0].name = '区域 1'; const ids = [...z[0].ids]; ids.slice(0, 30).forEach(x => { z[0].ids.delete(x); z[1].ids.add(x); }); }); await save(); await until(asking, '没再问'); A.match(await panel(), /还不能存：区名不对：区域 1、33019-2NB/);
@@ -69,7 +69,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
 
   // ---- 人说不对：不存，收干净。圈歪：自己再试一次，还歪就不存，问题能复制，里面没有地址和单号
   await open(); await look(); await hit('33014'); await until(asking, '没停下来'); await ui('button:text-is("不对，不存")').click(); await until(idle, '收太久'); A.match(await panel(), /你看了说不对，没存/); A.deepEqual(await applied(), []); A.deepEqual(await state(), CLEAN);
-  await nb.evaluate(() => { nb.s.skew = 60; }); await hit('33014'); await until(idle, '太久'); p = await panel(); A.match(p, /圈 1 区时停下：圈歪了：1 区应该圈到 1\d\d 单，NB 里是 \d+ 单。没存/); A.deepEqual(await applied(), []); A.deepEqual(await state(), CLEAN); A.equal((await nb.evaluate(() => clicks)).filter(c => c === '排单').length, 3);
+  await nb.evaluate(() => { nb.s.skew = 60; }); await hit('33014'); await until(idle, '太久'); p = await panel(); A.match(p, /圈第 1 区（共 3 区）时停下：圈歪了：1 区应该圈到 1\d\d 单，NB 里是 \d+ 单。没存/); A.deepEqual(await applied(), []); A.deepEqual(await state(), CLEAN); A.equal((await nb.evaluate(() => clicks)).filter(c => c === '排单').length, 3);
   await ui('button:text-is("复制问题，发给 Claude")').click(); const bug = await nb.evaluate(() => got); A.match(await panel(), /已复制，贴到和 Claude 的对话里/); for (const re of [/33014 分 3 段：圈歪了/, /步骤：.*先刷新 NB.*里程 .*1 区 \d+ 框，要 1\d\d，圈到 \d+/, /算出来 116\/117\/116/, /框选面板：.*区域顺序.*未分组/, /地图：900x640 级别 1\d/, /按钮：.*排单.*确认并入库\(灰\)/, /组件：.*OrderPanel/]) A.match(bug, re); A.doesNotMatch(bug, /N26\d|Main St|K2J|Wrong Pin/); if (shots) fs.writeFileSync(path.join(shots, 'bug.txt'), bug);
   await nb.evaluate(() => { nb.s.skew = 0; nb.s.flaky = 1; nb.s.slow = 2; }); await go('33014'); A.equal((await applied()).length, 1); A.match(await panel(), /33014[\s\S]*✓ 排好了/); // 圈歪一次、路网忙两次，再试就好
   log('圈歪');
@@ -96,7 +96,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   log('没存上、停、整条一个人');
 
   // ---- 先点了普通书签再点试用的：要先刷新 NB
-  await open(); await run(normal); await run(href); await ctx.clock.runFor(300); await look(); A.match(await panel(), /先刷新 NB 页面/); A.deepEqual(await did(), []); A.doesNotMatch(decodeURIComponent(normal), /自动排线|NBPlan/);
+  await open(); await run(normal); await run(href); await ctx.clock.runFor(300); await look(); A.match(await panel(), /先刷新 NB 页面/); A.deepEqual(await did(), []); A.doesNotMatch(decodeURIComponent(normal), /自动排线|NBSide/);
   // 英文面板没有漏翻的（「」里是 NB 自己的按钮）
   await open(); await ui('button:text-is("EN")').click(); await ui('button:has-text("Show me the zones first")').click(); await until(idle, '看太久'); const zh = async () => (await panel()).replace(/「[^」]*」/g, '').match(/[\u4e00-\u9fff]+/g)?.filter(w => w !== '中文') ?? []; A.deepEqual(await zh(), []); await shot(nb, 'a8-en');
   await hit('33030'); await until(async () => /Waiting for you/.test(await busy()), '没停下来'); A.deepEqual(await zh(), []); await ui('button:text-is("Wrong, do not save")').click(); await until(idle, '收太久'); A.deepEqual(await zh(), []);

@@ -1,8 +1,8 @@
 {
-  "n": 3,
+  "n": 4,
   "min": 1,
-  "v": "12-29",
-  "zh": "和排线网站连着，不用来回复制；起点终点、区名、司机号替你填好",
-  "en": "it links to the site, so there is nothing to copy, and it fills in start, end, zone names and driver IDs",
-  "auto": 5
+  "v": "12-29b",
+  "zh": "点一下替你圈好区、改好区名；下一步点 NB 的哪个按钮，有个圈指着",
+  "en": "one click draws and names the zones, and a ring shows which NB button to press next",
+  "auto": 6
 }

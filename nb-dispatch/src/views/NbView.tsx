@@ -35,7 +35,7 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
   const setup = (label: string, text: string, hint: string) => { const key = `${label}|${text}|${line.total}`; out.push({ label, text, hint, setup: true, key, done: confirmed || clicked.has(key) }); };
   if (ends) {
     setup(t('起点', 'Start'), point(ends.start), t(`在 NB 勾上 ${line.base}，粘到「起点」。`, `In NB tick ${line.base} and paste into 「起点」 (start).`));
-    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，算法选「深度优先」，点「排单」，选「单区域排单」→「开始排单」。弹出几种结果时，点「深度优先」那个的「应用此结果」。`, `Paste into 「终点」 (end). Pick the method 「深度优先」, press 「排单」 (schedule), choose 「单区域排单」 → 「开始排单」. When the results pop up, press 「应用此结果」 (apply) on the 「深度优先」 one.`)
+    setup(t('终点', 'End'), point(ends.end), t(`粘到「终点」，点「排单」，选「单区域排单」→「开始排单」。弹出几种结果时，点「深度优先」那个的「应用此结果」。`, `Paste into 「终点」 (end). Press 「排单」 (schedule), choose 「单区域排单」 → 「开始排单」. When the results pop up, press 「应用此结果」 (apply) on the 「深度优先」 one.`)
       + (zones.length > 1 ? '' : t('再点「应用路径」，出现「已入库」后，点「结束排单并清空」→「确定清空」，做下一条线。', ' Then press 「应用路径」. After 「已入库」 (saved), press 「结束排单并清空」 → 「确定清空」 and go to the next line.')));
   }
   if (zones.length > 1) zones.forEach((z, i) => setup(t(`第 ${z.zone} 区的名字`, `Zone ${z.zone} name`), z.name,
