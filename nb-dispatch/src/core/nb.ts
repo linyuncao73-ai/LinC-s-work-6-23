@@ -1,4 +1,4 @@
-import { DEFAULT_SPLIT_COUNTS, DriverRegistry, NB_IDS, NB_TEAMS, RouteData, SCAN_ID_MAP, ZONE_NAMES, getDefaultTimeSlot, PLACEHOLDER_MAPPING } from '../types';
+import { DEFAULT_DRIVERS, DEFAULT_SPLIT_COUNTS, DriverRegistry, NB_IDS, NB_TEAMS, RouteData, SCAN_ID_MAP, ZONE_NAMES, getDefaultTimeSlot, PLACEHOLDER_MAPPING } from '../types';
 import { t } from '../i18n';
 import { LINES, ROUTE_NAMES } from './config';
 export { NB_IDS, NB_TEAMS };
@@ -170,7 +170,7 @@ export function refreshTotals(old: RouteData[], fresh: RouteData[]): { routes: R
     if (o.rows.some(r => parseRouteNum(r.row.routeNum)?.cut)) lostCuts.push(base);
     out.push(...f.rows.map(({ row }) => {
       const m = o.rows.find(r => r.row.routeNum === row.routeNum)?.row;
-      return m ? { ...row, driverId: m.driverId, driverName: m.driverName, driverGroup: m.driverGroup, driver: m.driver, timeSlot: m.timeSlot, isHold: m.isHold } : row;
+      return m ? { ...row, driverId: m.driverId, driverName: m.driverName, driverGroup: m.driverGroup, driver: m.driver, guess: m.guess, timeSlot: m.timeSlot, isHold: m.isHold } : row;
     }));
   }
   return { routes: out, changed, lostCuts };
@@ -192,12 +192,22 @@ export function learnShares(routes: RouteData[]): Record<string, number[]> {
   return out;
 }
 
+/** 这一段平常是谁。剪出去的 .1 不算 */
+export const usualOf = (routeNum: string): string => PLACEHOLDER_MAPPING[routeNum] ?? '';
+/** 给书签用的默认司机表（src/data/defaults.json）：没连着网站时，书签照它列「派司机」。没有 NB 号的写名字 */
+export function usualTable(reg: DriverRegistry): { lines: Record<string, string[]>; who: Record<string, string>; team: string[] } {
+  const nb = (w: string) => (!w ? '' : NB_TEAMS[w] ?? NB_IDS[w] ?? reg[w]?.name ?? ''), own = Object.entries(NB_IDS).filter(([uni]) => reg[uni]?.group === 'Company');
+  return { lines: Object.fromEntries(Object.entries(DEFAULT_DRIVERS).map(([k, l]) => [k, l.map(nb)])), who: Object.fromEntries([...own.map(([uni, id]) => [id, reg[uni].name]), ...Object.entries(NB_TEAMS).map(([team, id]) => [id, team])]), team: Object.values(NB_TEAMS) };
+}
+
 const SCANS = new Set(Object.values(SCAN_ID_MAP));
 /**
  * 从任意粘贴的表里认出「线号 + 单数」。认不准没关系，导入前有一屏可以改。
  * 支持整张表、一行一条的"33011 92"、简写"11 92"。
  */
 export function parseLineTotals(text: string): Record<string, number> {
+  // 书签的单量表后面可能跟着号段表，那里面的数不是单量
+  if (/(^|\n)NB单量\t/.test(text)) text = text.replace(/(^|\n)NB号段[\s\S]*$/, '');
   const t = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/\r/g, '');
   const known = Object.keys(SCAN_ID_MAP);
   const out: Record<string, number> = {};

@@ -9,6 +9,7 @@
  * 派完以后自己解锁，勾和圈的区都留着，每条线的号又都放回 sortedCoordsMap。orderDriverMap 里记的是内部编号，不是司机号；「司机」名单里两个都有，派完晚一下才换成新的。
  * 线头写「总 / 没派 / 已派」，点过「查看路线」的那条换成「没排 / 排好 / 已派」（s.view）；整条派完多一个「已全部规划」，也没有「查看路线」了。派掉的单刷新后不在「区域」里，
  * 只在「司机」面板看得到，那边也要刷新才是新的。dropNow：不等刷新，一派出去就从列表里消失。s.hide 这几条线没有线头（NB 上面的「隐藏已全部规划」「过滤路线号」）。
+ * s.sync：页面最上面那一条（syncing 先给看旧的、正在同步；conflict 有更新，因为勾着单没换；error 没同步上），点「刷新」就没了。s.cover：整页盖着「正在加载路线…」。s.sub 空着：批次正在换，渥太华那份还没来。
  * older：12/29 以前的 NB。单子展开才加载，两边切到哪边才有哪边，司机分批出来，刷新没有结束的信号，用上结果就算排单状态。
  * 选批次的窗口关掉后还留在页面里，列着别的批次。s.dup：下一次「确认派单」报 Duplicate entry，一单没派，窗口还开着。
  * 派司机：先记上派给了谁，等单子和司机重新读完才弹「已分配给」、关窗口。这个人已经有规划号，就再弹一个「确认派单」问一遍（s.twin）。
@@ -43,7 +44,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false,
   });
   const lineOf = no => all.find(l => l.no === no), byId = new Map(all.flatMap(l => l.list.map(o => [o.id, o]))), stored = new Set(all.flatMap(l => l.list.filter(o => !l.off.has(o.id)).map(o => o.id))); // stored：服务器上存过的
   const real = new Map(), drivers = new Map(); let seen = new Map(); // real：服务器上谁拿了哪单；drivers：页面上刚派的；seen：上次刷新时页面看到的
-  const s = reactive({ on: {}, top: { YUL: true, YOW: true }, checked: [], session: false, who: '', sel: '', rows: [], toSel: '', drop: false, nobody: false, dialog: '', give: [], region: null, tab: '司机', loading: false, dup: false, twin: false, giving: false, spot: -1, from: ['', ''], cards: null, mode: false, open: {}, picks: [], long: false, roll: {}, tap: 'box', cap: 20, sift: '', again: 0, odd: 0, en: false, lazy: false, refuse: false, all: false, stay: false, names: {}, plan: null, to: '', draw: null, msg: '', ask: '', slow: 0, late: false, route: false, view: '', ids: [], fly: 0, flying: null, multi: false, from1: false, geo: false, hide: [], ready: false, skew: 0, flaky: 0, deaf: false, mute: '', batch: 'THIRD202612231200', sub: 'YOWSBT20261223003' }), sent = new Set();
+  const s = reactive({ on: {}, top: { YUL: true, YOW: true }, checked: [], session: false, who: '', sel: '', rows: [], toSel: '', drop: false, nobody: false, dialog: '', give: [], region: null, tab: '司机', loading: false, dup: false, twin: false, giving: false, spot: -1, from: ['', ''], cards: null, mode: false, open: {}, picks: [], long: false, roll: {}, tap: 'box', cap: 20, sift: '', again: 0, odd: 0, en: false, lazy: false, refuse: false, all: false, stay: false, names: {}, plan: null, to: '', draw: null, msg: '', ask: '', slow: 0, late: false, route: false, view: '', ids: [], fly: 0, flying: null, multi: false, from1: false, geo: false, hide: [], ready: false, skew: 0, flaky: 0, deaf: false, mute: '', sync: '', cover: false, batch: 'THIRD202612231200', sub: 'YOWSBT20261223003' }), sent = new Set();
   const listed = l => l.list.filter(o => !seen.has(o.id)), numbered = l => listed(l).filter(o => !l.off.has(o.id)), untaken = l => listed(l).filter(o => older || !drivers.has(o.id));
   /** 「清除排单」清的是哪些：派掉的不动；有勾着的，只清勾着的 */
   const toDrop = l => { const os = listed(l).filter(o => x.page.has(o.id) && !drivers.has(o.id)), on = os.filter(o => s.checked.includes(o.id)); return !older && on.length ? on : os; };
@@ -56,7 +57,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false,
   let last = ''; const fill = () => { const os = all.flatMap(l => l.list.filter(o => stored.has(o.id))), now = os.map(o => [o.id, o.stop, real.get(o.id)].join()).sort().join(); x.map = new Map(older || now === last ? [] : os.map(o => [o.id, o.stop])); last = now; };
   const plans = new Map(); let made = 0; // 每派一次一个规划号
   const give = (ids, id, here = true) => { const rp = `RP26${String(++made).padStart(6, '0')}`; ids.forEach(i => { if (id) { plans.set(i, rp); real.set(i, id); if (here) drivers.set(i, wrap(id)); } else { real.delete(i); drivers.delete(i); } }); if (dropNow) sync(); x.v++; };
-  const refresh = () => { Object.assign(s, { loading: true, on: {}, checked: [], session: false, route: false, draw: null, view: '', ids: [], from: ['', ''] }); aside = []; x.map = new Map(); x.routes.forEach(r => { r.orders = []; r.orderCount = 0; if (!older) r.routedOrderCount = r.unRoutedOrderCount = 0; }); x.v++; setTimeout(() => { sync(); fill(); s.loading = false; x.v++; }, older ? 6500 : 4200); };
+  const refresh = () => { Object.assign(s, { sync: '', loading: true, on: {}, checked: [], session: false, route: false, draw: null, view: '', ids: [], from: ['', ''] }); aside = []; x.map = new Map(); x.routes.forEach(r => { r.orders = []; r.orderCount = 0; if (!older) r.routedOrderCount = r.unRoutedOrderCount = 0; }); x.v++; setTimeout(() => { sync(); fill(); s.loading = false; x.v++; }, older ? 6500 : 4200); };
   /** 两个窗口里查司机：打几个字，名单晚一点才出来。大号会连着他家的一起出来。s.nobody：查不到 */
   const nameFor = id => s.names[id] || `司机 ${id}`, search = (text, full) => setTimeout(() => { const q = text.trim(), id = /^\d{5}(\d{3})?$/.test(q); s.rows = s.nobody || !q ? [] : full && id ? [q] : [...new Set([...(id ? [q] : []), ...Object.keys(s.names).filter(i => `${i} ${s.names[i]}`.includes(q))])]; }, 400);
   /** 「司机」面板：每人的派送号都从 1 开始。以前的 NB 切过去才加载，分两批出来 */
@@ -142,7 +143,8 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false,
   const assignBtn = () => h(older ? 'button' : 'div', { class: 'bottom-bar__assign-btn', onClick: () => { window.clicks.push('分配司机'); const any = all.flatMap(l => l.list).map(o => o.id); if (older && !s.checked.length) s.checked = any; s.give = older ? s.checked : (s.checked.length ? s.checked : any).filter(i => x.page.has(i) && !drivers.has(i)); if (!s.give.length) return say('请先勾选已入库的订单'); s.dialog = '派单'; s.who = s.sel = ''; s.rows = []; } }, ' 分配司机 ');
   createApp({ render: () => h('div', [
     h('div', { class: 'el-dialog', style: 'display:none' }, 'THIRD202612241200 THIRD202612231200 THIRD202612221200'),
-    h('main', [h('div', ['批次 ' + s.batch, h('span', { style: 'margin-left:260px' }, '分配司机')]), h('div', { class: 'foot' }, [older ? ticksRow() : null, b('重置', null, s.session), older || (s.tab === '区域' && (s.checked.length || s.route || s.session)) ? assignBtn() : null, s.session ? b('结束排单并清空', () => { s.dialog = '清空'; }) : null]),
+    s.cover ? h('div', { class: 'fullscreen-loading' }, '正在加载路线…') : null,
+    h('main', [s.sync ? h('div', { class: `batch-sync-banner batch-sync-banner--${s.sync}` }, { syncing: '当前显示缓存数据，正在同步最新数据…', conflict: '后台数据有更新，当前排单现场已保留；应用最新会清空并重载', error: '同步失败，当前可能不是最新数据' }[s.sync]) : null, h('div', ['批次 ' + s.batch, h('span', { style: 'margin-left:260px' }, '分配司机')]), h('div', { class: 'foot' }, [older ? ticksRow() : null, b('重置', null, s.session), older || (s.tab === '区域' && (s.checked.length || s.route || s.session)) ? assignBtn() : null, s.session ? b('结束排单并清空', () => { s.dialog = '清空'; }) : null]),
       auto ? tools() : null,
       s.region ? h('div', { class: 'region' }, ['区域顺序 ', ...s.region.rows.map(r => h('div', `${r.name} 改名 ${r.n} 单 号段 ${r.from}–${r.to}`)), h('div', '未分组 0 单'), b('确认并入库', () => { s.region = null; })]) : null,
       h('div', { style: 'position:absolute;right:20px;top:60px;width:300px;max-height:640px;overflow:auto' }, [tab('区域', () => { s.tab = '区域'; }), tab('司机', openDrivers),

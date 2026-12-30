@@ -104,7 +104,7 @@ function zonesFor(line: TableLine, old: Line | undefined): { zones: TableLine['z
       : t('把这条线派完，再用书签的「读派单结果」贴过来。等不及，就点开这条线，照 NB 填好号段，再贴一次', 'Finish assigning this line, then paste "Read assignments" from the bookmark. If you cannot wait, open this line, type the ranges from NB and paste again')) + (line.note ? t('；', '; ') + line.note : '') };
 }
 
-export interface LineResult { base: string; /** new 表里原来没有；rebuilt 段数和 NB 不同，按 NB 重排；ranges 号段更新；todo NB 里还没排；bad 用不了 */ kind: 'new' | 'rebuilt' | 'ranges' | 'todo' | 'bad'; note: string; /** Claude 分的人和网站不一样，要问 */ ask?: PlanAsk[]; /** 这条线刚起，直接照 Claude 分的填了几段 */ filled?: number }
+export interface LineResult { base: string; /** new 表里原来没有；rebuilt 段数和 NB 不同，按 NB 重排；ranges 号段更新；todo NB 里还没排；bad 用不了 */ kind: 'new' | 'rebuilt' | 'ranges' | 'todo' | 'bad'; note: string; /** Claude 分的人和网站不一样，要问 */ ask?: PlanAsk[]; /** 这条线刚起，直接照 Claude 分的填了几段 */ filled?: number; /** 有几段的司机照 NB 里派的填了 */ took?: number; /** 号段、单数、司机都和原来一样，只是又送来一次 */ same?: true }
 
 /* ---- 侧边栏的 Claude 分好的人（书签从它存的表里带过来） ---- */
 /** 这一段，Claude 分给了 to（NB 号） */
@@ -128,13 +128,16 @@ export const takePlan = (routes: RouteData[], asks: PlanAsk[], reg: DriverRegist
   return routes.map(r => (to.has(r.id) ? { ...r, ...driverFields(to.get(r.id)!, reg), isHold: false, isDriverOff: false } : r));
 };
 
-/** NB 派给 id 了，而这一行还没定人，或者只写着哪家中介、NB 里正是他家的人：照 NB 补上就行，不算派错 */
+/** NB 派给 id 了，而这一行还没定人、只是自己填的默认司机，或者只写着哪家中介、NB 里正是他家的人：照 NB 补上就行，不算派错 */
 const fills = (row: RouteData, id: string, reg: DriverRegistry): boolean =>
-  !row.isHold && /^\d/.test(id) && (!row.driverId || (!!nbDriver(row.driverId, row.driverGroup, reg).team && (teamOfNbId(id) === row.driverGroup || reg[id]?.group === row.driverGroup)));
+  !row.isHold && /^\d/.test(id) && (!row.driverId || row.guess === row.driverId || (!!nbDriver(row.driverId, row.driverGroup, reg).team && (teamOfNbId(id) === row.driverGroup || reg[id]?.group === row.driverGroup)));
+
+const lineKey = (routes: RouteData[], base: string): string => JSON.stringify(routes.filter(r => baseOf(r.routeNum) === base).map(r => [r.routeNum, r.nbRange, r.orderVolume, r.driverId]));
 
 /**
  * 把号段表套到排班表上。号段和单数以 NB 为准；司机以网站为准，
- * 只有网站还没定人（空的或只有中介主号）而 NB 已经派了同一家的人时，才照 NB 补上。
+ * 只有网站还没定人（空的、只是默认司机，或者只有中介主号而 NB 派的正是那家）时，才照 NB 补上。
+ * 默认司机只让这一次：NB 说过这段派没派，以后再派给别人就是派错了，要标红。
  * build：某条线按给定的每区单数重新起一份，默认司机已派好。
  */
 export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverRegistry, build: (base: string, counts: number[]) => RouteData[]): { routes: RouteData[]; results: LineResult[] } {
@@ -143,7 +146,7 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
   for (const line of table.lines) {
     const old = buildLines(next).find(l => l.base === line.base), { zones, why, todo } = zonesFor(line, old);
     if (!zones.length) { results.push({ base: line.base, kind: todo ? 'todo' : 'bad', note: why }); continue; }
-    const text = zones.map(z => `${z.from}-${z.to}`).join(','), notes = [why, line.note];
+    const key = lineKey(next, line.base), text = zones.map(z => `${z.from}-${z.to}`).join(','), notes = [why, line.note];
     let kind: LineResult['kind'] = 'ranges';
     if (!old || zonesOf(old).length !== zones.length) {
       kind = old ? 'rebuilt' : 'new';
@@ -160,16 +163,17 @@ export function applyNbTable(routes: RouteData[], table: NbTable, reg: DriverReg
     open.forEach((i, j) => { got[i] = who[j]; });
     const lost = left.filter(d => !who.includes(d.id));
     if (lost.length) notes.push(t(`NB 里 ${lost.map(d => `${d.id} 拿了 ${d.n} 单`).join('、')}，和号段对不上，去 NB 右边「司机」里看`, `In NB ${lost.map(d => `${d.id} has ${d.n} orders`).join(', ')}. That does not match any range. Look in the 「司机」 (drivers) tab in NB`));
-    const byId = new Map(rows.map((r, i) => [r.row.id, got[i]]));
+    const byId = new Map(rows.map((r, i) => [r.row.id, got[i]])), was = next;
     next = next.map(r => {
       const nbAssigned = byId.get(r.id);
       if (nbAssigned === undefined) return r;
-      return { ...r, nbAssigned, ...(fills(r, nbAssigned, reg) ? { ...driverFields(nbAssigned, reg), isDriverOff: false } : {}) };
+      return { ...r, nbAssigned, ...(fills(r, nbAssigned, reg) ? { ...driverFields(nbAssigned, reg), isDriverOff: false } : {}), ...(r.guess && !nbAssigned.startsWith('?') ? { guess: undefined } : {}) };
     });
+    const took = next.filter((r, i) => r.driverId !== was[i].driverId).length;
     // Claude 分好的人：这条线刚照 NB 起的，司机只是默认的，直接换成它分的；本来就在表里的，留着，先问
     const asks = planAsks(buildLines(next).find(l => l.base === line.base)!, line.plan, reg), fresh = kind !== 'ranges';
     if (fresh) next = takePlan(next, asks, reg);
-    results.push({ base: line.base, kind, note: notes.filter(Boolean).join(t('；', '; ')), ...(asks.length ? (fresh ? { filled: asks.length } : { ask: asks }) : {}) });
+    results.push({ base: line.base, kind, note: notes.filter(Boolean).join(t('；', '; ')), ...(took ? { took } : {}), ...(old && lineKey(next, line.base) === key ? { same: true as const } : {}), ...(asks.length ? (fresh ? { filled: asks.length } : { ask: asks }) : {}) });
   }
   return { routes: next, results };
 }

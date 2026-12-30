@@ -5,6 +5,8 @@ import { LINES, ROUTE_NAMES, TEMPLATES } from '../core/config';
 import { applyNbRanges, buildLines, defaultK, isChecked, isConfirmed, lineInfo, nbDriver, rangeText, segments, zonesOf, type Line, type Patches, type Segment } from '../core/nb';
 import { assignList, assignState, shownInNb, type TableSay, type planDiffs } from '../core/nbTable';
 import { otherBookmark } from '../bookmarklet';
+import type { Live } from '../core/nbLink';
+import type { Ask } from '../link';
 import { t } from '../i18n';
 import MapView, { COLORS } from '../MapView';
 import OldBookmark from './OldBookmark';
@@ -20,6 +22,8 @@ interface Props {
   onSetK: (base: string, k: number) => void;
   /** 和 NB 连着：起点终点、区名、号段、派单表都在书签面板里，这一页只用来看 */
   linked: boolean;
+  /** NB 那边正在排哪条、每条线到哪了 */ live: Live | null;
+  /** 去 NB，请书签排这条、勾这一段。没连着、书签太旧、两边不是一批，就没有 */ onNb?: (a: Ask) => void;
 }
 interface Item { label: string; text: string; hint: string; setup: boolean; /** 单数、号段或人变了，key 就变，要重做 */ key: string; done: boolean }
 /** 每条线点过复制的步骤 */
@@ -53,9 +57,11 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
   return out;
 }
 
-export default function NbView({ routes, registry, off, batchId, onPatch, onOpenEditor, onReply, onTable, report, planDiff, onPlan, onSetK, linked }: Props) {
+export default function NbView({ routes, registry, off, batchId, onPatch, onOpenEditor, onReply, onTable, report, planDiff, onPlan, onSetK, linked, live, onNb }: Props) {
   const lines = useMemo(() => buildLines(routes).filter(l => l.total > 0), [routes]);
   const [base, setBase] = useState('');
+  // NB 那边换了条线，这里跟着翻到那条
+  const inNb = live?.no; useEffect(() => { if (inNb) { setBase(inNb); setRangeError(''); } }, [inNb]);
   const [progress, setProgress] = useState<Progress>(() => { try { return JSON.parse(localStorage.getItem('nb_steps2') || '{}'); } catch { return {}; } });
   const [copied, setCopied] = useState('');
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -98,10 +104,11 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
     try { await navigator.clipboard.writeText(text); } catch { window.prompt(t('浏览器不让自动复制，按 Ctrl+C：', 'Press Ctrl+C to copy:'), text); }
     setCopied(key); setTimeout(() => setCopied(c => (c === key ? '' : c)), 2500);
   };
-  const reportBox = report && !notTable && (
+  const took = report?.all.reduce((n, r) => n + (r.took ?? 0), 0) ?? 0, reportBox = report && !notTable && (
     <div role="status" aria-label={t('号段表的结果', 'What the ranges table did')} className="text-sm text-slate-800 md:col-span-2">
       <p className={`font-bold ${report.good ? 'text-teal-800' : report.calm ? 'text-slate-900' : 'text-amber-900'}`}>{report.title}{report.good > 0 && count('ok') + count('wrong') + count('unsure') + count('parked') > 0 && t(`NB 里派对了 ${count('ok')} 段${count('parked') ? `，挂在中介大号上 ${count('parked')} 段` : ''}${count('wrong') ? `，派错 ${count('wrong')} 段` : ''}${count('unsure') ? `，看不出是谁的 ${count('unsure')} 段` : ''}${count('none') ? `，还没派 ${count('none')} 段` : ''}。`, ` In NB: ${count('ok')} assigned right${count('parked') ? `, ${count('parked')} parked on a broker main ID` : ''}${count('wrong') ? `, ${count('wrong')} wrong` : ''}${count('unsure') ? `, ${count('unsure')} not clear` : ''}${count('none') ? `, ${count('none')} not assigned yet` : ''}.`)}</p>
       {report.filled > 0 && <p className="mt-1">{t(`${report.filled} 段的司机照侧边栏 Claude 分的填了。`, `${report.filled} ranges use the drivers Claude in the side panel planned.`)}</p>}
+      {took > 0 && <p className="mt-1">{t(`${took} 段的司机照 NB 里派的填了。`, `${took} ranges use the drivers already assigned in NB.`)}</p>}
       {report.notes.map(r => <p key={r.base} className={`mt-1 ${r.kind === 'bad' ? 'text-red-800' : r.kind === 'todo' ? '' : 'text-amber-900'}`}><b>{r.base}</b> {r.note}</p>)}
       {report.next && <p className="mt-1 whitespace-pre-line leading-relaxed">{report.next}</p>}
     </div>
@@ -139,6 +146,8 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
   if (!info.length) return <div className="space-y-6">{pasteBox}<p className="rounded-2xl border border-dashed border-slate-300 bg-white p-14 text-center text-slate-600">{t('还没有排线。先去「1 排司机」粘贴单量。', 'No board yet. Paste the volumes on "1 Drivers" first.')}</p></div>;
 
   const cur = shown!;
+  /** 这条线在 NB 里派掉多少了 */
+  const gone = (b: string) => { const l = live?.lines[b]; return !l ? '' : l[0] ? (l[0] >= l[2] ? t('派完', 'assigned') : t(`派 ${l[0]}`, `${l[0]} given`)) : l[1] * 2 > l[2] ? t('排好', 'saved') : ''; };
   const finished = info.filter(x => x.done).length;
   const { line, segs, items } = cur, at = items.findIndex(i => !i.done), next = at < 0 ? null : items[at];
   const li = endsOf(line);
@@ -156,6 +165,8 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
   const copyNext = async () => { if (next) { setBase(line.base); await copy(next.text, 'next'); keys(ks => [...ks.filter(x => x !== next.key), next.key]); } };
   const back = () => keys(ks => ks.filter(x => x !== last?.key));
   const goNext = () => { const i = info.indexOf(cur); setBase([...info.slice(i + 1), ...info.slice(0, i)].find(x => !x.done)?.line.base ?? ''); };
+  /** 派单表里有的那几段，点一下就去 NB 勾好 */
+  const canTick = (s: Segment) => list.text.includes(`\n${line.base}\t${rangeText(s)}\t`);
   const status = (i: number) => {
     const s = segs[i], st = cur.states[i];
     if (s.hold) return st === 'extra' ? <b className="text-red-700">{t('HOLD 却派了', 'assigned, but on hold')}</b> : <span className="text-slate-600">HOLD</span>;
@@ -207,7 +218,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
             {info.map(x => (
               <button key={x.line.base} onClick={() => { setBase(x.line.base); setRangeError(''); }} aria-current={x === cur} title={[...x.issues, ...x.waiting.map(w => t(`等 ${w} 报司机`, `waiting for ${w}`))].join('\n')}
                 className={`flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-bold ${x === cur ? 'bg-teal-700 text-white' : x.done ? 'text-slate-500 hover:bg-slate-50' : 'text-slate-800 hover:bg-slate-50'}`}>
-                <span className="font-mono">{x.line.base}</span><span className="text-xs font-normal">{x.line.total}</span>
+                <span className="font-mono">{x.line.base}</span><span className="text-xs font-normal">{x.line.total}</span>{live?.no === x.line.base ? <span className="text-xs font-normal">{t('正在排', 'in NB')}</span> : !x.done && gone(x.line.base) ? <span className="text-xs font-normal">{gone(x.line.base)}</span> : null}
                 <span className="ml-auto text-xs">{x.done ? '✓' : x.issues.length ? <i aria-label={t('有问题', 'problem')} className={`fa-solid fa-triangle-exclamation ${x === cur ? '' : 'text-red-600'}`}></i> : x.checked && x.waiting.length ? <i aria-label={t('等报司机', 'waiting')} className="fa-regular fa-clock"></i> : ''}</span>
               </button>
             ))}
@@ -234,8 +245,9 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
             {segs.length > 1 && !cur.checked && segs[0].driverId && segs.every(s => s.driverId === segs[0].driverId) && !idOf(segs[0], registry).team && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t(`这 ${segs.length} 段都是 ${segs[0].row.driverName} 跑。上面改成分 1 段，号从头连到尾，中间不会断开跳一大截。`, `${segs[0].row.driverName} runs all ${segs.length} zones. Change it to 1 zone above so the numbers run on without a big jump.`)}</p>}
             {cur.stale && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t('这条线在 NB 做过之后，单数、号段或司机又改了，从下面这一步起重做。', 'The orders, ranges or driver changed after you did this line in NB. Redo it from the step below.')}</p>}
 
-            {linked && <p className="rounded-2xl bg-slate-50 px-5 py-4 leading-relaxed text-slate-800"><b className="text-slate-900">{cur.done ? t(`${line.base} 做完了。`, `${line.base} is done.`) : isConfirmed(line) ? t('号段到了。', 'The ranges are in.') : t(`在书签面板上点 ${line.base}。`, `Press ${line.base} in the bookmark panel.`)}</b>{cur.done ? '' : isConfirmed(line) ? t('要派的在面板的「派司机」里，一段一段点「选中」。', ' Assign them under "Assign drivers" in the panel, pressing "Tick" one by one.')
+            {linked && <p className="rounded-2xl bg-slate-50 px-5 py-4 leading-relaxed text-slate-800"><b className="text-slate-900">{cur.done ? t(`${line.base} 做完了。`, `${line.base} is done.`) : isConfirmed(line) ? t('号段到了。', 'The ranges are in.') : live?.no === line.base ? t('NB 里正在排这条，照圈着的按钮点。', 'NB is on this line now. Follow the ring on the buttons.') : t(`在书签面板上点 ${line.base}。`, `Press ${line.base} in the bookmark panel.`)}</b>{cur.done ? '' : isConfirmed(line) ? t('要派的在面板的「派司机」里，一段一段点「选中」。', ' Assign them under "Assign drivers" in the panel, pressing "Tick" one by one.')
               : t(`整条线勾好，起点终点填好，分区图也描在 NB 的地图上。${zoneList.length > 1 ? '照着圈区、改好名字，点「确认并入库」' : '排好单点「应用路径」'}，号段自己过来。`, ` It ticks the line, sets start and end${zoneList.length > 1 ? ' and draws the zones on the NB map. Draw them, name them and press 「确认并入库」' : '. Schedule it and press 「应用路径」'}. The ranges come here by themselves.`)}</p>}
+            {onNb && !cur.done && !isConfirmed(line) && live?.no !== line.base && <button onClick={() => onNb({ act: 'line', no: line.base })} className={`${big} bg-teal-700 text-white hover:bg-teal-800`}>{t(`去 NB 排 ${line.base}`, `Schedule ${line.base} in NB`)}<span className="block text-sm font-normal">{t('书签替你勾好整条线、填好起点终点', 'The bookmark ticks the line and sets start and end')}</span></button>}
             {linked ? <details><summary className="cursor-pointer text-sm font-bold text-slate-600">{t('书签点不动？从这里一个一个复制', 'Bookmark not working? Copy one by one here')}</summary><div className="mt-3 space-y-5">{stepBox}</div></details> : stepBox}
 
             <div className="overflow-x-auto">
@@ -251,7 +263,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
                         <td className="py-2.5 pr-3 text-right font-black">{mark}{s.count}</td>
                         <td className="py-2.5 px-3">{s.hold ? <b className="text-red-700">HOLD</b> : nb.team ? <span className="text-amber-900">{t('等报司机', 'waiting')}</span> : nb.id ? <button onClick={() => copy(nb.id, s.row.id)} title={t('点一下复制', 'Click to copy')} className="font-mono font-black text-teal-800 underline underline-offset-4">{copied === s.row.id ? t('已复制', 'Copied') : nb.id}</button> : <b className="text-red-700">{s.driverId ? t('没有', 'none') : t('未定', 'not set')}</b>}</td>
                         <td className="py-2.5 pr-3">{s.hold ? '' : s.driverId ? s.row.driverName : ''}{off.has(s.driverId) && <b className="ml-2 text-red-700">{t('休息', 'off')}</b>}</td>
-                        <td className="py-2.5 whitespace-nowrap">{status(i)}</td>
+                        <td className="py-2.5 whitespace-nowrap">{status(i)}{onNb && canTick(s) && <button onClick={() => onNb({ act: 'tick', no: line.base, from: s.start, to: s.end })} className="ml-2 rounded-lg border border-teal-700 px-3 py-1 text-xs font-bold text-teal-800 hover:bg-teal-50">{t('去 NB 选中', 'Tick in NB')}</button>}</td>
                       </tr>
                     );
                   })}

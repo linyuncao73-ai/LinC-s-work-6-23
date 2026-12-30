@@ -5,10 +5,10 @@ import { t } from '../i18n';
 
 /** 要让人知道、多半要点一下的事。ask 的那种，书签面板上也会写 */
 export interface Notice { id: string; ask?: boolean; text: string; acts: { label: string; go: () => void }[] }
-interface Props { state: LinkState; /** 连着的书签是哪一版 */ version: string; /** 刚收到什么，或者 NB 开着别的批次 */ line: string; notices: Notice[]; onInstall: () => void }
+interface Props { state: LinkState; /** 连着的书签是哪一版 */ version: string; /** 刚收到什么，或者 NB 开着别的批次 */ line: string; notices: Notice[]; /** NB 那边正在做什么 */ live: string; onInstall: () => void }
 
 /** 每一页最上面一条：和 NB 连上没有、刚收到什么。连上以后什么都不用复制 */
-export default function LinkStrip({ state, version, line, notices, onInstall }: Props) {
+export default function LinkStrip({ state, version, line, notices, live, onInstall }: Props) {
   // 点了「打开 NB」一分钟还没连上，多半是书签太旧
   const [opened, setOpened] = useState(0), [late, setLate] = useState(false), on = state === 'on' || state === 'other';
   useEffect(() => { if (!opened || on) { setLate(false); return; } const id = setTimeout(() => setLate(true), 60_000); return () => clearTimeout(id); }, [opened, on]);
@@ -32,7 +32,7 @@ export default function LinkStrip({ state, version, line, notices, onInstall }: 
     <section aria-label={t('和 NB 的连接', 'Link to NB')} className="mb-6 rounded-2xl border border-slate-200 bg-white text-sm">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
         {on ? <b className="text-teal-800">{t('✓ 连着 NB', '✓ Linked to NB')}</b> : state === 'lost' ? <b className="text-amber-900">{t('和 NB 断开了', 'Link to NB lost')}</b> : null}
-        <p role="status" className={`min-w-0 flex-1 basis-64 ${old ? 'font-bold text-amber-900' : 'text-slate-700'}`}>{say}</p>
+        <p role="status" className={`min-w-0 flex-1 basis-64 ${old ? 'font-bold text-amber-900' : 'text-slate-700'}`}>{say}{state === 'on' && live && <span className="block font-bold text-slate-900">{t('NB：', 'NB: ')}{live}</span>}</p>
         {((late && !latest) || behind || old) && <button onClick={onInstall} className={old ? 'rounded-lg bg-amber-900 px-4 py-2 font-bold text-white hover:bg-amber-950' : 'font-bold text-teal-800 underline underline-offset-4'}>{behind || old ? t('换上新书签', 'Get the new bookmark') : t('还没连上？换上新书签', 'Still not linked? Get the new bookmark')}</button>}
         {state !== 'other' && <button onClick={open} className={`rounded-lg px-4 py-2 font-bold ${on || old ? 'border border-slate-300 text-slate-800 hover:bg-slate-50' : 'bg-teal-700 text-white hover:bg-teal-800'}`}>{on || state === 'lost' ? t('去 NB', 'Go to NB') : t('打开 NB', 'Open NB')}</button>}
       </div>

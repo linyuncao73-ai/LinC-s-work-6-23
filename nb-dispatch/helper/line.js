@@ -65,7 +65,7 @@
   const act = async (text, f) => {
     if (st.busy) return; st.note = st.diag = ''; st.stop = false; st.busy = text; draw();
     try { await f(); } catch (e) { fail(e); }
-    st.busy = ''; st.halt = false; try { seeLine(); } catch { /* NB 正在换页面 */ } draw(true);
+    st.busy = ''; try { seeLine(); } catch { /* NB 正在换页面 */ } draw(true);
   };
   /** 上一条存好了，NB 还停在排单状态：先把号记下，再替人收掉。还没存的不碰，guard 会说。书签替人勾了、人还没排的，勾着的都派完了的，也收掉 */
   const closeSaved = async () => {

@@ -22,7 +22,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   await nb.addScriptTag({ content: vue }); await nb.addScriptTag({ content: mock }); await nb.evaluate(([l, z]) => { startMock({ lines: l, zones: z, driverFormat: 'number' }); nb.s.whole = true; nb.s.tab = '区域'; }, [LINES, zones.templates]);
   await nb.evaluate(c => { (0, eval)(decodeURIComponent(c)); }, href.slice(11));
   const ui = f => nb.locator('#nb-helper').locator(f), panel = () => nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.box').innerText), click = async n => { await nb.bringToFront(); await ui(`button:text-is("${n}")`).click(); };
-  const read = async n => { await click(n); for (let i = 0; i < 120; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) return; } throw new Error('读太久'); };
+  const read = async n => { await nb.bringToFront(); await ui(`button:text-is("${n}")`).first().click(); for (let i = 0; i < 120; i++) { await ctx.clock.runFor(500); if (!(await nb.evaluate(() => __nbHelper.state.busy))) return; } throw new Error('读太久'); };
   // 有单勾着、还没派人：不硬读
   await nb.evaluate(() => { nb.s.checked = ['a']; }); await read('读派单结果'); A.match(await panel(), /勾着 1 单/); await nb.evaluate(() => { nb.s.checked = []; });
   await read('读派单结果'); A.match(await panel(), /还没有派给任何人/);
@@ -33,7 +33,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   await click('复制派单结果'); const t1 = await site.evaluate(() => navigator.clipboard.readText()); A.match(t1, /^NB派线\tTHIRD202612231200\t书签 \S+\n/); A.match(t1, /33014\t117-233\t117\t90004\t/); A.match(t1, /33020\t=\t136/);
 
   // 网站上先有一张默认的表，再照 NB 换掉
-  await paste('THIRD202612231200\n33014 349\n33018 302\n33020 136'); await site.getByRole('button', { name: '生成排线' }).click(); A.notEqual(await who('33014-1NB'), '3261');
+  await paste('THIRD202612231200\n33014 349\n33018 302\n33020 136'); await site.getByRole('button', { name: '生成排线' }).click(); A.notEqual(await who('33014-1NB'), '3261'); await site.getByLabel('33014-1NB 谁跑', { exact: true }).selectOption('14214'); // 人定过的才算不一样，自己填的默认司机直接让给 NB
   await paste(t1); await shot(site, 'b2-modal'); await site.getByRole('button', { name: '照 NB 填' }).click();
   A.match(asked.join(), /照 NB 里真实的派法/); A.match(asked.join('\n'), /处和表上的人不一样，先看看是不是派错了：\n33014 /); A.deepEqual([await who('33014-1NB'), await who('33014-2NB'), await who('33014-3NB'), await who('33018-1NB'), await who('33020-1NB')], ['3261', '90004', '13952', '90002', '90003']);
   A.deepEqual([await num('33014-2NB'), await num('33018-2NB')], ['117', '159']); let t = await text(); A.match(t, /33020 66 单/); A.doesNotMatch(t, /≈\d/);
@@ -55,7 +55,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
   await read('读号段'); A.match(await panel(), /复制派单结果/); A.equal(await nb.evaluate(() => Object.keys(__nbHelper.state.lines).length), 0);
   // 换批次：面板跟着换。单子没换过来以前不给复制上一批的数
   await nb.evaluate(() => { nb.s.tab = '区域'; }); await ctx.clock.runFor(3000); await nb.evaluate(() => nb.swap('THIRD202612241200', 'YOWSBT20261224009', '33020')); await ctx.clock.runFor(2600); A.match(await panel(), /换了批次，等 NB 加载完/); A.ok(await ui('button:text-is("复制单量")').isDisabled());
-  await ctx.clock.runFor(6000); A.match(await panel(), /2 条线，651 单，THIRD202612241200/); A.doesNotMatch(await panel(), /换了批次|复制派单结果/); await click('复制单量'); A.match(await site.evaluate(() => navigator.clipboard.readText()), /THIRD202612241200[^]*33014\t349\n33018\t302$/);
+  await ctx.clock.runFor(6000); A.match(await panel(), /2 条线，651 单，THIRD202612241200/); A.doesNotMatch(await panel(), /换了批次|复制派单结果/); await click('复制单量'); A.match(await site.evaluate(() => navigator.clipboard.readText()), /THIRD202612241200[^]*33014\t349\n33018\t302\nNB号段\t[^]*33014\t-\t1-116\t116\t90026/);
   await nb.evaluate(() => nb.swap('THIRD202612251200', '')); await ctx.clock.runFor(8000); A.match(await panel(), /没有渥太华（YOW）的单/); A.ok(await ui('button:text-is("复制单量")').isDisabled());
   await shot(nb, 'b9-no-yow'); await nb.evaluate(() => nb.swap('THIRD202612241200', 'YOWSBT20261224009')); await ctx.clock.runFor(8000); A.match(await panel(), /2 条线，651 单，THIRD202612241200/); A.doesNotMatch(await panel(), /没有渥太华/);
   // 停在「司机」页签时换批次：一样跟着换

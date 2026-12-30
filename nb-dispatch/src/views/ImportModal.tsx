@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { ROUTES, ROUTE_NAMES } from '../core/config';
 import { defaultK, parseLineTotals, type Totals } from '../core/nb';
-import { isNbBoard, isNbTable } from '../core/nbTable';
+import { isNbBoard, isNbTable, isNbTotals } from '../core/nbTable';
 import { otherBookmark } from '../bookmarklet';
 import { findBatch } from '../types';
 import { t } from '../i18n';
@@ -38,12 +38,12 @@ export default function ImportModal({ prefill, error, shift, board, onClose, onI
   const [fileError, setFileError] = useState('');
   const file = useRef<HTMLInputElement>(null);
 
-  const isUni = UNI.test(text), isBoard = isNbBoard(text), isRanges = isBoard || isNbTable(text), plain = !isUni && !isRanges, batch = findBatch(text);
+  const isUni = UNI.test(text), isBoard = isNbBoard(text), both = isNbTotals(text) && isNbTable(text), isRanges = isBoard || (isNbTable(text) && !both), plain = !isUni && !isRanges, batch = findBatch(text);
   const same = board && (!batch || batch.date === board.day) ? board : null, updating = !!same, date = same?.date ?? shift;
   const read = useMemo(() => (plain ? parseLineTotals(text) : {}), [text, plain]);
   const onText = (v: string) => {
     setText(v); setExact({}); setNotes([]);
-    if (!UNI.test(v) && !isNbTable(v) && !isNbBoard(v)) { const r = parseLineTotals(v); if (Object.keys(r).length) setTotals(r); }
+    if (!UNI.test(v) && (!isNbTable(v) || isNbTotals(v)) && !isNbBoard(v)) { const r = parseLineTotals(v); if (Object.keys(r).length) setTotals(r); }
   };
   const pickFile = async (f?: File) => {
     if (!f) return;

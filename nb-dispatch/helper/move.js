@@ -108,7 +108,7 @@
   };
   /** 点过「确定」却没看到单子过去：让 NB 刷新，再看一眼 */
   const recheck = async () => {
-    if (st.busy || !st.job?.g) return; const { g } = st.job; st.note = st.diag = ''; st.busy = T('先让 NB 刷新，再看这几单在谁名下，别动 NB', 'NB refreshes first, then the bookmark checks who has these orders. Do not touch NB'); draw();
+    if (st.busy || !st.job?.g) return; const { g } = st.job; st.note = st.diag = ''; st.stop = false; st.busy = T('先让 NB 刷新，再看这几单在谁名下，别动 NB', 'NB refreshes first, then the bookmark checks who has these orders. Do not touch NB'); draw();
     try {
       need(!popup(), T('NB 里有弹窗开着，先处理完', 'NB has a dialog open. Finish it first')); await unpick(st.job); await openPanel(g.to, true);
       if (!result() && !moved()) { st.job = null; st.jobs.forEach(j => { if (j.state === 'picked') j.state = ''; }); st.mv.state = ''; throw new Error(T(`这几单还在 ${g.id} 名下，没转成。看看 NB 报了什么，再勾一次`, `These orders are still under ${g.id}. The transfer did not go through. See what NB says, then tick again`)); }
@@ -119,9 +119,9 @@
   /* ---- 派单表里的转单 ---- */
   /** 挂在中介大号上的那段，转给他家报的司机。合在一起派的，只勾这一段 */
   const pickMove = async job => {
-    st.note = st.diag = ''; st.busy = T(`正在找 ${job.main} 名下 ${job.no} 的 ${job.from}-${job.to}，先别动 NB`, `Finding ${job.no} ${job.from}-${job.to} under ${job.main}. Do not touch NB`); draw();
+    st.note = st.diag = ''; st.stop = false; st.busy = T(`正在找 ${job.main} 名下 ${job.no} 的 ${job.from}-${job.to}，先别动 NB`, `Finding ${job.no} ${job.from}-${job.to} under ${job.main}. Do not touch NB`); draw();
     try {
-      await putId(job.id); await closeSaved(); await release(); guard();
+      await putId(job.id); await calm(); await closeSaved(); await release(); guard();
       need(!st.jobBatch || !batchNo() || st.jobBatch === batchNo(), T(`派单表是 ${st.jobBatch} 的，NB 现在开着 ${batchNo()}`, `The list is for ${st.jobBatch}, but NB shows ${batchNo()}`));
       const n = job.to - job.from + 1, find = id => C.spanOf(panelList(), id, { no: job.no, spans: [[job.from, job.to]] }).filter(p => p.want.length === n && !p.dup.length), hit = await seek(job.main, () => { const full = find(job.main); return full.find(p => p.all.length === n) || (full.length === 1 && full[0]); });
       if (!hit) { if (find(job.id).length) { job.state = 'ok'; job.got = job.id; throw new Error(T('这段已经在他名下了', 'They already have these orders')); } throw new Error(T(`${job.main} 名下没有完整的 ${job.no} ${job.from}-${job.to}，可能已经转过。先「读派单结果」`, `${job.main} does not have all of ${job.no} ${job.from}-${job.to}. It may be transferred already. Read the assignments first`) + (linked() ? '' : T('，贴回网站', ' and paste them on the site'))); }
@@ -149,8 +149,8 @@
       for (const k of ['id', 'to']) { need(m[k].trim(), T(`「${NAME[k]}」还没填`, `"${NAME[k]}" is empty`)); if (/^\d+$/.test(m[k].trim())) who(k); }
       const want = opt || need(C.parseWant(m.span), T('「哪几号」写成 30-50 这样，几段用逗号隔开。整条都转写「全部」', 'Write the numbers like 30-50. Use commas between ranges, or "all" for the whole route'));
       need(idOf(m.id) !== idOf(m.to) || !idOf(m.id), T('两个号一样', 'Both IDs are the same'));
-      st.busy = T('正在找这几单，先别动 NB', 'Finding these orders. Do not touch NB'); draw();
-      const early = /^\d+$/.test(m.to.trim()) && m.to; if (early) await putId(early); await closeSaved(); await release(); guard(); m.state = ''; m.ask = null; if (!opt) m.left = null;
+      st.stop = false; st.busy = T('正在找这几单，先别动 NB', 'Finding these orders. Do not touch NB'); draw();
+      const early = /^\d+$/.test(m.to.trim()) && m.to; if (early) await putId(early); await calm(); await closeSaved(); await release(); guard(); m.state = ''; m.ask = null; if (!opt) m.left = null;
       let r = null; await seek(idOf(m.id), () => { r = idOf(m.id) && C.chooseMove(panelList(), idOf(m.id), want); return r && r.ask !== 'none' && r.ask !== 'miss'; });
       const id = who('id'), to = who('to'); need(id !== to, T('两个号一样', 'Both IDs are the same')); if (!early) await putId(to);
       const w = wantText(want), own = (r.parts || []).slice(0, 6).map(p => `${p.no} ${p.lo}-${p.hi}`).join(T('、', ', ')), kin = r.kin?.length ? r.kin.map(k => `${k} ${nameOf(k)}`.trim()).join(T('、', ', ')) : '', near = kin && T(`。他家的 ${kin} 名下有`, `. ${kin} from the same broker has them`);
@@ -180,7 +180,7 @@
       el('li', {}, T(`人对才点「${nbWord('确定')}」。NB 再问一遍，写着 ${g.n} 单，就再点一次「确定」。写着别的单数，点「取消」。`, `Press 「${nbWord('确定')}」 only if it is the right person. NB asks again: if it says ${g.n} orders, press 「确定」${nbWord('确定') === '确定' ? ' once more' : ''}. If it shows another count, press 「取消」.`))),
     st.sent > 0 && el('p', {}, T('点过「确定」了，正在等 NB 更新。过几秒还没打勾，就点「核对」。', 'You pressed 「确定」. Waiting for NB to update. If there is no tick mark after a few seconds, press "Check".')),
     el('div', { className: 'bar' }, st.sent > 0 && el('button', { className: 'main', disabled: !!st.busy, onclick: recheck }, T('核对', 'Check')), el('button', { disabled: !!st.busy, onclick: untick }, T('取消勾选', 'Untick')))];
-  const untick = async () => { if (st.busy) return; st.busy = T('正在取消', 'Unticking'); draw(); try { await release(); } catch (e) { fail(e); } st.busy = ''; draw(); };
+  const untick = async () => { if (st.busy) return; st.stop = false; st.busy = T('正在取消', 'Unticking'); draw(); try { await release(); } catch (e) { fail(e); } st.busy = ''; draw(); };
   const badMove = g => (g.over ? T(`没勾的也转过去了 ${g.over} 单，现在都在 ${g.to} 名下。告诉 Lin`, `${g.over} orders that were not ticked also moved to ${g.to}. Tell Lin`) : T(`${g.no} 的 ${g.w} 现在在 ${g.who} 名下，应该都在 ${g.to}。告诉 Lin`, `${g.no} ${g.w} is now under ${g.who}, but all of it should be under ${g.to}. Tell Lin`));
   const moveBox = () => {
     const m = st.mv, g = m.got, on = m.state === 'picked', past = m.state === 'ok' ? m.log.slice(0, -1) : m.log;

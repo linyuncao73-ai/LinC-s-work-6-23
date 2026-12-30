@@ -1,8 +1,8 @@
 {
-  "n": 5,
+  "n": 6,
   "min": 5,
-  "v": "12-29c",
-  "zh": "跟上 NB 12/29 的改版。旧书签圈不了区，会指错按钮",
-  "en": "works with the new NB of 12/29. Older ones cannot draw zones and point at the wrong button",
-  "auto": 8
+  "v": "12-30",
+  "zh": "不会再卡住要刷新了，已派的司机自己带到网站，默认司机先列好",
+  "en": "no more freezing until you reload; assigned drivers go to the site; usual drivers are listed for you",
+  "auto": 9
 }

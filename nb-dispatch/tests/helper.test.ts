@@ -235,5 +235,5 @@ it('普通书签的内容变了，版本号也要跟着变：员工装的是旧�
   // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：src/data/bookmark.json 的 v 换新的、n 加 1、写一句多了什么，再把下面的指纹换成报错里的
   // 指纹里不算「多了什么」那句话；只改注释、空格、版本号本身，也不算
   const body = bookmarkSource().replace(`VER = ${JSON.stringify(news.v)}, BUILD = ${news.n}`, '');
-  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([5, '12-29c', '384c604bb2d7']);
+  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([6, '12-30', '8c5ae6e64885']);
 });

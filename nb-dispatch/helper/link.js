@@ -3,11 +3,25 @@
    * 从网站点「打开 NB」，或者在面板上点「连上排线网站」，都连得上。两边每 2.5 秒打一次招呼，哪边刷新了都能再接上。
    * NB 要是不让别的页面和它连着，就连不上，复制粘贴照旧。 ---- */
   if (!window.name) window.name = 'yow-nb'; // 网站的「去 NB」认这个名字，不会再打开第二个
-  const HOME = new URL(SITE_URL).origin, link = { peer: null, win: null, miss: 9, shown: false, tried: 0, out: new Map(), n: 0, sum: '', was: '', list: '', batch: '', ask: '', said: '' };
+  const HOME = new URL(SITE_URL).origin, link = { peer: null, win: null, miss: 9, shown: false, tried: 0, out: new Map(), n: 0, sum: '', was: '', list: '', batch: '', ask: '', said: '', now: '', did: '' };
   const alive = w => { try { return !!w && !w.closed; } catch { return false; } }, linked = () => alive(link.peer) && link.miss < 4;
   const post = (w, m) => { try { if (alive(w)) w.postMessage({ nb: 1, v: VER, ...m }, HOME); } catch { /* 那边刚关 */ } };
   /** 打招呼时带上哪个批次、每条线几单 */
-  const hello = t => ({ t, batch: st.batch, totals: st.batch && link.sum.includes(st.batch) ? link.sum : '' });
+  const hello = t => ({ t, batch: st.batch, totals: st.batch && link.sum.includes(st.batch) ? link.sum : '', now: { no: here.no, at: here.at, busy: st.busy, i: st.step?.i || 0, n: st.step?.n || 0, lines: part(progress, {}) } });
+  /** 每条线到哪了：派掉几单、排好还没派的几单、一共几单。NB 手里的东西没换过就不重算 */
+  let told = [], far = {}; const progress = () => {
+    const p = orderPanel()?.props; if (!p || !st.totals.length) return {}; const now = [p.subBatchList, p.storedOrders, p.orderDriverMap, st.totals]; if (now.every((x, i) => x === told[i])) return far; told = now;
+    return (far = Object.fromEntries(st.totals.map(({ no, total }) => { if (lineGone(no)) return [no, [total, 0, total]]; const os = partOf(no)?.orders || [], given = os.filter(o => has(p.orderDriverMap, o.id)).length; return [no, [Math.max(0, total - os.length) + given, os.filter(o => has(p.storedOrders, o.id) && !has(p.orderDriverMap, o.id)).length, total]]; })));
+  };
+  /** 换了条线、开始做、做完了：马上告诉网站，不等下一次招呼 */
+  const tellNow = () => { const key = [st.busy, st.step?.i, here.no, here.at].join('|'); if (key !== link.now) { link.now = key; if (linked()) post(link.peer, hello('me')); } };
+  /** 人在网站上点了「去 NB 排」「去 NB 选中」：等于在这个面板上点了那条线、那一段。只有这三样，排单、存、派还是人在 NB 里点 */
+  const obey = m => {
+    if (!m.id || m.id === link.did) return; link.did = m.id; const no = String(m.no || ''), sorry = t => { st.note = t; foot(); };
+    if (st.busy) return sorry(T('书签正在做别的，做完再点一次', 'The bookmark is busy. Try again when it is done')); if (m.batch !== st.batch) return sorry(T(`网站上那张表是 ${m.batch}，NB 开着的是 ${st.batch}`, `The board on the site is ${m.batch}, but NB shows ${st.batch}`));
+    if (m.act === 'read') return read(); if (!st.totals.some(l => l.no === no)) return; if (m.act === 'line') return start(no); if (m.act !== 'tick') return;
+    const j = st.jobs.find(x => x.no === no && x.from === +m.from && x.to === +m.to && x.state !== 'ok'); return j ? pick(j) : sorry(T(`「派司机」里没有 ${no} ${+m.from}-${+m.to}。先点「读号段」`, `${no} ${+m.from}-${+m.to} is not under "Assign drivers". Press "Read ranges" first`));
+  };
   /** 还没说收到的表，再送一遍。先存先送 */
   const flush = () => { for (const m of link.out.values()) post(link.peer, m); };
   /** key 一样的，新的顶掉旧的。没连上也先放着，连上就送 */
@@ -25,7 +39,7 @@
   /** 网站上的派单表变了：和手里的并起来。勾着的那段要是换了人，收掉重来 */
   const takeJobs = text => {
     if (st.busy || text === link.list) return; const p = C.parseJobs(text); if (!p || !st.batch || (p.batch && p.batch !== st.batch)) return;
-    const { jobs, gone, now } = C.mergeJobs(st.jobs, p.jobs); link.list = text; st.jobs = jobs; st.jobBatch = st.batch; draw(); if (!gone) return;
+    const { jobs, gone, now } = C.mergeJobs(st.jobs, p.jobs); link.list = text; st.jobs = jobs; st.jobBatch = st.batch; st.src = 'list'; draw(); if (!gone) return;
     const what = `${gone.no} ${gone.from}-${gone.to}`, say = now ? T(`网站上 ${what} 换成了 ${now.id}`, `${what} is now for ${now.id} on the site`) : T(`网站上 ${what} 不用派了`, `${what} no longer needs assigning on the site`);
     if (popup()) { st.note = say + T('。NB 的窗口里还是原来的人，点「取消」，再点它的「选中」', '. The NB window still has the old driver. Cancel it, then press "Tick" again'); return foot(); }
     act(say + T('，正在收掉刚才勾的', '. Clearing the old ticks'), async () => { await release(); st.note = say + T('，刚才勾的收掉了', '. The old ticks are cleared'); });
@@ -39,7 +53,7 @@
   addEventListener('message', e => {
     const m = e.data; if (e.origin !== HOME || !m || m.yow !== 1 || !e.source || !host.isConnected) return;
     const on = linked(); link.peer = e.source; link.miss = 0; if (m.t === 'hi') post(e.source, hello('me'));
-    if (m.t === 'got') { for (const [k, q] of link.out) if (q.id === m.id && !m.wait) { link.out.delete(k); link.said = String(m.say || '').slice(0, 200); draw(); } } else fromSite(m);
+    if (m.t === 'got') { for (const [k, q] of link.out) if (q.id === m.id && !m.wait) { link.out.delete(k); link.said = String(m.say || '').slice(0, 200); draw(); } } else if (m.t === 'do') obey(m); else fromSite(m);
     if (!on) { flush(); draw(); }
   });
   /** 每 2.5 秒：打个招呼，没送到的再送。单量连着两次一样才带：NB 刚刷新时会先冒出半截的数 */

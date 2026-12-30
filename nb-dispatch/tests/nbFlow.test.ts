@@ -176,7 +176,7 @@ describe('派掉的单只有「司机」面板的单数时', () => {
     const board = apply(start({ '33014': { total: 349, k: 3 }, '33018': { total: 302, k: 2 } }), `33014\t33014-1NB\t1-116\t116\t\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t\n${T18}`).routes
       .map(r => (r.routeNum === '33014-3-2' ? { ...r, ...driverFields('90004001', reg) } : r));
     const { routes, results } = apply(board, '33014\t-\t1-349\t349\t?\t\n33014\t@\t90004001\t117\n33014\t@\t90008\t116\n33014\t@\t90020\t116\n33018\t33018-1NB\t1-143\t143\t?\t\n33018\t33018-2NB\t144-302\t159\t?\t\n33018\t@\t90002001\t143\n33018\t@\t90017003\t159');
-    expect(results).toEqual([{ base: '33014', kind: 'ranges', note: '' }, { base: '33018', kind: 'ranges', note: '' }]);
+    expect(results).toEqual([{ base: '33014', kind: 'ranges', note: '', same: true }, { base: '33018', kind: 'ranges', note: '', took: 2 }]);
     expect(routes.map(r => [r.orderVolume, r.nbAssigned, assignState(r, reg)])).toEqual([[116, '90008', 'ok'], [117, '90004001', 'ok'], [116, '90020', 'ok'], [143, '90002001', 'ok'], [159, '90017003', 'ok']]);
     expect(buildLines(routes).every(isChecked)).toBe(true);
   });
@@ -211,7 +211,7 @@ describe('派掉的单只有「司机」面板的单数时', () => {
     const rows = '33014\t-\t1-116\t116\t90026\t\t1\n33014\t-\t117-230\t114\t\tK2J\t2\n33014\t-\t231-349\t119\t\tK2G\t3', fresh = start({ '33014': { total: 349, k: 3 } });
     const got = apply(fresh, rows); expect(got.results).toEqual([{ base: '33014', kind: 'ranges', note: '没派的几段，切点是书签按位置推的，看一眼 NB 地图' }]); expect(got.routes.map(r => [r.orderVolume, r.nbAssigned])).toEqual([[116, '90026'], [114, ''], [119, '']]);
     const own = apply(fresh, '33014\t33014-1NB\t1-116\t116\t\t\n33014\t33014-2NB\t117-233\t117\t\t\n33014\t33014-3NB\t234-349\t116\t\t').routes, kept = apply(own, rows);
-    expect(kept.results).toEqual([{ base: '33014', kind: 'ranges', note: '' }]); expect(kept.routes.map(r => [r.orderVolume, r.nbAssigned])).toEqual([[116, '90026'], [117, ''], [116, '']]);
+    expect(kept.results).toEqual([{ base: '33014', kind: 'ranges', note: '', same: true }]); expect(kept.routes.map(r => [r.orderVolume, r.nbAssigned])).toEqual([[116, '90026'], [117, ''], [116, '']]);
     // 推的段数和这条线分的不一样、书签没推：不套，说清楚怎么办
     const two = start({ '33014': { total: 349, k: 2 } }), bare = apply(fresh, '33014\t-\t1-116\t116\t90026\t\n33014\t-\t117-349\t233\t\tK2J'); expect(apply(two, rows).results[0].kind).toBe('bad');
     expect(bare.results[0]).toMatchObject({ kind: 'bad' }); expect(bare.results[0].note).toMatch(/派掉了 116 单，剩下的看不出从哪切。把这条线派完/); expect(bare.routes).toEqual(fresh);

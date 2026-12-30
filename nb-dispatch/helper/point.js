@@ -58,4 +58,4 @@
     try { const s = stage(); if (!st.busy && s.at !== here.at) seeLine(); aim = target(s.to); } catch { aim = null; /* NB 正在换页面 */ }
     words = aim ? aim.textContent : ''; stick(); if (aim && !going) { going = true; requestAnimationFrame(track); }
   };
-  const eye = setInterval(() => { if (host.isConnected) point(); else clearInterval(eye); }, 400);
+  const eye = setInterval(() => { if (!host.isConnected) return clearInterval(eye); mind(); point(); tellNow(); }, 400);

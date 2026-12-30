@@ -28,7 +28,7 @@
   /** 圈一条线。p 是分好的区（plan.js 的 split，加上 k），os 是要圈的单，和 p.zone 一一对上。圈一个数一个，歪了马上停 */
   const encircle = async (no, p, os, step, log) => {
     const pts = os.map(o => o.coord), slack = slackOf(os.length);
-    step(T('打开框选', 'opening the zone tool')); for (let i = 0; i < 12 && !btn('新建'); i++) { btn('区域框选')?.click(); await until(() => btn('新建'), 3000, Z); }
+    step(T('打开框选', 'opening the zone tool')); for (let i = 0; i < 4 && !btn('新建'); i++) { btn('区域框选')?.click(); await until(() => btn('新建'), 3000, Z); }
     need(btn('新建'), strange('「区域框选」没打开', '「区域框选」 did not open')); await Z(600); need(!drawn().length, strange('NB 里还留着上次圈的区', 'The old zones are still in NB')); fit(pts); await Z(1500);
     for (let z = 1; z <= p.k; z++) {
       step(T(`圈第 ${z} 区（共 ${p.k} 区）`, `drawing zone ${z} of ${p.k}`)); const xy = pts.map(screen), c = A.cover(xy.filter((q, i) => p.zone[i] === z), xy.filter((q, i) => p.zone[i] !== z)); need(c.boxes.length, T(`${z} 区和别的区叠在一起，圈不出来`, `Zone ${z} overlaps the others`));
@@ -62,7 +62,7 @@
     need(!drawn().length, T('NB 里已经圈了区。接着圈完，或者点 NB 的「退出框选」再来', 'There are zones in NB already. Finish them, or press 「退出框选」 in NB and try again'));
     const few = T('单子太少，分不了这么多段。上面改少一段', 'Too few orders for this many zones. Choose fewer above'); need(os.length >= k, few);
     const p = { k, ...A.split(os.map(o => o.coord), k, need(zoneMap?.[`${no}-${k}`], T('分区图没下载下来，过一会儿再点', 'The zone map did not load. Try again in a moment')), C.inRing) }; need(p.counts.every(Boolean), few);
-    const seen = [], step = s => { st.busy = T(`正在圈 ${no}：${s}`, `${no}: ${s}`); foot(); }; st.halt = true;
+    const seen = [], step = s => { st.busy = T(`正在圈 ${no}：${s}`, `${no}: ${s}`); foot(); };
     for (let i = 0; ; i++) {
       try { await encircle(no, p, os, step, s => seen.push(s)); const bad = zoneFault(no, k, all.length, p.counts, true); need(!bad, strange(bad, bad)); break; }
       catch (e) {

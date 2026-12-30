@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { t } from './i18n';
+import { readLive, type Live } from './core/nbLink';
 
 /**
  * 和 NB 页面里的书签直接说话，不用来回复制。书签那半边是 helper/link.js，两边的写法要一起改。
@@ -14,7 +15,9 @@ const NB_HOME = new URL(NB_URL).origin, BEAT = 2500, ME = 'yow-nb-site';
 export interface Card { batch: string; k: Record<string, number>; jobs?: string; ask: string }
 /** 收到一张表怎么回。wait：先放在书签那边，过一会儿再送；say：写在书签面板上的一句话 */
 export interface Reply { wait?: boolean; say: string }
-interface Heard { /** NB 开着的批次和每条线的单量，2.5 秒一次 */ onHello: (batch: string, totals: string) => void; onTable: (text: string, id: string) => Reply }
+interface Heard { /** NB 开着的批次和每条线的单量，2.5 秒一次 */ onHello: (batch: string, totals: string, live: Live | null) => void; onTable: (text: string, id: string) => Reply }
+/** 请书签做的事，等于人在书签面板上点一下：line 开始排这条，tick 勾好这一段，read 读号段。排单、存、派司机不在里面，都是人在 NB 里点 */
+export type Ask = { act: 'line'; no: string } | { act: 'tick'; no: string; from: number; to: number } | { act: 'read' };
 /** on 连着；lost 连过，断了；other 网站开了两页，连着的是另一页；off 没连过 */
 export type LinkState = 'on' | 'lost' | 'other' | 'off';
 
@@ -28,8 +31,8 @@ export function showNb(): void {
   nbWindow = w; w.focus();
 }
 
-/** 返回连上没有、那边的书签是哪一版 */
-export function useNbLink(card: Card, heard: Heard): [LinkState, string] {
+/** 返回连上没有、那边的书签是哪一版、请它做一件事 */
+export function useNbLink(card: Card, heard: Heard): [LinkState, string, (a: Ask) => void] {
   const [state, setState] = useState<LinkState>('off'), [version, setVersion] = useState(''), peer = useRef<Window | null>(null), now = useRef({ card, heard }), key = JSON.stringify(card);
   now.current = { card, heard };
   const post = useCallback((w: Window | null, m: object) => { try { if (alive(w)) w.postMessage({ yow: 1, ...m }, NB_HOME); } catch { /* 那边刚关 */ } }, []);
@@ -42,7 +45,7 @@ export function useNbLink(card: Card, heard: Heard): [LinkState, string] {
       peer.current = e.source as Window; missed = 0; pages?.postMessage('on');
       // 一张一张来：上一张换好了表再收下一张，不然两张都照旧的表改，会丢一张
       flushSync(() => {
-        see(); setVersion(String(m.v || '')); if (m.t !== 'table') return now.current.heard.onHello(String(m.batch || ''), String(m.totals || ''));
+        see(); setVersion(String(m.v || '')); if (m.t !== 'table') return now.current.heard.onHello(String(m.batch || ''), String(m.totals || ''), readLive(m.now));
         const id = String(m.id), old = done.get(id), r = old ?? now.current.heard.onTable(String(m.text || ''), id); if (!old && !r.wait) done.set(id, r); post(peer.current, { t: 'got', id, ...r });
       });
       if (m.t === 'hi') post(peer.current, { t: 'me', ...now.current.card });
@@ -54,7 +57,8 @@ export function useNbLink(card: Card, heard: Heard): [LinkState, string] {
   }, [post]);
   // 派单表、分几段、要人点的，一变就告诉书签，不等下一次招呼
   useEffect(() => { if (state === 'on') post(peer.current, { t: 'me', ...now.current.card }); }, [key, state, post]);
-  return [state, version];
+  const asked = useRef(0), ask = useCallback((a: Ask) => post(peer.current, { t: 'do', id: `${Date.now()}-${++asked.current}`, batch: now.current.card.batch, ...a }), [post]);
+  return [state, version, ask];
 }
 
 /** 网站开了两页时，一页改了，另一页跟着换，不会拿旧的盖掉新的。take 按本机存储的名字分 */

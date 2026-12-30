@@ -8,10 +8,10 @@ import BookmarkCheck from './views/BookmarkCheck';
 import LinkStrip, { type Notice } from './views/LinkStrip';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
-import { baseOf, buildFromTotals, buildLines, defaultK, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, zonesOf, type Totals } from './core/nb';
-import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, boardDiffs, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
-import { linkStep, readNow, sameBatch, seenAfter, type NbNow, type Seen } from './core/nbLink';
-import { NB_URL, showNb, useNbLink, useSameBoard, type Card, type Reply } from './link';
+import { baseOf, buildFromTotals, buildLines, defaultK, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, usualOf, zonesOf, type Totals } from './core/nb';
+import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, assignState, boardDiffs, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
+import { linkStep, liveSay, readNow, sameBatch, seenAfter, type Live, type NbNow, type Seen } from './core/nbLink';
+import { NB_URL, showNb, useNbLink, useSameBoard, type Ask, type Card, type Reply } from './link';
 import { parseNbRoster } from './core/roster';
 import { parseExcelFile } from './services/excelParser';
 import { RouteData, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, keepNames, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getDispatchDateString, findBatch, boardDay, boardCovers, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
@@ -1345,6 +1345,7 @@ const MainEditor: React.FC<{
                             const showHoldBtn = ['33045', '33050', '33055'].includes(baseRoutePart);
                             const isOff = !!route.driverId && offDriverIds.has(route.driverId);
                             const nb = nbDriver(route.driverId || '', route.driverGroup, registry), manual = !/^33\d{3}-\d-\d/.test(route.routeNum) || route.id.startsWith('manual-');
+                            const inNb = (r: RouteData) => { const st = assignState(r, registry), id = r.nbAssigned!.replace(/^\?/, ''); return <div className={`font-sans text-[11px] ${/wrong|extra/.test(st) ? 'text-red-700' : st === 'ok' ? 'text-teal-800' : 'text-amber-900'}`}>{st === 'ok' ? t('✓ NB 已派', '✓ in NB') : st === 'parked' ? t('NB 在大号上', 'on main ID in NB') : st === 'unsure' ? t('NB 派了，不知道谁', 'assigned, not clear') : t(`NB 派了 ${id || '一部分'}`, `NB has ${id || 'part of it'}`)}</div>; };
                             const rowBg = route.isHold
                               ? 'bg-rose-50/40'
                               : isOff
@@ -1404,10 +1405,11 @@ const MainEditor: React.FC<{
                                         </span>
                                     </td>
                                     <td className="px-4 py-4">
-                                        <DriverSelect value={route.driverId || ''} group={route.driverGroup} name={route.driverName} registry={registry} off={offDriverIds} label={t(`${zoneName(route.routeNum)} 谁跑`, `Driver for ${zoneName(route.routeNum)}`)} onPick={id => onAssign(route.id, id)} />
+                                        <DriverSelect value={route.driverId || ''} group={route.driverGroup} name={route.driverName} usual={usualOf(route.routeNum)} registry={registry} off={offDriverIds} label={t(`${zoneName(route.routeNum)} 谁跑`, `Driver for ${zoneName(route.routeNum)}`)} onPick={id => onAssign(route.id, id)} />
                                     </td>
                                     <td className="px-4 py-4 font-mono text-xs font-bold whitespace-nowrap">
                                         {!route.driverId ? '' : nb.team ? <span className="font-sans text-amber-800">{t('等报司机', 'waiting')}</span> : nb.id ? <span className="text-slate-800">{nb.id}</span> : <span className="font-sans text-red-700">{t('没有', 'none')}</span>}
+                                        {route.nbAssigned && inNb(route)}
                                     </td>
                                     <td className="px-4 py-4 text-center">
                                         <input type="number" value={route.orderVolume} aria-label={t(`${zoneName(route.routeNum)} 单数`, `Orders for ${zoneName(route.routeNum)}`)} onChange={e => onUpdate(route.id, { orderVolume: parseInt(e.target.value) || 0 })} className={`w-16 text-center border-b border-transparent focus:border-teal-600 focus:outline-none font-black ${route.capacityStatus === 'split-recommended' ? 'text-orange-600' : route.capacityStatus === 'warn' ? 'text-yellow-600' : ''}`} />
@@ -1934,7 +1936,7 @@ const App: React.FC = () => {
     const key = route.driverId || '', realId = PLACEHOLDER_MAPPING[key], parts = key.split('-'), base = baseOf(route.routeNum);
     const place = ZONE_NAMES[route.routeNum] || ZONE_NAMES[key] || (parts.length >= 3 ? ZONE_NAMES[`${parts[0]}-${parts[parts.length - 1]}`] : '') || route.routeLocation;
     const row = { ...route, routeLocation: place, timeSlot: route.timeSlot || getDefaultTimeSlot(base, dispatchDate) };
-    return realId ? withCapacity({ ...row, ...driverFields(realId, registry) }) : row;
+    if (!realId) return row; const who = driverFields(realId, registry); return withCapacity({ ...row, ...who, guess: who.driverId });
   });
   /** 只补空着的，不动已经定好的 */
   const handleAutoAssign = () => {
@@ -1966,11 +1968,16 @@ const App: React.FC = () => {
     setCloudStatus({ type: 'success', message: [up.changed.length ? t(`单数更新了 ${up.changed.join('、')}，司机没动`, `Volumes updated for ${up.changed.join(', ')}. Drivers kept`) : t('单数和原来一样，没有改', 'Same volumes as before. Nothing changed'), up.lostCuts.length ? t(`${up.lostCuts.join('、')} 剪过的单要重剪`, `Split ${up.lostCuts.join(', ')} again`) : ''].filter(Boolean).join(t('。', '. ')) });
   };
 
+  /** 单量表后面跟着的号段：表换好以后再套上去，NB 里已经派的人一起填 */
+  const [then, setThen] = useState('');
+  useEffect(() => { if (!then) return; setThen(''); const say = handleNbTable(then, true), took = say && say !== true ? say.all.reduce((n, r) => n + (r.took ?? 0), 0) : 0; if (say && say !== true && say.good) setCloudStatus({ type: 'success', message: t(`单量填好了，NB 里排好的 ${say.good} 条线号段也填了${took ? `，${took} 段的司机照 NB 里派的` : ''}`, `Volumes are in, with ranges for ${say.good} lines already scheduled in NB${took ? ` and ${took} drivers as assigned there` : ''}`) }); }, [then]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const handleCreateFromTotals = (totals: Totals, exact: Record<string, number[]>, sourceText: string) => {
     const batch = findBatch(sourceText), date = batch?.date ?? (routes.length && !otherDay ? boardDay(batchInfo) : dispatchDate), list = buildFromTotals(totals, date, learned, exact);
-    if (!routes.length || boardDay(batchInfo) !== date) { startDay(list, { date, batchId: batch?.batchId ?? '', totalVolume: volumeOf(list) }, startedSay(list, date)); return; }
+    const more = isNbTable(sourceText) ? sourceText.slice(sourceText.search(/(^|\n)NB号段/)).trim() : '';
+    if (!routes.length || boardDay(batchInfo) !== date) { if (startDay(list, { date, batchId: batch?.batchId ?? '', totalVolume: volumeOf(list) }, startedSay(list, date))) setThen(more); return; }
     // 同一张表再贴一次：只换单数
-    putVolumes(list, batch?.batchId || batchInfo.batchId);
+    putVolumes(list, batch?.batchId || batchInfo.batchId); setThen(more);
     setView('main');
     setShowPasteTableModal(false);
   };
@@ -2028,7 +2035,7 @@ const App: React.FC = () => {
    */
   const handleNbTable = (text: string, live = false): TableSay | true | null => {
     // 单量表贴到号段那格里也认：打开「粘贴单量」，看一眼再用
-    if (!live && isNbTotals(text) && !isNbTable(text)) { openImport({ text, totals: parseLineTotals(text) }); return true; }
+    if (!live && isNbTotals(text)) { openImport({ text, totals: parseLineTotals(text) }); return true; }
     if (!live && parseNbBoard(text)) return handleNbBoard(text);
     const table = parseNbTable(text);
     if (!table?.lines.length) return null;
@@ -2096,7 +2103,9 @@ const App: React.FC = () => {
   const takeVolumes = (now: NbNow, bases: string[]) => {
     setNbLast(t(`单量变了：${bases.join('、')}`, `Volumes changed: ${bases.join(', ')}`)); putVolumes(rowsFor(now, bases, Object.fromEntries(buildLines(routes).map(l => [l.base, zonesOf(l).length]))), batchInfo.batchId || now.batchId);
   };
-  const onNbHello = (batch: string, totals: string) => {
+  const [nbLive, setNbLive] = useState<Live | null>(null);
+  const onNbHello = (batch: string, totals: string, live: Live | null) => {
+    setNbLive(was => (JSON.stringify(was) === JSON.stringify(live) ? was : live));
     const now = readNow(batch, totals), step = linkStep(now, routes, batchInfo, dispatchDate, nbSeen);
     // NB 正在忙的时候只报批次，单量先用上一次的
     setNbNow(was => (JSON.stringify(was) === JSON.stringify(now) || (now && was?.batchId === now.batchId && !Object.keys(now.totals).length) ? was : now));
@@ -2123,7 +2132,7 @@ const App: React.FC = () => {
       setNbLast(t(`派单结果到了，${table.lines.length} 条线${odd.size ? '' : '，人都对得上'}`, `Assignments are in, ${table.lines.length} lines${odd.size ? '' : '. All drivers match'}`)); return { say };
     }
     const say = handleNbTable(text, true); if (!say || say === true) return { say: '' };
-    const mine = say.all.filter(r => r.kind !== 'todo'), look = mine.filter(r => /bad|rebuilt/.test(r.kind)).map(r => `${r.base} ${r.note}`), good = say.good ? (mine.length === 1 ? t(`${mine[0].base} 的号段填好了`, `${mine[0].base} is filled in`) : t(`${say.good} 条线的号段填好了`, `${say.good} lines are filled in`)) : '';
+    const mine = say.all.filter(r => r.kind !== 'todo' && !r.same), look = mine.filter(r => /bad|rebuilt/.test(r.kind)).map(r => `${r.base} ${r.note}`), took = mine.reduce((n, r) => n + (r.took ?? 0), 0), fine = mine.filter(r => r.kind !== 'bad').length, good = fine ? (mine.length === 1 ? t(`${mine[0].base} 的号段填好了`, `${mine[0].base} is filled in`) : t(`${fine} 条线的号段填好了`, `${fine} lines are filled in`)) + (took ? t(`，${took} 段的司机照 NB 里派的`, `, ${took} drivers as assigned in NB`) : '') : '';
     if (good || look.length) setNbLast([good, look.length ? t(`${look.length} 条要看一下，在「2 NB 排单」里`, `${look.length} to check on "2 NB steps"`) : ''].filter(Boolean).join(t('，', ', ')));
     return { say: [good, ...look].filter(Boolean).join(t('；', '; ')) };
   };
@@ -2150,7 +2159,9 @@ const App: React.FC = () => {
   const card = useMemo<Card>(() => ({
     batch: routes.length ? cardBatch : '', k: Object.fromEntries(buildLines(routes).filter(l => l.total > 0).map(l => [l.base, zonesOf(l).length])), jobs: routes.length ? assignList(routes, registry, offDriverIdsFinal, cardBatch, true).text : undefined, ask: '',
   }), [routes, registry, offDriverIdsFinal, cardBatch]);
-  const [link, nbBookmark] = useNbLink({ ...card, ask: notices.find(n => n.ask)?.text ?? '' }, { onHello: onNbHello, onTable: onNbTable }), linked = link === 'on' || link === 'other';
+  const [link, nbBookmark, askNb] = useNbLink({ ...card, ask: notices.find(n => n.ask)?.text ?? '' }, { onHello: onNbHello, onTable: onNbTable }), linked = link === 'on' || link === 'other';
+  /** 切到 NB，让书签接着做。只在两边是同一批、书签听得懂的时候有 */
+  const goNb = link === 'on' && twin && nbLive ? (a: Ask) => { showNb(); askNb(a); } : undefined;
   useSameBoard({
     nb_dispatch_routes: v => setRoutes(JSON.parse(v)), nb_dispatch_batch: v => setBatchInfo(JSON.parse(v)), nb_dispatch_registry: v => setRegistry(JSON.parse(v)), nb_dispatch_deleted: v => setDeletedDriverIds(JSON.parse(v)), nb_temp_deleted: v => setTempTombstones(JSON.parse(v)),
     nb_dispatch_overrides: v => setEbinderManualOverrides(JSON.parse(v)), nb_off_date: setOffDate, nb_dispatch_ebinder: v => setEbinderData(JSON.parse(v)), nb_team_contacts: v => setTeamContacts(JSON.parse(v)), nb_shares: v => setLearned(JSON.parse(v)), nb_link_totals: v => setNbSeen(JSON.parse(v)),
@@ -2260,7 +2271,7 @@ const App: React.FC = () => {
 
   const handleAssign = (routeId: string, driverId: string) => {
     remember(driverId);
-    setRoutes(prev => prev.map(r => (r.id !== routeId ? r : withCapacity({ ...r, ...driverFields(driverId, registry) }))));
+    setRoutes(prev => prev.map(r => (r.id !== routeId ? r : withCapacity({ ...r, ...driverFields(driverId, registry), guess: undefined }))));
     setReassigningRoute(null);
   };
 
@@ -2436,7 +2447,7 @@ const App: React.FC = () => {
         )}
 
         <main className="max-w-7xl mx-auto px-4 md:px-8 mt-8">
-            {view !== 'drivers' && view !== 'bookmarks' && !loading && <LinkStrip state={link} version={nbBookmark} line={nbLast} notices={link === 'on' ? notices : notices.filter(n => /^(odd|plan|cloud|undo)$/.test(n.id))} onInstall={() => { setView('bookmarks'); window.scrollTo(0, 0); }} />}
+            {view !== 'drivers' && view !== 'bookmarks' && !loading && <LinkStrip state={link} version={nbBookmark} line={nbLast} live={liveSay(nbLive)} notices={link === 'on' ? notices : notices.filter(n => /^(odd|plan|cloud|undo)$/.test(n.id))} onInstall={() => { setView('bookmarks'); window.scrollTo(0, 0); }} />}
             {otherDay && view !== 'drivers' && view !== 'bookmarks' && !loading && !(link === 'on' && step.go === 'ask') && (
               <div role="alert" className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-amber-950">
                 <b>{t(`这张表是 ${batchInfo.date} 的班，现在该排 ${dispatchDate} 的了。`, `This board is for ${batchInfo.date}. The next shift to plan is ${dispatchDate}.`)}{linked && t('在 NB 换到新批次，就自己开始。', ' Pick the new batch in NB and it starts by itself.')}</b>
@@ -2509,7 +2520,7 @@ const App: React.FC = () => {
                       <>
                         {view === 'main' && <MainEditor routes={routes} registry={registry} offDriverIds={offDriverIdsFinal} onUpdate={onUpdateRoute} onAssign={handleAssign} onDeleteRow={onDeleteRoute} onAddRow={addEmptyRow} onOpenSplit={setSplittingRoute} onOpenReassign={setReassigningRoute} onOpenFeedback={() => setShowFeedbackModal(true)} />}
                         {view === 'reports' && <MessagesView routes={routes} registry={registry} batchInfo={batchInfo} off={offDriverIdsFinal} contacts={teamContacts} color={getAgencyColor} onBatch={b => setBatchInfo(prev => ({ ...(b.date === undefined ? {} : { day: boardDay(prev) }), ...prev, ...b }))} />}
-                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setShowFeedbackModal(true)} onTable={handleNbTable} report={nbReport} planDiff={planDiff} onPlan={answerPlan} onSetK={handleSetK} linked={linked} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
+                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setShowFeedbackModal(true)} onTable={handleNbTable} report={nbReport} planDiff={planDiff} onPlan={answerPlan} onSetK={handleSetK} linked={linked} live={twin && link === 'on' ? nbLive : null} onNb={goNb} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
                         {view === 'print' && <PrintView routes={routes} registry={registry} batchInfo={batchInfo} />}
                       </>
                     )}

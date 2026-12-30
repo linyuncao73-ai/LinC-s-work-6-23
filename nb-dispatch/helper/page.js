@@ -12,15 +12,17 @@
  * 开始前先确认 NB 里没有没做完的东西，有就不动。
  */
 (() => {
-  const VER = __VERSION__, BUILD = __BUILD__, K_DEFAULT = __K__, ZONES_URL = __ZONES_URL__, NEWS_URL = __NEWS_URL__, SITE_URL = __SITE_URL__, C = NBCore, KEY = 'nbh_v1';
+  const VER = __VERSION__, BUILD = __BUILD__, K_DEFAULT = __K__, ZONES_URL = __ZONES_URL__, NEWS_URL = __NEWS_URL__, WHO_URL = __WHO_URL__, SITE_URL = __SITE_URL__, C = NBCore, KEY = 'nbh_v1';
   if (window.__nbHelper && window.__nbHelper.version === VER) { window.__nbHelper.toggle(); return; }
   document.querySelector('#nb-helper')?.remove();
   const store = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
   let en = store().lang === 'en';
   const T = (zh, e) => (en ? e : zh);
-  const S = ms => new Promise(r => setTimeout(r, ms))/*SIDE_STEP*/, vis = e => !!e && e.getClientRects().length > 0;
+  /** 等一会儿。看门的（mind）要它放手时，从这里抛出去；后面还要收拾，10 秒内不再抛 */
+  const S = ms => new Promise((r, x) => setTimeout(() => { if (!st.kill || !st.busy) return r(); st.kill = false; pace.stop = -7000; pace.idle = 110000; x(new Error(st.stop ? T('停了', 'Stopped') : T('NB 太久没反应，先放手了。再点一次；还是这样，就刷新 NB 页面，存过的都在', 'NB did not respond for too long, so the bookmark let go. Try again. If it happens again, reload the NB page. Saved work stays'))); }, ms))/*SIDE_STEP*/, vis = e => !!e && e.getClientRects().length > 0;
   const need = (v, m) => { if (!v) throw m instanceof Error ? m : new Error(m); return v; };
-  const until = async (f, ms, wait = S) => { for (let t = 0; t < ms; t += 120) { const v = f(); if (v) return v; await wait(120); } return f() || null; };
+  /** 等到 f 有结果，最多 ms。照真的过了多久算：NB 忙的时候，一圈不止 120 毫秒；人切去别的标签页时一圈最多算 1 秒，回来还接着等 */
+  const until = async (f, ms, wait = S) => { for (let t = 0, at = Date.now(); t < ms;) { const v = f(); if (v) return v; await wait(120); const now = Date.now(); t += Math.min(1000, Math.max(120, now - at)); at = now; } return f() || null; };
   /** off：灰着点不了的也算 */
   const btns = (t, r = document, off = false) => [...r.querySelectorAll('button')].filter(b => b.textContent.includes(t) && b.innerText.trim() === t && vis(b) && (off || !b.disabled)), btn = (t, r) => btns(t, r)[0];
   /** NB 的窗口。「检测到疑似飞单」那个是 12/29 新加的，样子和别的不一样，不挡后面的页面 */
@@ -64,9 +66,14 @@
   };
   /** 右边的「区域」「司机」页签 */
   const sideTab = re => [...document.querySelectorAll('main *')].filter(e => e.textContent.length < 12 && re.test(e.textContent.trim()) && vis(e) && e.getBoundingClientRect().x > innerWidth * 0.6).pop();
-  const picked = () => { const m = document.querySelector('main')?.innerText.match(/已选[:：]\s*([\d,]+)/); return m ? +m[1].replace(/,/g, '') : 0; };
+  /** 页面上写着某句话的那一小块。找过的记着，下次只看它：每次都读整页的字，NB 就得把整页重新排一遍，单子多时会卡 */
+  const notes = {}, textAt = (key, re) => {
+    const ok = n => !!n?.isConnected && re.test(n.data) && vis(n.parentElement); if (ok(notes[key])) return notes[key].parentElement.textContent;
+    const main = document.querySelector('main'), w = main && document.createTreeWalker(main, NodeFilter.SHOW_TEXT); for (let n; (n = w?.nextNode());) if (ok(n)) return (notes[key] = n).parentElement.textContent; return '';
+  };
+  const picked = () => { const m = textAt('picked', /已选[:：]/).match(/已选[:：]\s*([\d,]+)/); return m ? +m[1].replace(/,/g, '') : 0; };
   /** 先看页面主体：选批次的窗口关掉后可能还藏在页面里，里面列着别的批次 */
-  const batchNo = () => { const re = /(?:FIRST|SECOND|THIRD|FOURTH|FIFTH)20\d{10}(?!\d)/; return ((document.querySelector('main')?.innerText || '').match(re) || document.body.textContent.match(re) || [''])[0]; };
+  const batchNo = () => { const re = /(?:FIRST|SECOND|THIRD|FOURTH|FIFTH)20\d{10}(?!\d)/; return (textAt('batch', re).match(re) || document.body.textContent.match(re) || [''])[0]; };
   const fsa = o => (o.postalCode || '').replace(/\s/g, '').slice(0, 3).toUpperCase();
   /** 地址可疑的单，why 是为什么（zone.js 的 oddOf） */
   const suspects = (no, os) => { const w = oddOf(no, os); return os.flatMap((o, i) => (w[i] ? [{ id: o.id, why: w[i], text: [o.id, o.address, o.postalCode].filter(Boolean).join(' | ') }] : [])); };
@@ -86,6 +93,15 @@
     const y = need(heads().find(h => vis(h) && /^\s*YOWSBT/.test(h.innerText)), NO_YOW()); if (!opened(y)) { y.click(); await S(1200); }
   };
   const popup = () => [...document.querySelectorAll(WIN)].some(vis);
+  /** NB 上面那一条：先给人看存着的旧数据，同步好了才换成新的（syncing）。换之前要是已经勾了单，它就留着旧的，写「后台数据有更新」（conflict）；error 是没同步上 */
+  const banner = k => vis(document.querySelector(`.batch-sync-banner--${k}`)), stale = () => banner('conflict') || banner('error');
+  /** NB 自己正忙：整页盖着「正在加载路线…」，在同步，或者在加载这个批次 */
+  const churning = () => vis(document.querySelector('.fullscreen-loading')) || banner('syncing') || loading() === true;
+  /** 等 NB 忙完再动手。抢在它前面勾单，它就一直留着旧数据，要刷新才换 */
+  const calm = async () => {
+    if (!churning()) return; const say = st.busy; st.busy = T('NB 还在加载，等它一下', 'NB is still loading. Waiting for it'); foot(); await until(() => !churning(), 30000);
+    need(!churning(), T('NB 一直在加载。等它好了再点；一直不好，就刷新 NB 页面', 'NB keeps loading. Try again when it is done. If it never finishes, reload the NB page')); st.busy = say; foot();
+  };
   /** 有没做完的东西就不碰 */
   const guard = () => {
     if (popup()) throw new Error(T('NB 里有弹窗开着，处理完再读', 'NB has a dialog open. Finish it first'));
@@ -109,8 +125,8 @@
   /** 点 NB 的「刷新」，等它加载完：单子、存过的号、「司机」面板一起换成新的。用了结果还没存的，刷新就没了，所以先看一眼。NB 说得出在不在加载，加载完马上接着做；说不出的旧版本，等单数从 0 回来 */
   const freshen = async () => {
     if (applied()) guard(); const nos = st.totals.map(l => l.no); need(btn('刷新'), T('没看到 NB 的「刷新」', 'Cannot find 「刷新」 (refresh) in NB')).click();
-    if (await until(loading, 1500)) await until(() => !loading(), 60000); else { await S(5000); await until(() => !orderPanel() || heads().some(h => /^\s*YOWSBT/.test(h.innerText)), 10000); }
-    await showArea(); await until(() => nos.every(no => partOf(no)?.orderCount > 0), 15000); await S(300);
+    if (await until(loading, 1500)) need(await until(() => !loading(), 40000), T('NB 刷新了很久还没好。等它好了再点一次', 'NB is taking very long to refresh. Try again when it is done')); else { await S(5000); await until(() => !orderPanel() || heads().some(h => /^\s*YOWSBT/.test(h.innerText)), 10000); }
+    await showArea(); await until(() => nos.every(no => partOf(no)?.orderCount > 0), loading() === false ? 1500 : 15000); await S(300);
   };
   /** 「司机」面板里的人。它藏着的时候名单也在，不用切过去；还没有，才点开等一等 */
   const driversIn = async () => { if (!panelList().length) sideTab(/^司\s*机$/)?.click(); return until(() => panelList().length || (loading() === false && findPart('DriverPanel')), 15000); };
@@ -125,8 +141,10 @@
   /** 存分区的按钮。NB 在 12/25 把「应用区域排单」改名成「确认并入库」，两个都认 */
   const isSave = b => /^(应用区域排单|确认并入库)$/.test(b?.innerText.trim() || '');
   /** 框选面板上的字。还有单没分进区时，「确认并入库」可能是灰的，也要认得。locked 存好了：12/29 起 NB 自己说得出，框选面板上也写「区域顺序（已锁定）」。from1 编号选成了「每区从 1 起」，这时没存也会写「顺序已锁定」 */
-  const saveBtn = off => [...document.querySelectorAll('button')].find(b => isSave(b) && vis(b) && (off || !b.disabled) && !b.closest(WIN)), locked = () => orderPanel()?.props.scheduleLocked === true || /（已锁定）/.test(zoneText()), from1 = () => /编号方式：每区/.test(zoneText());
-  const zoneText = () => { let p = saveBtn(true); while (p && !/区域顺序|编号方式：每区/.test(p.innerText)) p = p.parentElement; return p ? p.innerText.replace(/\s+/g, ' ') : ''; };
+  const saveBtn = off => [...document.querySelectorAll('button')].find(b => /入库|排单/.test(b.textContent) && isSave(b) && vis(b) && (off || !b.disabled) && !b.closest(WIN)), locked = () => orderPanel()?.props.scheduleLocked === true || /（已锁定）/.test(zoneText()), from1 = () => /编号方式：每区/.test(zoneText());
+  /** 一口气里会问好多遍，只真的读一次 */
+  let zoneSaid = null; const readZone = () => { let p = saveBtn(true); while (p && !/区域顺序|编号方式：每区/.test(p.innerText)) p = p.parentElement; return p ? p.innerText.replace(/\s+/g, ' ') : ''; };
+  const zoneText = () => { if (zoneSaid === null) { zoneSaid = readZone(); queueMicrotask(() => { zoneSaid = null; }); } return zoneSaid; };
   /** 圈好的区：[{ name, n, from, to }]，「未分组」也在里面 */
   const regions = () => [...zoneText().matchAll(/(区域 \d+|33\d{3}-\d ?NB|(?<!退回)未分组)\s*(?:改名)?\s*(\d+) 单(?:\s*(?:号段|序号)?\s*(\d+)\s*[–\-—]\s*(\d+))?/g)].map(m => ({ name: m[1], n: +m[2], from: +m[3], to: +m[4] })), drawn = () => regions().filter(r => r.name !== '未分组');
   /** 勾着的单都是哪条线的；几条线都有就是空的。右边切走了，框选面板还开着，就还是刚才那条 */
@@ -176,8 +194,8 @@
     return null;
   };
   /** NB 刚打开的时候，每条线的号都已经在它手里，不用一条一条点「查看路线」。排过线、看过一条线以后就只剩那一条的了，所以先抄下来。开了一阵子的不算，别人可能重排过。有结果用了还没存时号不作数，那种在 ready 里就停下了 */
-  const inHand = nos => {
-    const out = new Map(); if (!recent()) return out;
+  const inHand = (nos, any) => {
+    const out = new Map(); if (!any && !recent()) return out;
     for (const no of nos) { const mine = (partOf(no)?.orders || []).filter(o => has(props().storedOrders, o.id)), m = mine.length && loaded(no) && numbers(mine, mine.length); if (m) out.set(no, m); }
     return out;
   };
@@ -218,6 +236,30 @@
     return number(L, mine, stops);
   };
 
+  /* ---- 不点 NB，只看它手里已经有的。整批的单子、每条线的号、派给了谁，NB 打开批次时一次就都给了页面。排好的线、已派的司机，和单量一起带去网站 ---- */
+  /** 一条已经派了人的线。要点「查看路线」才知道的、还没排的、看不出派给谁的，返回 null，留给「读号段」 */
+  const glanceLine = (no, hand, real) => {
+    const L = blank(no), had = st.lines[no]?.num;
+    if (lineGone(no)) { L.gone = L.scheduled = L.total; keep(L, C.withGone([], L.total, jobsOf(no))); }
+    else {
+      if (!loaded(no)) return null; const mine = weigh(L, route(no).orders); if (L.todo || !L.scheduled) return null;
+      if (!mine.length) keep(L, C.withGone([], L.gone, jobsOf(no)));
+      else { const m = [hand, had].find(m => m && mine.every(o => m.has(o.id)) && C.checkNumbers(mine.map(o => m.get(o.id)).sort((a, b) => a - b), L.scheduled, L.gone).ok); if (!m) return null; number(L, mine, m); }
+    }
+    if (!L.items.some(i => i.gone || i.driver)) return null; // 一单都没派：没有司机可带，切点也多半要猜，等人点「读号段」
+    return !L.bad && L.items.some(i => i.gone || i.driver.startsWith('?')) && !byNumber(L, real.find(b => b.no === no)) ? null : L;
+  };
+  /** NB 手里的东西换过才看。正在排的那条不看，有结果用了没存、有窗口开着，也先不看 */
+  let eyed = []; const lineText = L => C.rangesText('', [lineView(L)], '');
+  const glance = () => {
+    if (st.busy || !orderPanel() || !st.totals.length || churning() || stale() || popup() || saving || st.jobs.some(j => j.state === 'picked') || zoneText() || applied()) return;
+    const p = props(), now = [p.subBatchList, p.storedOrders, p.orderDriverMap, p.sortedCoordsMap, findPart('DriverPanel')?.props.driversBySubBatch, zoneMap, st.totals.length]; if (now.every((x, i) => x === eyed[i])) return;
+    if (!zoneMap && Date.now() - (here.asked || 0) > 30000) { here.asked = Date.now(); loadZones().then(() => part(glance)); return; } eyed = now;
+    const nos = st.totals.map(l => l.no).filter(no => no !== here.no), hand = inHand(st.tried > st.fresh ? [] : nos, true), real = C.boardOf(panelList(), goneLines()), got = [];
+    for (const no of nos) { const L = part(() => glanceLine(no, hand.get(no), real)); if (L && !(st.lines[no] && lineText(st.lines[no]) === lineText(L))) { st.lines[no] = L; got.push(no); } }
+    if (got.length) { recount(got); sendLines(got); draw(); }
+  };
+
   /** 这条线分几段：面板上选过的，网站上排的，平常的 */
   const kOf = no => st.k[no] ?? K_DEFAULT[no] ?? 1;
   /** 切点从哪来：nb 记下的或手填的；even 没有图、先均分的；driver 每段都派了人；map 按位置推的；'' 不知道 */
@@ -254,17 +296,19 @@
   };
 
   /* ---- 状态：本机只存号段切点，不存地址、单号、司机 ---- */
-  const st = { cuts: store().cuts || {}, even: {}, k: {}, lines: {}, sub: '', batch: '', totals: [], note: '', busy: '', stop: false, saw: '', jobs: [], jobBatch: '', job: null, board: null, mv: { id: '', span: '', to: '', state: '', ask: null, left: null, got: null, log: [] }, fresh: performance.timeOrigin, sent: 0, owe: '', diag: '', trace: '', news: null, flow: !!store().flow, given: 0, step: null, over: null, title: '', hands: false, halt: false, fine: '' };
+  const st = { cuts: store().cuts || {}, even: {}, k: {}, lines: {}, sub: '', batch: '', totals: [], note: '', busy: '', stop: false, saw: '', jobs: [], jobBatch: '', job: null, board: null, mv: { id: '', span: '', to: '', state: '', ask: null, left: null, got: null, log: [] }, fresh: performance.timeOrigin, sent: 0, owe: '', diag: '', trace: '', news: null, flow: !!store().flow, given: 0, step: null, over: null, title: '', hands: false, fine: '', kill: false, slow: false, tried: 0, src: '', who: {} };
   const save = () => {
     for (const old of Object.keys(st.cuts).sort().slice(0, -4)) delete st.cuts[old];
     try { localStorage.setItem(KEY, JSON.stringify({ ...store(), cuts: st.cuts, lang: en ? 'en' : 'zh' })); } catch { /* 存不了就只在本页有效 */ }
   };
+  /** 上次画面板时是什么样，变了才重画 */
+  const keyNow = () => JSON.stringify([st.batch, st.totals, st.note, orderPanel() && goneLines().size, stale()]);
   /** 人在 NB 换了批次，面板跟着换。不然「复制单量」带走的是上一批的数 */
   const follow = () => {
-    if (st.busy) return; const b = batchNo(), key = () => JSON.stringify([st.batch, st.totals, st.note, orderPanel() && goneLines().size]), was = st.key ?? key();
+    if (st.busy) return; const b = batchNo();
     if (b && st.batch && b !== st.batch) {
       if (st.sub) st.old = { batch: st.batch, sub: st.sub }; st.jobs.forEach(j => { if (j.state === 'picked') j.state = ''; }); Object.assign(st.mv, { state: '', ask: null, left: null, log: [] }); link.out.clear(); link.list = ''; saving = null; Object.assign(here, { no: '', ids: null, saved: '', own: '', sure: '', hush: 0, kept: '' });
-      Object.assign(st, { fresh: Date.now(), gone: false, batch: b, sub: '', totals: [], lines: {}, board: null, saw: '', job: null }); st.sys = st.note = orderPanel() ? T('换了批次，等 NB 加载完', 'Batch changed. Waiting for NB to load') : T('换了批次。点「再找一次」看新批次的单量', 'Batch changed. Press "Look again" for the new volumes');
+      Object.assign(st, { fresh: Date.now(), gone: false, src: '', who: {}, batch: b, sub: '', totals: [], lines: {}, board: null, saw: '', job: null }); st.sys = st.note = orderPanel() ? T('换了批次，等 NB 加载完', 'Batch changed. Waiting for NB to load') : T('换了批次。点「再找一次」看新批次的单量', 'Batch changed. Press "Look again" for the new volumes');
     }
     const y = orderPanel()?.props.subBatchList.find(x => /^YOWSBT/.test(x.subBatchNo));
     // NB 先换批次号，单子晚几秒才换；这时看到的还是上一批的
@@ -272,7 +316,7 @@
       const had = st.totals, keep = st.note === st.sys ? '' : st.note; if (!look() && !keep) st.sys = st.note; else st.note = keep;
       if (!st.totals.length && had.length) { st.totals = had; st.note = keep; } // NB 正在刷新，数字一会儿就回来
     }
-    st.key = key(); if (st.key !== was) draw();
+    if (keyNow() !== st.key) draw();
   };
   const look = () => { try { const s = sub(); if (s.subBatchNo !== st.sub) { st.lines = {}; st.board = null; st.sub = s.subBatchNo; } st.batch = batchNo() || s.subBatchNo; st.totals = s.routes.filter(r => r.orderCount).map(r => ({ no: String(r.routeNo), total: r.orderCount })).sort((a, b) => a.no - b.no); return true; } catch (e) { st.totals = []; st.note = e.message; return false; } };
   /** NB 里勾着的正好是书签刚勾的那一段，可以放心收掉 */
@@ -295,7 +339,7 @@
   };
 
   /** 动「区域」之前先收拾好：切回「区域」（停在「司机」那边时，「区域」勾着什么看不到），上一条存好的替人收掉，书签自己勾的也收掉。还有没做完的，就停下来说清楚 */
-  const ready = async () => { if (popup()) guard(); if (st.job?.plan) await release(); await showArea(); await closeSaved(); await release(); guard(); if (!look()) throw new Error(st.note); };
+  const ready = async () => { if (popup()) guard(); await calm(); if (st.job?.plan) await release(); await showArea(); await closeSaved(); await release(); guard(); if (stale()) { const say = st.busy; st.busy = T('NB 上的是旧数据，先刷新，别动 NB', 'NB shows old data. Refreshing first. Do not touch NB'); foot(); await freshen(); st.busy = say; foot(); } if (!look()) throw new Error(st.note); };
 
   /*MOVE*/
   /*LINE*/
@@ -306,7 +350,7 @@
   const reread = () => (linked() ? T('点「读号段」，读完这里的派单表自己换成新的', 'Press "Read ranges". This list then updates by itself') : T('先「读号段」，贴回网站，再复制派单表', 'Read the ranges again, paste them on the site, then copy the list again'));
   const pick = async job => {
     if (st.busy) return; if (job.main) return pickMove(job);
-    st.note = st.diag = ''; st.busy = T(`正在勾 ${job.no} 的 ${job.from}-${job.to}，先别动 NB`, `Ticking ${job.no} ${job.from}-${job.to}. Do not touch NB`); draw();
+    st.note = st.diag = ''; st.stop = false; st.busy = T(`正在勾 ${job.no} 的 ${job.from}-${job.to}，先别动 NB`, `Ticking ${job.no} ${job.from}-${job.to}. Do not touch NB`); draw();
     let opening = false;
     try {
       await putId(job.id); await ready();
@@ -333,6 +377,30 @@
       if (opening) { st.job = null; await settle().catch(() => {}); }
     }
     st.busy = ''; draw(true);
+  };
+  /* ---- 默认司机：没连着网站、也没贴派单表的时候，照「哪条线分几段、第几段平常是谁」先列出来，人可以换 ---- */
+  /** lines：{ '33014-3': [NB 号…] }，没有 NB 号的写名字，空着是每次现定；who：NB 号 → 名字；team：中介大号。和网站用同一份，书签里不写死，改了不用重装 */
+  let usual = null; const nameIn = id => (usual?.who[id] ? `${usual.who[id]}${usual.team.includes(id) ? ' 大号' : ''}` : '');
+  const suggest = v => {
+    if (!usual || st.busy || st.src === 'list' || (linked() && link.batch === st.batch)) return;
+    const fresh = v.flatMap(L => { const k = !L.todo && !L.bad && L.how !== 'even' ? cutsOf(L).cuts?.length : 0; return !k ? [] : L.rows.flatMap(r => {
+      const z = r.guess || +(r.zone.match(/-(\d)NB$/) || [])[1]; if (!z || r.driver) return []; const key = `${L.no}-${k}-${z}`, own = usual.lines[`${L.no}-${k}`]?.[z - 1] || '', id = st.who[key] ?? (/^\d/.test(own) ? own : '');
+      return [{ no: L.no, from: r.from, to: r.to, id, name: nameIn(id), main: '', state: '', key, own }];
+    }); });
+    if (!fresh.length && st.src !== 'usual') return; st.jobs = C.mergeJobs(st.src === 'usual' ? st.jobs : st.jobs.filter(j => /ok|bad/.test(j.state) && st.jobBatch === st.batch), fresh).jobs; st.jobBatch = st.batch; st.src = 'usual';
+  };
+  /** 换这一段的人。勾着的先收掉，免得派成上一个人 */
+  const swap = (j, id) => {
+    if (id === '?') { id = (prompt(T('NB 司机号，5 位或 8 位', 'NB driver ID, 5 or 8 digits')) || '').replace(/\D/g, ''); if (!/^\d{5}(\d{3})?$/.test(id)) return draw(); }
+    st.who[j.key] = id; if (j.state === 'picked') act(T('正在收掉刚才勾的', 'Clearing the old ticks'), release); else draw();
+  };
+  const whoPick = j => el('select', { 'aria-label': T(`${j.no} ${j.from}-${j.to} 谁跑`, `Driver for ${j.no} ${j.from}-${j.to}`), disabled: !!st.busy, onchange: e => swap(j, e.target.value) },
+    [['', j.own && !/^\d/.test(j.own) ? T(`平常是 ${j.own}，没有 NB 号`, `Usually ${j.own}, no NB ID`) : T('还没定', 'Not set')], ...[...new Set([/^\d/.test(j.own) ? j.own : '', j.id, ...Object.keys(usual.who)])].filter(Boolean).map(id => [id, `${nameIn(id).replace(/大号$/, T('大号', 'main ID'))} ${id}${id === j.own ? T('（默认）', ' (usual)') : ''}`.trim()]), ['?', T('别的号…', 'Another ID…')]].map(([value, t]) => el('option', { value, selected: value === j.id }, t)));
+  /** 人自己在 NB 里勾好了一段，就点「分配司机」：正好是表里的一段，就当是在面板上点了「选中」，司机号一样替他填 */
+  const adopt = () => {
+    if (st.busy || goal() || popup()) return; const no = lineNow(), m = st.lines[no]?.num, on = [...props().checkedOrderIds], ns = m ? on.map(i => m.get(i)) : []; if (!ns.length || ns.some(n => !n)) return;
+    const lo = Math.min(...ns), hi = Math.max(...ns), j = hi - lo + 1 === ns.length && st.jobs.find(x => !x.state && !x.main && x.id && x.no === no && x.from === lo && x.to === hi); if (!j || (st.jobBatch && st.jobBatch !== st.batch)) return;
+    st.job = { ...j, ids: on }; j.state = 'picked'; putId(j.id); draw();
   };
   /** 人点完「确认派单」「转单」，这里自己看结果 */
   const watch = () => {
@@ -416,7 +484,7 @@
 
   /** 派完以后：从「司机」面板读出每条线谁拿了哪段，不用展开线路，也不看「查看路线」 */
   const readBoard = async () => {
-    if (st.busy) return; st.note = ''; st.board = null; st.busy = T('正在看「司机」面板，先别动 NB', 'Reading the 「司机」 (drivers) panel. Do not touch NB'); draw(); const t0 = Date.now();
+    if (st.busy) return; st.note = ''; st.board = null; st.stop = false; st.busy = T('正在看「司机」面板，先别动 NB', 'Reading the 「司机」 (drivers) panel. Do not touch NB'); draw(); const t0 = Date.now();
     try {
       await ready(); await freshen(); if (!look()) throw new Error(st.note); // 不刷新，「司机」面板可能还是派单以前的
       await board(); finish(t0, '', true);
@@ -483,14 +551,14 @@
       L.suspects.length > 0 && el('details', {}, el('summary', {}, T(`${L.suspects.length} 单地址可疑，核对一下`, `${L.suspects.length} addresses look wrong. Check them`)), L.suspects.map(x => el('p', { className: 'dim' }, `${WHY(x.why)}${T('：', ': ')}${x.text}`))));
   };
   const pasteJobs = () => el('input', { className: 'wide', value: '', placeholder: T('网站上点「复制派单表」，点这里 Ctrl + V', 'Press "Copy assign list" on the site, click here, Ctrl + V'), 'aria-label': T('粘贴派单表', 'Paste the assign list'),
-    onpaste: e => { e.preventDefault(); const p = C.parseJobs(e.clipboardData.getData('text')); st.note = p && p.jobs.length ? '' : T('这不是派单表。在网站「2 NB 排单」点「复制派单表」', 'This is not the assign list. Press "Copy assign list" on the site'); if (p && p.jobs.length) { st.jobs = p.jobs; st.jobBatch = p.batch; } draw(); } });
+    onpaste: e => { e.preventDefault(); const p = C.parseJobs(e.clipboardData.getData('text')); st.note = p && p.jobs.length ? '' : T('这不是派单表。在网站「2 NB 排单」点「复制派单表」', 'This is not the assign list. Press "Copy assign list" on the site'); if (p && p.jobs.length) { st.jobs = p.jobs; st.jobBatch = p.batch; st.src = 'list'; } draw(); } });
   const jobBox = () => {
     const go = st.jobs.filter(j => j.state !== 'ok'), done = st.jobs.filter(j => j.state === 'ok'), n = j => j.to - j.from + 1;
     return el('section', {}, el('h3', {}, T('派司机', 'Assign drivers'), st.jobs.length > 0 && el('span', { className: 'dim' }, go.length ? T(`还有 ${go.length} 段`, `${go.length} left`) : T('都派完了，再「读派单结果」核对一遍', 'All done. Read the assignments to check'))),
-      linked() ? !st.jobs.length && el('p', { className: 'dim' }, T('网站上号段填好、司机定了，要派的就自己出现在这里。', 'When the ranges and drivers are set on the site, the list shows up here by itself.')) : pasteJobs(),
+      linked() ? !st.jobs.length && el('p', { className: 'dim' }, T('网站上号段填好、司机定了，要派的就自己出现在这里。', 'When the ranges and drivers are set on the site, the list shows up here by itself.')) : [st.src === 'usual' && go.length > 0 && el('p', { className: 'dim' }, T('照默认司机列的。今天谁休息、换了谁，就在这里换。网站上排过的，连上网站，或者把派单表贴在下面。', 'These are the usual drivers. If someone is off today, change it here. If you planned on the site, link it or paste the list below.')), pasteJobs()],
       go.length > 1 && el('label', { className: 'dim' }, el('input', { type: 'checkbox', checked: st.flow, onchange: e => { st.flow = e.target.checked; try { localStorage.setItem(KEY, JSON.stringify({ ...store(), flow: st.flow })); } catch { /* 下次再勾 */ } } }), T(' 派好一段，自动勾下一段', ' After each one, tick the next by itself')),
-      go.map(j => el('div', { className: `job ${j.state}` }, el('span', {}, el('b', {}, `${j.no} ${j.from}-${j.to}`), ` ${n(j)}`), el('span', {}, j.main ? T('转单 → ', 'transfer → ') : '', el('b', {}, j.id), ` ${j.name.replace(/大号$/, T('大号', 'main ID'))}`),
-        el('button', { className: j.state === 'picked' ? '' : 'main', disabled: !!st.busy, onclick: () => pick(j) }, j.state === 'picked' ? T('重新勾', 'Tick again') : T('选中', 'Tick')),
+      go.map(j => el('div', { className: `job ${j.state}` }, el('span', {}, el('b', {}, `${j.no} ${j.from}-${j.to}`), ` ${n(j)}`), j.key ? whoPick(j) : el('span', {}, j.main ? T('转单 → ', 'transfer → ') : '', el('b', {}, j.id), ` ${j.name.replace(/大号$/, T('大号', 'main ID'))}`),
+        el('button', { className: j.state === 'picked' ? '' : 'main', disabled: !!st.busy || !j.id, onclick: () => pick(j) }, j.state === 'picked' ? T('重新勾', 'Tick again') : T('选中', 'Tick')),
         j.state === 'picked' && j.main && st.job?.g && el('div', { className: 'tip' }, T(`选好了 ${n(j)} 单，${gotId(j.id)}。`, `${n(j)} orders selected and ${gotId(j.id)}.`), moveSteps(st.job.g, j.name ? T(`名字是 ${j.name}`, `The name is ${j.name}`) : T('名字和中介报的一样', 'The name is the one the broker sent'))),
         j.state === 'picked' && !j.main && el('p', { className: 'tip' }, putText() || T(`勾好了 ${n(j)} 单，${gotId(j.id)}。点 NB 最下面的「分配司机」，司机号自己填好。`, `${n(j)} orders ticked and ${gotId(j.id)}. Press 「分配司机」 at the bottom of NB. The driver ID fills in by itself.`), T('提示他已有规划号、要新建，点「确定」。', ' If NB says they already have a plan and a new one will be made, press 「确定」.')),
         j.state === 'bad' && el('p', { className: 'warn' }, j.main && st.job?.g?.over ? badMove(st.job.g) : T(`派成了 ${j.got}，应该是 ${j.id}。告诉 Lin`, `Assigned to ${j.got} instead of ${j.id}. Tell Lin`)))),
@@ -501,12 +569,21 @@
   /** 做事的时候盖住 NB，免得鼠标碰到，中间写做到哪了。书签自己的点击不受影响。hands：停下来等人在 NB 里看，就不盖 */
   const veil = el('div', { className: 'veil', hidden: true }), card = el('div', { className: 'card', role: 'status', hidden: true }); root.prepend(veil, card);
   for (const t of ['wheel', 'pointerdown', 'mousedown', 'pointermove', 'mousemove']) veil.addEventListener(t, e => { e.stopPropagation(); if (t === 'wheel') e.preventDefault(); }, { passive: false });
+  /** 每次盖住 NB 都给一个「停」。点了以后手上这一步做完就停；3 秒还没停下来，mind 就让它放手 */
+  const stopBtn = () => el('button', { disabled: st.stop, onclick: () => { st.stop = true; cover(); } }, st.stop ? T('正在停…', 'Stopping…') : T('停', 'Stop'));
+  /** 看门的，每 0.4 秒一次。没在做事，那一层就收掉；做事做了太久没动静，就放手。不管哪里出错，NB 都不会一直被盖着，点得动 */
+  const pace = { at: 0 }, calmDown = () => { Object.assign(pace, { text: '', idle: 0, stop: 0, over: 0 }); st.kill = st.slow = false; }; calmDown(); const mind = () => {
+    const now = Date.now(), dt = Math.max(0, Math.min(1000, now - pace.at)); pace.at = now; if (!st.busy) { if (!veil.hidden) cover(); return; }
+    if (st.hands || document.hidden) return; const text = `${st.busy}${st.step?.i || ''}`; if (text !== pace.text) { pace.text = text; pace.idle = 0; if (st.slow) { st.slow = false; cover(); } } else pace.idle += dt;
+    if (st.stop) pace.stop += dt; if (pace.idle > 20000 && !st.slow) { st.slow = true; cover(); } if (pace.stop > 3000 || pace.idle > 120000) { st.kill = true; pace.over += dt; }
+    if (pace.over > 20000) { st.busy = st.title = ''; st.step = null; st.kill = false; st.note = T('NB 没反应，先放手了。刷新 NB 页面再来，存过的都在', 'NB did not respond, so the bookmark let go. Reload the NB page. Saved work stays'); draw(); }
+  };
   const cover = () => {
-    const on = !!st.busy && !st.hands, p = on && st.step, left = p && p.i > 2 ? Math.ceil((Date.now() - p.from) / (p.i - 1) * (p.n - p.i + 1) / 5000) * 5 : 0; veil.hidden = !on; if (st.busy) st.over = null;
+    const on = !!st.busy && !st.hands, p = on && st.step, left = p && p.i > 2 ? Math.ceil((Date.now() - p.from) / (p.i - 1) * (p.n - p.i + 1) / 5000) * 5 : 0; veil.hidden = !on; if (st.busy) st.over = null; else calmDown();
     card.hidden = !on && !st.over; card.classList.toggle('over', !on); if (on || !st.over) card.classList.remove('low'); tab(st.busy ? st.title || (p ? `${p.i}/${p.n} ${p.no} · NB` : T('正在做… · NB', 'Working… · NB')) : st.over ? st.over.title : '');
     if (p) card.replaceChildren(el('h2', {}, T('正在读号段', 'Reading ranges')), el('p', { className: 'big' }, el('b', {}, `${p.i} / ${p.n}`), ` ${p.no}`), el('div', { className: 'track' }, el('i', { style: `width:${Math.round((p.i - 0.5) / p.n * 100)}%` })),
-      el('p', {}, left ? T(`还剩约 ${left} 秒。`, `About ${left} seconds left. `) : '', T('留在这一页，先别点 NB。', 'Stay on this page and leave NB alone.')), el('button', { onclick: () => { st.stop = true; } }, T('停', 'Stop')));
-    else if (on) card.replaceChildren(el('h2', {}, st.busy), el('div', { className: 'track run' }, el('i')), ...(st.halt ? [el('button', { onclick: () => { st.stop = true; } }, T('停', 'Stop'))] : []));
+      el('p', {}, left ? T(`还剩约 ${left} 秒。`, `About ${left} seconds left. `) : '', T('留在这一页，先别点 NB。', 'Stay on this page and leave NB alone.')), stopBtn());
+    else if (on) card.replaceChildren(el('h2', {}, st.busy), el('div', { className: 'track run' }, el('i')), ...(st.slow ? [el('p', {}, T('NB 有点慢。再等等，或者点「停」，过一会儿再来。', 'NB is slow. Wait a little longer, or press "Stop" and try again later.'))] : []), stopBtn());
     else if (st.over) card.replaceChildren(el('h2', {}, st.over.title), el('p', {}, st.over.text));
   };
   /** 做完了，中间写一句，过几秒自己收掉。人在别的标签页，就等他切回来再收 */
@@ -525,7 +602,7 @@
     return [(good > 0 || !wait) && T(`读好 ${good} 条`, `${good} line${good === 1 ? '' : 's'} ready`), wait > 0 && T(`${wait} 条还没排`, `${wait} not scheduled yet`), bad > 0 && T(`${bad} 条有问题`, `${bad} with problems`)].filter(Boolean).join(T('，', ', ')); };
   /** 三种表自己复制。连着网站时收在最下面，没送到才用 */
   const copyBtn = (zh, e, text, main) => el('button', { className: main ? 'main' : '', disabled: !st.totals.length || !!st.busy, onclick: ev => copy(text(), ev.currentTarget) }, T(zh, e));
-  const copyTotals = () => copyBtn('复制单量', 'Copy volumes', () => C.totalsText(st.batch, st.totals, VER)), copyRanges = () => copyBtn('复制号段表', 'Copy ranges', () => rangesOf(views()), true), copyBoard = () => copyBtn('复制派单结果', 'Copy assignments', () => C.boardText(st.batch, st.board.lines, st.board.totals, VER), true);
+  const copyTotals = () => copyBtn('复制单量', 'Copy volumes', () => { const v = views().filter(l => l.rows.length || l.drivers.length); return [C.totalsText(st.batch, st.totals, VER), ...(v.length ? [rangesOf(v)] : [])].join('\n'); }), copyRanges = () => copyBtn('复制号段表', 'Copy ranges', () => rangesOf(views()), true), copyBoard = () => copyBtn('复制派单结果', 'Copy assignments', () => C.boardText(st.batch, st.board.lines, st.board.totals, VER), true);
   const byHand = good => el('details', { open: !!st.hand, ontoggle: e => { st.hand = e.target.open; } }, el('summary', {}, T('网站没收到？自己复制', 'Nothing on the site? Copy it yourself')), el('div', { className: 'bar' }, copyTotals(), good > 0 && copyRanges(), !!st.board && copyBoard()), pasteJobs());
   let mini = false, still = false;
   /** 按住标题能拖开：笔记本屏幕小，面板会挡住 NB 左边的「排单」。位置记在本机。面板往上长，标题顶出屏幕就往下挪，不然拖不回来 */
@@ -538,12 +615,16 @@
     addEventListener('pointermove', move, true); addEventListener('pointerup', up, true);
   };
   if (Array.isArray(store().pos)) place(store().pos);
+  /** 画面板的一块。NB 正在换页面时读不到东西，那一块先空着，别的照画；torn 记着有没画出来的，过一会儿再画 */
+  let torn = false; const part = (f, or = null) => { try { return f(); } catch { torn = true; return or; } };
+  /** 面板重画。画不出来也要走到 foot：盖着 NB 的那层是它收的。2026-12-30 前这里一出错，那层就一直盖着，要刷新整页 */
+  function draw(show) { try { torn = false; paint(show); st.key = torn ? '' : keyNow(); } catch { st.key = ''; try { foot(); } catch { /* 下一次再画 */ } } }
   /** show：刚勾好、刚要人挑，把那一块滚到看得见的地方 */
-  function draw(show) {
+  function paint(show) {
     const old = root.activeElement, at = old?.matches('input:not([type=checkbox])') && [old.getAttribute('aria-label'), old.value, old.selectionStart, old.selectionEnd];
     const y = box.querySelector('.body')?.scrollTop || 0, v = views(), sum = st.totals.reduce((a, l) => a + l.total, 0), wait = v.filter(l => l.todo), good = v.filter(l => !l.todo && l.rows.length).length, plain = wait.filter(l => !l.scheduled && l.notes.length < 2 && !l.suspects.length), over = st.totals.length > 0 && !st.busy && (orderPanel() ? (st.gone = goneLines().size === st.totals.length) : st.gone || (!!st.board && st.board.lines.length > 0 && st.board.done === st.board.all));
     // 正在排一条线：只留这一条的，面板小一点，少挡 NB。别的点一下再展开
-    const on = link.shown = linked(), solo = !!here.no && here.more !== here.no, rest = over || !orderPanel() ? [] : st.totals.map(l => l.no).filter(no => no !== here.no && !lineGone(no) && !v.some(l => l.no === no && !l.todo));
+    const on = link.shown = linked(), solo = !!here.no && here.more !== here.no, rest = (suggest(v), over) || !orderPanel() ? [] : st.totals.map(l => l.no).filter(no => no !== here.no && !lineGone(no) && !v.some(l => l.no === no && !l.todo));
     box.classList.toggle('mini-box', mini);
     box.replaceChildren(el('header', { title: T('按住能拖开', 'Drag to move'), onpointerdown: drag }, el('b', {}, T('NB 排线助手', 'NB helper')), el('span', { className: 'dim' }, VER),
       el('button', { onclick: () => { en = !en; save(); draw(); } }, en ? '中文' : 'EN'), el('button', { onclick: () => { mini = !mini; draw(); } }, mini ? T('展开', 'Open') : T('收起', 'Hide'))),
@@ -552,8 +633,9 @@
           el('a', { href: SITE_URL, target: '_blank', rel: 'noopener' }, T('排线网站', 'dispatch site')), T('「书签和链接」换', ', "Bookmark, links"')),
         linkBox(),
         solo ? null : el('div', { className: 'bar' }, !on && copyTotals(), el('span', { className: 'dim' }, st.totals.length ? T(`${st.totals.length} 条线，${sum} 单，${st.batch}`, `${st.totals.length} lines, ${sum} orders, ${st.batch}`) : ''), !st.totals.length && el('button', { onclick: async () => { st.note = ''; try { await showArea(); } catch (e) { st.note = e.message; } look(); draw(); } }, T('再找一次', 'Look again'))),
-        hereBox(), solo ? null : [rest.length > 0 && todoBox(rest, rest.every(no => wait.some(l => l.no === no))),
-        el('div', { className: 'bar' }, st.busy ? el('button', { onclick: () => { st.stop = true; } }, T('停', 'Stop')) : el('button', { onclick: () => read() }, T('读号段', 'Read ranges')),
+        stale() && el('p', { className: 'warn' }, here.no ? T('NB 说后台数据有更新。先把这条做完、存好，再点下一条时书签会替你刷新', 'NB says there is newer data. Finish and save this line first. The bookmark refreshes NB when you go on to the next one') : T('NB 上的是旧数据。点下面任何一个按钮，书签会先替你刷新', 'NB shows old data. Press any button below and the bookmark refreshes it first')),
+        part(hereBox, el('p', { className: 'dim' }, T('等 NB 加载完…', 'Waiting for NB to load…'))), solo ? null : [rest.length > 0 && todoBox(rest, rest.every(no => wait.some(l => l.no === no))),
+        el('div', { className: 'bar' }, st.busy ? stopBtn() : el('button', { onclick: () => read() }, T('读号段', 'Read ranges')),
           !on && good > 0 && !st.busy && copyRanges(),
           el('span', { className: 'dim' }, v.length ? tally(v) : over ? T('都派完了，用下面的「读派单结果」', 'Everything is assigned. Use "Read assignments" below') : T('存好的线会自己记下。NB 刷新过，才要点它重读', 'Saved lines are read by themselves. Press this only after NB was reloaded'))),
         el('div', { className: 'bar' }, !on && st.board && !st.busy ? copyBoard() : null,
@@ -561,7 +643,7 @@
           el('span', { className: 'dim' }, st.board ? T(`${st.board.lines.length} 条线，已派 ${st.board.done} / ${st.board.all} 单${st.board.sent ? `，其中 ${st.board.sent} 单已经不在司机名下，多半送掉了` : ''}`, `${st.board.lines.length} lines, ${st.board.done} of ${st.board.all} orders assigned${st.board.sent ? `. ${st.board.sent} are no longer on any driver, probably delivered` : ''}`) : T('派完再读，谁跑哪段、多少单一次带走', 'After assigning. Takes every driver, range and count'))),
         st.saw && !v.length ? el('p', { className: 'dim' }, T(`已记下 ${Object.keys(st.cuts[st.sub] || {}).join('、')} 的分区`, `Zones saved for ${Object.keys(st.cuts[st.sub] || {}).join(', ')}`)) : null,
         !v.length && !st.busy && !over && !st.board && orderPanel() ? el('p', { className: 'hint' }, T('圈区、改名时让这个面板一直开着，它会记下每个区的号段。别刷新 NB。', 'Keep this panel open while you draw and rename zones. It saves each range. Do not refresh NB.')) : null,
-        /*AUTO_BOX*/jobBox(), moveBox(), v.filter(l => !plain.includes(l)).map(lineBox), on && byHand(good)])]), footEl);
+        /*AUTO_BOX*/part(jobBox), part(moveBox), v.filter(l => !plain.includes(l)).map(l => part(() => lineBox(l))), on && byHand(good)])]), footEl);
     foot(); inside(); const b = box.querySelector('.body'); if (b) b.scrollTop = y; fillWho();
     // 正在打字时面板重画了：光标留着。切点那一格打到一半还没记下，字也留着；别的格子以记下的为准
     const n = at && [...box.querySelectorAll('input')].find(i => i.getAttribute('aria-label') === at[0]); if (n && !n.disabled) { if (n.closest('.cuts') && n.value !== at[1]) n.value = at[1]; still = true; n.focus({ preventScroll: true }); still = false; n.setSelectionRange(at[2], at[3]); }
@@ -572,20 +654,22 @@
   // 又点了新版书签，这一份就不再管事，画在地图上的也收掉
   const tick = setInterval(() => {
     if (!host.isConnected) { clearInterval(tick); try { outline(''); } catch { /* 地图没了 */ } return; }
-    try { follow(); } catch { /* NB 正在换页面 */ } try { capture(); watch(); fillWho(); savedLine(); seeLine(); } catch { /* 页面还在加载 */ } beat();
+    try { follow(); } catch { /* NB 正在换页面 */ } try { capture(); watch(); fillWho(); savedLine(); seeLine(); } catch { /* 页面还在加载 */ } part(glance); beat();
   }, 2500);
   document.addEventListener('click', e => {
-    if (!host.isConnected) return; if (!e.composedPath().includes(host)) soon();
+    if (!host.isConnected) return; if (!e.composedPath().includes(host)) { if (/^\s*分配司机\s*$/.test(e.target.closest?.('button,[class*=assign-btn]')?.textContent || e.target.textContent)) part(adopt); soon(); }
     const b = e.target.closest?.('button'), t = b?.innerText.trim(); if (!b) return;
     // 点「确认并入库」的那一刻是最终的号段，抢在页面处理之前记下
     try { if (isSave(b)) capture(); if (isSave(b) || t === '应用路径') onSave(); else if (t === '结束排单并清空') savedLine(true); else if (/^(排单|应用此结果|区域框选|新建|加选)$/.test(t)) here.saved = ''; if (/^(开始排单|应用此结果|关闭)$/.test(t)) here.hush = t === '关闭' ? 0 : Date.now() + (t === '开始排单' ? 60000 : 5000); } catch { /* 下一轮再记 */ }
     if (!e.composedPath().includes(host)) for (const ms of [400, 1500]) setTimeout(() => { try { seeLine(); } catch { /* NB 正在换页面 */ } }, ms);
+    if (/^(开始排单|应用此结果)$/.test(t)) st.tried = Date.now();
     if (t === '刷新') st.fresh = Date.now(); else if (/^(确认派单|确定|确定撤销)$/.test(t)) st.given = Date.now();
     if (/^(确定|取消|Confirm|Cancel)$/.test(t) && st.job?.g && /转单|Quick Transfer/.test(b.closest(WIN)?.innerText || '')) tapped(t, b.closest(WIN));
   }, true);
   document.addEventListener('pointerdown', e => { if (st.owe && !e.composedPath().includes(host)) navigator.clipboard?.writeText(st.owe).then(() => { st.owe = ''; st.copied = true; if (!st.busy) draw(); }, () => { /* 提示里写着让人自己打 */ }); }, true);
   // 看看有没有新版。只读两个数和一句话，不拿代码
   fetch(NEWS_URL).then(r => r.json()).then(j => { if (j.n > BUILD) { st.news = { old: j.min > BUILD, v: String(j.v).slice(0, 12), zh: String(j.zh).slice(0, 60), en: String(j.en).slice(0, 120) }; draw(); } }).catch(() => { /* 看不到就算了 */ });
-  look(); st.note = st.totals.length ? '' : st.note; draw(); beat(); setTimeout(beat, 600);
+  fetch(WHO_URL).then(r => r.json()).then(j => { if (j.lines && j.who && Array.isArray(j.team)) { usual = j; draw(); } }).catch(() => { /* 没有默认的，就等网站的派单表 */ });
+  look(); st.note = st.totals.length ? '' : st.note; draw(); beat(); setTimeout(() => { part(glance); beat(); }, 600);
   window.__nbHelper = { version: VER, toggle: () => { mini = !mini; look(); draw(); }, state: st, read, readBoard, views };
 })();

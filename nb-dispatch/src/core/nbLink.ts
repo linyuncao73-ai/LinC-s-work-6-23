@@ -1,8 +1,25 @@
 import { boardCovers, boardDay, findBatch, type BatchInfo, type RouteData } from '../types';
+import { t } from '../i18n';
 import { buildLines, parseRouteNum, type Line } from './nb';
 
 /** 和 NB 连着的时候，书签每 2.5 秒说一次：NB 开着哪个批次、每条线几单 */
 export interface NbNow { batchId: string; /** 这个批次哪天上班 */ date: string; totals: Record<string, number> }
+/** 书签正在做什么、NB 上在排哪条。lines：每条线 [派掉几单, 排好还没派几单, 一共几单] */
+export interface Live { no: string; at: string; busy: string; i: number; n: number; lines: Record<string, [number, number, number]> }
+export function readLive(x: unknown): Live | null {
+  if (!x || typeof x !== 'object') return null;
+  const m = x as Record<string, unknown>, num = (v: unknown) => (Number.isFinite(+(v as number)) ? Math.max(0, +(v as number)) : 0), text = (v: unknown, n: number) => String(v ?? '').slice(0, n);
+  return { no: /^33\d{3}$/.test(String(m.no)) ? String(m.no) : '', at: text(m.at, 10), busy: text(m.busy, 120), i: num(m.i), n: num(m.n),
+    lines: Object.fromEntries(Object.entries((m.lines ?? {}) as object).filter(([k, v]) => /^33\d{3}$/.test(k) && Array.isArray(v) && v.length === 3).map(([k, v]) => [k, (v as unknown[]).map(num) as [number, number, number]])) };
+}
+/** 写在网站上的一句：NB 那边到哪了 */
+export function liveSay(l: Live | null): string {
+  if (!l) return '';
+  if (l.busy) return l.n ? `${l.busy}（${l.i}/${l.n}）` : l.busy;
+  const at: Record<string, string> = { ends: t('填起点、终点', 'set start and end'), solve: t('排单', 'schedule'), fly: t('看疑似飞单', 'check odd orders'), calc: t('NB 在算', 'NB is working'), poor: t('结果不能用，重排', 'bad result, schedule again'), zone: t('圈区', 'draw the zones'), path: t('点「应用路径」存', 'save with 「应用路径」'), save: t('点「确认并入库」存', 'save with 「确认并入库」') };
+  return l.no ? t(`正在排 ${l.no}${at[l.at] ? `，这一步：${at[l.at]}` : ''}`, `On ${l.no}${at[l.at] ? `, now: ${at[l.at]}` : ''}`) : '';
+}
+
 /** 这个批次的单量上次拿到哪了。换了批次就重记 */
 export interface Seen { batch: string; totals: Record<string, number> }
 
