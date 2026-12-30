@@ -1,4 +1,4 @@
-import { DEFAULT_DRIVERS, DEFAULT_SPLIT_COUNTS, DriverRegistry, NB_IDS, NB_TEAMS, RouteData, SCAN_ID_MAP, ZONE_NAMES, getDefaultTimeSlot, PLACEHOLDER_MAPPING } from '../types';
+import { DEFAULT_DRIVERS, DEFAULT_SPLIT_COUNTS, DriverRegistry, NB_IDS, NB_TEAMS, STRAY_TO, RouteData, SCAN_ID_MAP, ZONE_NAMES, getDefaultTimeSlot, PLACEHOLDER_MAPPING } from '../types';
 import { t } from '../i18n';
 import { LINES, ROUTE_NAMES } from './config';
 export { NB_IDS, NB_TEAMS };
@@ -195,9 +195,9 @@ export function learnShares(routes: RouteData[]): Record<string, number[]> {
 /** 这一段平常是谁。剪出去的 .1 不算 */
 export const usualOf = (routeNum: string): string => PLACEHOLDER_MAPPING[routeNum] ?? '';
 /** 给书签用的默认司机表（src/data/defaults.json）：没连着网站时，书签照它列「派司机」。没有 NB 号的写名字 */
-export function usualTable(reg: DriverRegistry): { k: Record<string, number>; lines: Record<string, string[]>; who: Record<string, string>; team: string[] } {
+export function usualTable(reg: DriverRegistry): { stray: string; k: Record<string, number>; lines: Record<string, string[]>; who: Record<string, string>; team: string[] } {
   const nb = (w: string) => (!w ? '' : NB_TEAMS[w] ?? NB_IDS[w] ?? reg[w]?.name ?? ''), own = Object.entries(NB_IDS).filter(([uni]) => reg[uni]?.group === 'Company');
-  return { k: DEFAULT_SPLIT_COUNTS, lines: Object.fromEntries(Object.entries(DEFAULT_DRIVERS).map(([k, l]) => [k, l.map(nb)])), who: Object.fromEntries([...own.map(([uni, id]) => [id, reg[uni].name]), ...Object.entries(NB_TEAMS).map(([team, id]) => [id, team])]), team: Object.values(NB_TEAMS) };
+  return { stray: STRAY_TO, k: DEFAULT_SPLIT_COUNTS, lines: Object.fromEntries(Object.entries(DEFAULT_DRIVERS).map(([k, l]) => [k, l.map(nb)])), who: Object.fromEntries([...own.map(([uni, id]) => [id, reg[uni].name]), ...Object.entries(NB_TEAMS).map(([team, id]) => [id, team])]), team: Object.values(NB_TEAMS) };
 }
 
 /** 2026-12-30 起 NB 把 33014 改叫 YOW-OTT-014，都换回 33014 */

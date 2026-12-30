@@ -12,7 +12,7 @@
    */
   const stage = () => {
     const { no } = here, at = (at, to = null) => ({ at, to }); if (!no || !orderPanel()) return at('');
-    const k = kOf(no), win = wins(), has1 = t => win.map(d => see(t, d)).find(Boolean), keep1 = has1('保留全部并继续排单'), mode = win.find(goBtn), r = best();
+    const k = flying(no) ? 1 : kOf(no), win = wins(), has1 = t => win.map(d => see(t, d)).find(Boolean), keep1 = has1('保留全部并继续排单'), mode = win.find(goBtn), r = best();
     if (keep1) return at('fly', keep1); if (mode) return at('solve', modeBtn(mode)); if (has1('去分配')) return at('zone', has1('去分配')); if (has1('确认并入库')) return at('save', has1('确认并入库'));
     if (r) { here.hush = 0; return r.bad ? at('poor', r.shut) : at('solve', r.b); } if (win.length) return at('');
     if (zoneText()) { const rs = drawn(); if (from1() && !locked()) return at('zone', see('各区域连续')); return rs.length < k ? at('zone') : looseNow() ? at('zone', see('自动分配未分组')) : rs.some(x => !/NB$/.test(x.name)) ? at('zone') : at('save', saveBtn()); }

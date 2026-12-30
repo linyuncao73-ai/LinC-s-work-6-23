@@ -134,7 +134,7 @@
     const isOn = id => [...props().checkedOrderIds].includes(id);
     for (const o of orders(no)) if (isOn(o.id) !== ids.has(o.id)) { orderPanel().vnode.props.onToggleOrder(o.id, o.coord); await Z(700); }
     await till(() => picked() === os.length, 3000); need(picked() === os.length, T(`应该勾 ${os.length} 单，NB 里是 ${picked()} 单`, `Expected ${os.length} ticked orders, NB shows ${picked()}`)); await Z(600);
-    await spots(A.ends(pts), Z);
+    await spots(NBTour.ends(pts, p.zone, k), Z);
 
     let far = 0;
     for (let i = 0; !far; i++) {

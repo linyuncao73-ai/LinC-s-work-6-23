@@ -1,8 +1,8 @@
 {
-  "n": 10,
+  "n": 11,
   "min": 8,
-  "v": "12-30e",
-  "zh": "排出来的号不乱了：每个区从离仓库近的一头开始，到对角结束，换在「深度优先」那张上",
-  "en": "cleaner stop order: each zone starts near the warehouse and ends at the far corner, on the 「深度优先」 card",
-  "auto": 14
+  "v": "12-30f",
+  "zh": "飞单先摘出来，派完线再排给 Lin；起点终点是当天真的头一单、最后一单",
+  "en": "stray orders are left out first, then given to Lin; start and end are the real first and last stops",
+  "auto": 15
 }

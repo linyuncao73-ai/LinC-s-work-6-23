@@ -4,7 +4,7 @@
   const setVal = (i, v) => { i.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, v); i.dispatchEvent(new Event('input', { bubbles: true })); };
   /** 勾着、还没派出去的那一段要给谁：派单表里的，或者「转几单给别人」。做完了的不算，免得人再去转别的单时又填上一次的人 */
   const goal = () => {
-    const j = st.jobs.find(x => x.state === 'picked'), g = st.job?.g; if (!st.job || !(j || (g && st.mv.state === 'picked'))) return null;
+    const j = st.job?.fly ? (st.job.state === 'picked' ? st.job : null) : st.jobs.find(x => x.state === 'picked'), g = st.job?.g; if (!st.job || !(j || (g && st.mv.state === 'picked'))) return null;
     return j ? { id: j.id, name: /大号$/.test(j.name) ? '' : j.name, n: j.to - j.from + 1, move: !!j.main } : { id: g.to, name: g.name, n: g.n, move: true };
   };
   /** NB 里现在勾着的，正好是书签勾的那几单 */

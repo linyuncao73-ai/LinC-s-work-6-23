@@ -207,6 +207,6 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false,
     /** 当作派完以后才打开的页面：派掉的单已经不在「区域」里 */
     reopen() { sync(); last = ''; fill(); x.v++; },
     draw(no, named = true) { const l = lineOf(no); let at = 1; s.region = { rows: l.counts.map((n, i) => { const r = { name: named ? `${no}-${i + 1}NB` : `区域 ${i + 1}`, n, from: at, to: at + n - 1 }; at += n; return r; }) }; },
-    assign(no, from, to, id, here = true) { give(lineOf(no).list.filter(o => o.stop + 1 >= from && o.stop + 1 <= to).map(o => o.id), id, here); if (!older && here) x.panel = people(real); }, // here 传 false：在别的电脑上派的，这一页要刷新才知道
+    assign(no, from, to, id, here = true) { give(lineOf(no).list.filter(o => !lineOf(no).off.has(o.id) && o.stop + 1 >= from && o.stop + 1 <= to).map(o => o.id), id, here); if (!older && here) x.panel = people(real); }, // here 传 false：在别的电脑上派的，这一页要刷新才知道
   };
 };

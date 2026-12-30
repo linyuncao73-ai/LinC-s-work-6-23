@@ -214,7 +214,7 @@
     if ((q.virtualRoutes || []).length) L.warn.push(T(`有 ${q.virtualRoutes.length} 条虚拟路线，先在 NB 撤掉`, `${q.virtualRoutes.length} virtual routes. Revoke them in NB first`));
     if (os.length > L.total) L.warn.push(T(`总数 ${L.total}，却看到 ${os.length} 单`, `Total ${L.total}, but ${os.length} orders are visible`));
     // 派掉的单刷新后不在列表里，少的就是它们
-    const mine = os.filter(o => has(props().storedOrders, o.id)), rest = os.length - mine.length; L.gone = Math.max(0, L.total - os.length); L.scheduled = mine.length + L.gone; L.todo = rest > L.scheduled; // 大半还没排，就算没排
+    const mine = os.filter(o => has(props().storedOrders, o.id) && !fly.ids.has(o.id)), rest = os.length - mine.length; L.gone = Math.max(0, L.total - os.length); L.scheduled = mine.length + L.gone; L.todo = rest > L.scheduled; // 大半还没排，就算没排
     if (rest) L.warn.push(L.scheduled ? unsorted(rest) : T('还没排', 'Not scheduled yet'));
     return mine;
   };
@@ -235,7 +235,7 @@
     if (!os) { L.warn.push(T('单子没加载出来，再读一次这条线', 'Orders did not load. Read this line again')); return L; }
     const mine = weigh(L, os); if (!mine.length) return L.gone ? keep(L, C.withGone([], L.gone, jobsOf(no))) : L;
     if (known && C.checkNumbers(mine.map(o => known.get(o.id)).sort((a, b) => a - b), L.scheduled, L.gone).ok) return number(L, mine, known);
-    const o = await openLine(no); os = o.os || os; const stops = await stopsOf(no, o.h, os, mine.length);
+    const o = await openLine(no); os = o.os || os; const stops = await stopsOf(no, o.h, mine, mine.length);
     if (!stops) { L.warn.push(T('排单号没读出来，再读一次这条线', 'Could not read the stop numbers. Read this line again')); return L; }
     return number(L, mine, stops);
   };
@@ -306,7 +306,7 @@
     try { localStorage.setItem(KEY, JSON.stringify({ ...store(), cuts: st.cuts, lang: en ? 'en' : 'zh' })); } catch { /* 存不了就只在本页有效 */ }
   };
   /** 上次画面板时是什么样，变了才重画 */
-  const keyNow = () => JSON.stringify([st.batch, st.totals, st.note, orderPanel() && goneLines().size, stale()]);
+  const keyNow = () => JSON.stringify([st.batch, st.totals, st.note, orderPanel() && goneLines().size, stale(), flyKey()]);
   /** 人在 NB 换了批次，面板跟着换。不然「复制单量」带走的是上一批的数 */
   const follow = () => {
     if (st.busy) return; const b = batchNo();
@@ -327,12 +327,12 @@
   const mine = () => { if (!st.job) return false; const ids = new Set(st.job.ids); try { return [...props().checkedOrderIds].every(i => ids.has(i)); } catch { return false; } };
   /** 人点完「确认派单」的结果，看 NB 给这几单记的是谁。刚派出去，NB 的司机名单晚一下才换成新的，等几秒再说看不出是谁；now：要收掉了，不等 */
   const result = now => {
-    const j = st.job && st.jobs.find(x => x.state === 'picked'); if (!j) return false;
-    const mark = id => st.lines[j.no]?.items.slice(j.from - 1, j.to).forEach(i => { i.driver = id; }); // 下面那条线跟着写「已派」，不用重读
+    const j = st.job?.fly ? (st.job.state === 'picked' ? st.job : null) : st.job && st.jobs.find(x => x.state === 'picked'); if (!j) return false;
+    const mark = id => j.fly || st.lines[j.no]?.items.slice(j.from - 1, j.to).forEach(i => { i.driver = id; }); // 下面那条线跟着写「已派」，不用重读
     if (j.main) { const s = st.job.g && landed(st.job.g); if (!s) return false; j.state = s; j.got = st.job.g.who; if (s === 'ok') mark(j.id); sendGiven(); return true; }
     const d = props().orderDriverMap, got = [...new Set(st.job.ids.map(i => driverId(get(d, i))))]; if (got.length !== 1 || !got[0]) return false;
     if (!now && got[0].startsWith('?') && Date.now() - (st.job.since ??= Date.now()) < 8000) return false;
-    j.state = got[0] === j.id || got[0].startsWith('?') ? 'ok' : 'bad'; j.got = got[0].startsWith('?') ? '' : got[0]; mark(got[0]); sendGiven(); return true;
+    j.state = got[0] === j.id || got[0].startsWith('?') ? 'ok' : 'bad'; j.got = got[0].startsWith('?') ? '' : got[0]; mark(got[0]); if (j.fly) { if (j.state === 'ok') fly.sent.push([j.no, j.to]); } else sendGiven(); return true;
   };
   /** 收掉书签自己勾的。面板也不能再写「勾好了」：一单没勾时点「分配司机」，NB 会选中全部 */
   const release = async () => {
@@ -351,6 +351,7 @@
   /*ORDER*/
   /*LINK*/
   /*WHO*/
+  /*STRAY*/
   /* ---- 派司机：照派单表勾好一段，剩下的人点 ---- */
   const reread = () => (linked() ? T('点「读号段」，读完这里的派单表自己换成新的', 'Press "Read ranges". This list then updates by itself') : T('先「读号段」，贴回网站，再复制派单表', 'Read the ranges again, paste them on the site, then copy the list again'));
   const pick = async job => {
@@ -410,7 +411,7 @@
   /** 人点完「确认派单」「转单」，这里自己看结果 */
   const watch = () => {
     if (st.busy) return; const j = st.jobs.find(x => x.state === 'picked');
-    if (result()) { st.note = st.diag = ''; draw(); if (st.flow && j.state === 'ok') goNext(j); } else if (moved()) draw();
+    if (result()) { st.note = st.diag = ''; draw(); if (st.flow && j?.state === 'ok') goNext(j); } else if (moved()) draw();
   };
   /** 勾了「派好一段，自动勾下一段」：等 NB 的窗口都关了，接着勾表里下一段还没派的。出了错就停在那里 */
   const goNext = async j => {
@@ -629,7 +630,7 @@
     const old = root.activeElement, at = old?.matches('input:not([type=checkbox])') && [old.getAttribute('aria-label'), old.value, old.selectionStart, old.selectionEnd];
     const y = box.querySelector('.body')?.scrollTop || 0, v = views(), sum = st.totals.reduce((a, l) => a + l.total, 0), wait = v.filter(l => l.todo), good = v.filter(l => !l.todo && l.rows.length).length, plain = wait.filter(l => !l.scheduled && l.notes.length < 2 && !l.suspects.length), over = st.totals.length > 0 && !st.busy && (orderPanel() ? (st.gone = goneLines().size === st.totals.length) : st.gone || (!!st.board && st.board.lines.length > 0 && st.board.done === st.board.all));
     // 正在排一条线：只留这一条的，面板小一点，少挡 NB。别的点一下再展开
-    const on = link.shown = linked(), solo = !!here.no && here.more !== here.no, rest = (suggest(v), over) || !orderPanel() ? [] : st.totals.map(l => l.no).filter(no => no !== here.no && !lineGone(no) && !v.some(l => l.no === no && !l.todo));
+    const on = link.shown = linked(), solo = !!here.no && here.more !== here.no, rest = (suggest(v), over) || !orderPanel() ? [] : st.totals.map(l => l.no).filter(no => no !== here.no && !lineGone(no) && !v.some(l => l.no === no && !l.todo) && !part(() => strays(no)));
     box.classList.toggle('mini-box', mini);
     box.replaceChildren(el('header', { title: T('按住能拖开', 'Drag to move'), onpointerdown: drag }, el('b', {}, T('NB 排线助手', 'NB helper')), el('span', { className: 'dim' }, VER),
       el('button', { onclick: () => { en = !en; save(); draw(); } }, en ? '中文' : 'EN'), el('button', { onclick: () => { mini = !mini; draw(); } }, mini ? T('展开', 'Open') : T('收起', 'Hide'))),
@@ -648,7 +649,7 @@
           el('span', { className: 'dim' }, st.board ? T(`${st.board.lines.length} 条线，已派 ${st.board.done} / ${st.board.all} 单${st.board.sent ? `，其中 ${st.board.sent} 单已经不在司机名下，多半送掉了` : ''}`, `${st.board.lines.length} lines, ${st.board.done} of ${st.board.all} orders assigned${st.board.sent ? `. ${st.board.sent} are no longer on any driver, probably delivered` : ''}`) : T('派完再读，谁跑哪段、多少单一次带走', 'After assigning. Takes every driver, range and count'))),
         st.saw && !v.length ? el('p', { className: 'dim' }, T(`已记下 ${Object.keys(st.cuts[st.sub] || {}).join('、')} 的分区`, `Zones saved for ${Object.keys(st.cuts[st.sub] || {}).join(', ')}`)) : null,
         !v.length && !st.busy && !over && !st.board && orderPanel() ? el('p', { className: 'hint' }, T('圈区、改名时让这个面板一直开着，它会记下每个区的号段。别刷新 NB。', 'Keep this panel open while you draw and rename zones. It saves each range. Do not refresh NB.')) : null,
-        /*AUTO_BOX*/part(jobBox), part(moveBox), v.filter(l => !plain.includes(l)).map(l => part(() => lineBox(l))), on && byHand(good)])]), footEl);
+        /*AUTO_BOX*/part(jobBox), part(strayBox), part(moveBox), v.filter(l => !plain.includes(l)).map(l => part(() => lineBox(l))), on && byHand(good)])]), footEl);
     foot(); inside(); const b = box.querySelector('.body'); if (b) b.scrollTop = y; fillWho();
     // 正在打字时面板重画了：光标留着。切点那一格打到一半还没记下，字也留着；别的格子以记下的为准
     const n = at && [...box.querySelectorAll('input')].find(i => i.getAttribute('aria-label') === at[0]); if (n && !n.disabled) { if (n.closest('.cuts') && n.value !== at[1]) n.value = at[1]; still = true; n.focus({ preventScroll: true }); still = false; n.setSelectionRange(at[2], at[3]); }

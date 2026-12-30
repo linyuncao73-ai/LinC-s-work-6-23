@@ -44,7 +44,8 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
       store: async () => { await x.follow(SAVE); await x.follow(SAVE, 0); },
     }; return x;
   };
-  const near = (v, no, k) => { const e = ends[`${no}-${k}`], [a, b] = v.map(t => t.split(',').map(Number)); A.ok(Math.hypot(a[0] - e.start[0], a[1] - e.start[1]) < 1e-4 && Math.hypot(b[0] - e.end[0], b[1] - e.end[1]) < 1e-4, `${no} 起终点 ${v}`); };
+  /** 起点终点和存着的平常那两点差不多：同一头，差不到 4 公里。和真的头尾两单对不对得上，在 stray.cjs */
+  const near = (v, no, k) => { const e = ends[`${no}-${k}`], [a, b] = v.map(t => t.split(',').map(Number)), km = (p, q) => Math.hypot((p[0] - q[0]) * 111.2, (p[1] - q[1]) * 78.3); A.ok(km(a, e.start) < 4 && km(b, e.end) < 4, `${no} 起终点 ${v}，平常 ${e.start} ${e.end}`); };
   /** 书签自己会点的。「排单」「应用此结果」「应用路径」「确认并入库」不在里面 */
   const OWN = ['区域框选', '新建', '加选', '自动分配未分组'];
 
@@ -54,7 +55,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
       const x = await night(ctx, 'flow'); let p = await x.panel(); A.match(p, /排线：点一条开始\s+33014\s+33018\s+33019\s+33025\s+33026/); A.equal(await x.ring(), ''); await x.shot('1-open');
       await x.ui('button:text-is("33014")').click(); await x.run(1500); A.equal(await x.veil(), true); A.equal(await x.ring(), ''); A.match(await x.card(), /正在准备 33014，先别动 NB/); await x.shot('2-busy'); await x.idle();
       A.equal(await x.veil(), false); A.match(await x.card(), /✓ 33014 勾好了，起点终点也填好了[^]*接着点 NB 的「排单」，就是画了圈的那个/); let s = await x.st(); A.equal(s.n, 349); near(s.from, '33014', 3); A.ok(s.polys >= 3, '分区图没画上');
-      A.match(await x.here(), /正在排 33014\s*349 单[^]*✓\s+勾了 349 单，起点终点填好了\s+2\s+点「排单」→「单区域排单」→「开始排单」，再点「深度优先」那张的「应用此结果」[^]*3\s+圈好 3 个区\s+4\s+看一眼 NB 地图，点「确认并入库」/); A.doesNotMatch(await x.here(), /要看一眼/);
+      A.match(await x.here(), /正在排 33014\s*349 单[^]*✓\s+勾了 349 单，起点终点填好了\s+2\s+点「排单」→「单区域排单」→「开始排单」，再点「深度优先」那张的「应用此结果」[^]*3\s+圈好 3 个区\s+4\s+看一眼 NB 地图，点「确认并入库」/); A.doesNotMatch(await x.here(), /像飞单/);
       A.deepEqual(await x.did(), ['地图选点']); await x.run(500); A.equal(await x.ring(), '排单'); await x.shot('3-ready'); await x.run(7000); A.equal(await x.card(), ''); // 说完自己收掉
       await x.follow('排单'); await x.run(500); await x.shot('4-mode'); await x.follow('开始排单', 500); A.match(await x.here(), /NB 正在算路线，等一会儿/); A.equal(await x.ring(), ''); await x.run(1200); await x.shot('5-result'); await x.follow('应用此结果', 1700); A.match(await x.nb.evaluate(() => used), /^深度优先/);
       A.equal(await x.ring(), ''); A.match(await x.here(), /✓\s+路线排好了\s+次序是书签排的[^]*3\s+圈好 3 个区\s+书签替你圈、替你改名，不会存/); await x.shot('6-applied'); await x.clear();
@@ -79,8 +80,8 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
     },
     // ---- 测试单、定位到法国的先去掉勾；位置像是错的留着，让人看。勾回来、去掉都行。没勾的不圈进区，存完说还有几单没排
     async ctx => {
-      const x = await night(ctx, 'odd'); await x.press('33019'); A.match(await x.card(), /有 2 单先没勾，写在面板上/); A.equal((await x.st()).n, 171); let h = await x.here(); A.match(h, /3 单要看一眼，排不排点一下/); for (const w of [/测试单，没勾 N\S+ \| TEST ORDER[^\n]*\s+照排/, /定位到外地去了，没勾 N\S+ \| 7 Rue de Paris[^\n]*\s+照排/, /位置像是错的 N\S+ \| 9 Wrong Pin Rd[^\n]*\s+不排/]) A.match(h, w); A.match(h, /没勾的不会排进去。最后告诉 Lin 是哪几单/); await x.shot('1');
-      const row = t => x.ui('.here .out', { hasText: t }).locator('button'); await row('Wrong Pin').click(); await x.run(400); A.equal((await x.st()).n, 170); await row('TEST').click(); await x.run(400); A.equal((await x.st()).n, 171); h = await x.here(); A.match(h, /测试单 N/); A.match(h, /位置像是错的，没勾 N/); await row('TEST').click(); await row('Wrong Pin').click(); await x.run(400); await x.shot('2');
+      const x = await night(ctx, 'odd'); await x.press('33019'); A.match(await x.card(), /有 3 单先没勾，写在面板上/); A.equal((await x.st()).n, 170); let h = await x.here(); A.match(h, /3 单像飞单，排不排点一下/); for (const w of [/测试单，没勾 N\S+ \| TEST ORDER[^\n]*\s+照排/, /定位到外地去了，没勾 N\S+ \| 7 Rue de Paris[^\n]*\s+照排/, /位置像是错的，没勾 N\S+ \| 9 Wrong Pin Rd[^\n]*\s+照排/]) A.match(h, w); A.match(h, /没勾的不会排进去。这条线派完以后，在「飞单」里排给 Lin/); await x.shot('1');
+      const row = t => x.ui('.here .out', { hasText: t }).locator('button'); await row('Wrong Pin').click(); await x.run(400); A.equal((await x.st()).n, 171); await row('TEST').click(); await x.run(400); A.equal((await x.st()).n, 172); h = await x.here(); A.match(h, /测试单 N/); A.match(h, /位置像是错的 N/); await row('TEST').click(); await x.run(400); await x.shot('2');
       await x.solve(); await x.press('圈好 2 个区'); A.match(await x.card(), /圈好了 2 个区/); await x.store(); await x.run(1200); await x.tap('结束排单并清空'); await x.tap('确定清空'); await x.run(3000); A.match((await x.lines())['33019'], /^1-\d\d \d+-171 !还有 2 单没排$/); A.match(await x.panel(), /33019\s*173 单，2 段/); await x.nb.close(); log('可疑地址');
     },
     // ---- 圈歪一次：收掉再来，成了。一直歪：收掉，说清楚，照图自己圈，也能让书签再试
@@ -117,8 +118,8 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
       await x.zone('33014'); A.match(await x.here(), /编号选成了「每区从 1 起」，号段会对不上。点「各区域连续」/); await x.shot('3-numbers'); await x.follow('各区域连续'); await x.follow('自动分配未分组'); await x.run(2600); await x.tap('退出框选'); await x.set(() => { nb.s.from1 = true; });
       await x.press('圈好 3 个区'); await x.zones(3); A.equal(await x.nb.evaluate(() => nb.s.from1), false); await x.store(); await x.run(4500); A.match((await x.lines())['33014'], /^1-1\d\d 1\d\d-2\d\d 2\d\d-349$/); await x.nb.close();
       // 人点了蓝色的「排除」：哪几单没排列出来，能勾回来。排完才勾回来的，说还没排进去；存完也说
-      x = await night(ctx, 'out', { set: () => { nb.s.fly = 3; } }); await x.press('33014'); await x.follow('排单'); await x.tap('排除 3 单并继续排单'); await x.tap('取消'); A.equal((await x.st()).n, 346); let h = await x.here(); A.match(h, /3 单要看一眼，排不排点一下/); A.equal(h.match(/没勾 N26\S+ \| \d+ Main St/g).length, 3); await x.shot('4-out');
-      await x.ui('.here .out button').first().click(); await x.run(400); A.equal((await x.st()).n, 347); A.match(await x.here(), /2 单要看一眼/); await x.set(() => { nb.s.fly = 0; }); await x.solve(); for (let i = 0; i < 2; i++) await x.nb.evaluate(() => { const l = nb.all.find(a => a.no === '33014').list; nb.s.checked = [...nb.s.checked, l.find(o => !nb.s.checked.includes(o.id)).id]; });
+      x = await night(ctx, 'out', { set: () => { nb.s.fly = 3; } }); await x.press('33014'); await x.follow('排单'); await x.tap('排除 3 单并继续排单'); await x.tap('取消'); A.equal((await x.st()).n, 346); let h = await x.here(); A.match(h, /3 单像飞单，排不排点一下/); A.equal(h.match(/没勾 N26\S+ \| \d+ Main St/g).length, 3); await x.shot('4-out');
+      await x.ui('.here .out button').first().click(); await x.run(400); A.equal((await x.st()).n, 347); A.match(await x.here(), /2 单像飞单/); await x.set(() => { nb.s.fly = 0; }); await x.solve(); for (let i = 0; i < 2; i++) await x.nb.evaluate(() => { const l = nb.all.find(a => a.no === '33014').list; nb.s.checked = [...nb.s.checked, l.find(o => !nb.s.checked.includes(o.id)).id]; });
       await x.run(2600); A.match(await x.here(), /有 2 单勾着，没排进这条路线。要排进去，就再点一次「排单」/); await x.press('圈好 3 个区'); await x.zones(3); await x.store(); await x.run(4500); A.match((await x.lines())['33014'], /-347 !还有 2 单没排$/); await x.nb.close(); log('疑似飞单、多区域、每区从 1 起');
     },
     // ---- 存好以后在 NB 里派了一区：NB 自己解锁，勾和区都还留着。不能又叫人去存，点下一条就替人收掉。人又改了圈，就是还没存，不动它。人停在「司机」那边点线号：先切回来再看

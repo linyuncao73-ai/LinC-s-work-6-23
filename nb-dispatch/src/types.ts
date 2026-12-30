@@ -322,6 +322,9 @@ export interface DriverRegistry {
   [id: string]: DriverRegistryEntry;
 }
 
+/** 飞单（位置不对、测试单，排线时先摘出来的）都派给谁：Lin。书签从 src/data/defaults.json 读，那里跟着改 */
+export const STRAY_TO = '90005';
+
 /** 中介在 NB 里的主号，名下司机是主号后面加三位。还不知道哪个司机时先记主号，消息里写 TBD */
 export const NB_TEAMS: Record<string, string> = { Kaneza: '90001', Alawi: '90002', Chris: '90003', Alain: '90004', Parfait: '90017' };
 

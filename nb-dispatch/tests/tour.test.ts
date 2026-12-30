@@ -17,6 +17,10 @@ describe('书签：一个区里先送哪单', () => {
     }
     for (const n of [0, 1, 2]) expect([...T.tour(town(n, -75.8, 45.25), () => 1)].sort()).toEqual(Array.from({ length: n }, (_, i) => i));
   });
+  it('整条线的起点终点，就是 1 区的头一单和最后一区的最后一单', () => {
+    const a = town(40, -75.75, 45.28), b = town(40, -75.8, 45.24), pts = [...a, ...b], zone = pts.map((_, i) => (i < 40 ? 1 : 2)), q = T.lineUp(pts, road(pts), zone, 2), [s, e] = T.ends(pts, zone, 2);
+    expect(s).toEqual([pts[q[0]].y, pts[q[0]].x]); expect(e).toEqual([pts[q[79]].y, pts[q[79]].x]); expect(T.ends([a[0]], [1], 1)).toEqual([[a[0].y, a[0].x], [a[0].y, a[0].x]]);
+  });
   it('比每次挑最近的短；挨着的单，号也挨着；1 号旁边没有后半段的号', () => {
     let mine = 0, theirs = 0, mix = 0, was = 0; const far = (pts: any[], q: number[]) => q.filter((a, i) => q.some((b, j) => Math.abs(i - j) > 20 && km(pts[a], pts[b]) < 0.25)).length;
     for (let r = 0; r < 6; r++) { const pts = town(150, -75.8, 45.25), sec = road(pts), q = T.tour(pts, sec), g = greedy(pts, sec, q[0]); mine += len(q, sec); theirs += len(g, sec); mix += far(pts, q); was += far(pts, g); expect(q.slice(75).filter((i: number) => km(pts[i], pts[q[0]]) < 0.3)).toEqual([]); }

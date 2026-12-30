@@ -5,13 +5,20 @@ const NBTour = (() => {
   const HUB = { x: -75.60588, y: 45.3845 }, XY = p => [p.x * 78.3, p.y * 111.2], km = (a, b) => { const p = XY(a), q = XY(b); return Math.hypot(p[0] - q[0], p[1] - q[1]); };
   /** 顺着起点到终点的方向，每走 1 公里当成多开 2 分钟。往前走反正要走这么多，往回走就多算两遍：开车只多 3% 左右，离得近却差很多号的单少三成（2026-12-30 用 12 条线、真实道路比过） */
   const BACK = 120;
+  /** 一个区的头一单、最后一单：离仓库最近的，和离它最远的。ok(i) 位置靠得住。返回下标 */
+  const heads = (pts, ok = () => true) => {
+    const all = pts.map((_, i) => i), good = all.filter(ok), use = good.length > 1 ? good : all, s = use.reduce((a, b) => (km(pts[b], HUB) < km(pts[a], HUB) ? b : a));
+    return [s, use.filter(i => i !== s).reduce((a, b) => (km(pts[b], pts[s]) > km(pts[a], pts[s]) ? b : a), use.find(i => i !== s) ?? s)];
+  };
+  /** 整条线的起点、终点：1 区的头一单，和最后一区的最后一单。[[纬, 经], [纬, 经]] */
+  const ends = (pts, zone, k) => [1, k].map((z, i) => { const v = pts.filter((_, j) => zone[j] === z), p = v[heads(v)[i]]; return [p.y, p.x]; });
   /**
    * 一个区的次序。pts 坐标；sec(i, j) 从 i 开到 j 几秒；ok(i) 位置靠得住，才拿来当头尾。返回下标。
    * 最近邻起步，再反转一段、挪一小段，直到理不短；打乱一点再理几遍，留最好的。没有随机数，同样的单排出来一样。
    */
   const tour = (pts, sec, ok = () => true) => {
     const n = pts.length, all = pts.map((_, i) => i); if (n < 3) return all.sort((a, b) => km(pts[a], HUB) - km(pts[b], HUB));
-    const good = all.filter(ok), use = good.length > 1 ? good : all, s = use.reduce((a, b) => (km(pts[b], HUB) < km(pts[a], HUB) ? b : a)), e = use.filter(i => i !== s).reduce((a, b) => (km(pts[b], pts[s]) > km(pts[a], pts[s]) ? b : a));
+    const [s, e] = heads(pts, ok);
     const a = XY(pts[s]), b = XY(pts[e]), d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, along = pts.map(p => { const q = XY(p); return ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / d; });
     const D = new Float64Array(n * n); for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) D[i * n + j] = i === j ? 0 : (sec(i, j) + sec(j, i)) / 2 + BACK * Math.abs(along[i] - along[j]);
     const c = (i, j) => D[i * n + j], cost = q => { let t = 0; for (let i = 1; i < n; i++) t += c(q[i - 1], q[i]); return t; };
@@ -44,5 +51,5 @@ const NBTour = (() => {
     let gap = 0; order.map((i, at) => [(pts[i].x - start.x) * cos * dx + (pts[i].y - start.y) * dy, at]).sort((a, b) => a[0] - b[0]).forEach(([, at], r) => { gap += (at - r) ** 2; });
     return { totalDistance: Math.round(m), totalDurationSeconds: Math.round(t), avgJumpDist: Math.round(avg), maxJumpDist: Math.round(Math.max(0, ...hop)), longReturns: hop.filter(d => d > Math.max(avg * 3, 500)).length, spatialContinuity: +(avg > 0 ? Math.max(0, 1 - sd / avg) : 1).toFixed(3), directionMonotonicity: +(n > 1 ? 1 - (6 * gap) / (n * (n * n - 1)) : 1).toFixed(3) };
   };
-  return { tour, lineUp, spent, measure };
+  return { tour, ends, lineUp, spent, measure };
 })();

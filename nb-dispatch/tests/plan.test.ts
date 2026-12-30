@@ -25,7 +25,6 @@ describe('自动排线：分区', () => {
   it('没有分区图也分得出来；整条给一个人不分', () => {
     const pts = inZone('33014-3', 0, 60); expect(Math.min(...A.split(pts, 2, undefined, C.inRing).counts)).toBeGreaterThan(20); expect(A.split(pts, 1, undefined, C.inRing).counts).toEqual([60]);
   });
-  it('起点在近仓库那头', () => { const [a, b] = A.ends(inZone('33019-2', 0, 40).concat(inZone('33019-2', 1, 40))), d = (p: number[]) => Math.hypot((p[0] - 45.3845) * 111.2, (p[1] + 75.60588) * 78.3); expect(d(a)).toBeLessThan(d(b)); });
 });
 
 describe('自动排线：哪些单先不排', () => {
@@ -38,8 +37,10 @@ describe('自动排线：哪些单先不排', () => {
     const os = line('33014-3'), south = Math.min(...os.map(o => o.coord!.y)), x = os[0].coord!.x, wrong = { x, y: south - 0.1 };
     expect(why(add(os, wrong), R['33014']).at(-1)).toBe('far');
     expect(why(add(add(os, wrong), { x: x + 0.0001, y: wrong.y }), R['33014']).slice(-2)).toEqual(['far', 'far']); // 两单标在同一个错地方，也都要挑出来
-    expect(why(add(os, wrong, { postalCode: 'K9Z 1A1' }), R['33014']).at(-1)).toBe(''); // 同邮编的不够 4 单，没得比
+    expect(why(add(add(os, wrong), { x: x + 0.004, y: wrong.y + 0.002 }), R['33014']).slice(-2)).toEqual(['far', 'far']); // 隔着几百米也一样
+    expect(why(add(os, wrong, { postalCode: 'K9Z 1A1' }), R['33014']).at(-1)).toBe('far'); expect(why(add(os, wrong, { postalCode: '' }), R['33014']).at(-1)).toBe('far'); // 同邮编的不够 4 单、没写邮编，就和全线的比
   });
+  it('2026-12-30 那晚 33014 的飞单：落在北边 33029，离最近的单 4 公里，要挑出来', () => { const os = line('33014-3', 150); for (const postalCode of ['K2J 1A1', 'K2G 1A1', '']) expect(why(add(os, { x: -75.767, y: 45.324 }, { postalCode }), R['33014']).filter(Boolean), postalCode).toEqual(['far']); });
   it('离这条线 30 公里以上，不用比邮编', () => { const os = line('33014-3'); expect(why(add(os, { x: -75.0, y: 45.3 }, { postalCode: 'K0A 1A1' }), R['33014']).at(-1)).toBe('far'); });
   it('150 公里以外的是定位到外地去了；单子太少看不出线在哪，就只说位置像是错的', () => {
     const os = line('33014-3'), paris = { x: 2.35, y: 48.85 }; expect(why(add(os, { x: -73.6, y: 45.5 }), R['33014']).at(-1)).toBe('away'); expect(why(add(os, paris), R['33014']).filter(Boolean)).toEqual(['away']); expect(why(add(os.slice(0, 8), paris), R['33014']).at(-1)).toBe('far');
@@ -49,6 +50,7 @@ describe('自动排线：哪些单先不排', () => {
 
 describe('自动排线：画框', () => {
   it('每条线每种分法：框里没有别的区的单，盖不住的不到 2%', () => {
+    seed = 1434595528; // 随机点固定，前面加减测试不影响这里
     for (const key of Object.keys(T)) {
       const k = T[key].length, pts = T[key].flatMap((_, z) => inZone(key, z, Math.floor(300 / k))), s = A.split(pts, k, T[key], C.inRing);
       const c = { lng: (Math.min(...pts.map(p => p.x)) + Math.max(...pts.map(p => p.x))) / 2, lat: (Math.min(...pts.map(p => p.y)) + Math.max(...pts.map(p => p.y))) / 2 };
