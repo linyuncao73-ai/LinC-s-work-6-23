@@ -216,8 +216,9 @@ describe('默认谁跑哪条线', () => {
     expect(['33014-3-2', '33014-4-2', '33014-5-4'].map(k => PLACEHOLDER_MAPPING[k])).toEqual(['90004', '90004', '90004']);
     expect(Object.values(PLACEHOLDER_MAPPING)).not.toContain('6725');
   });
-  it('17 全给 Alain，26-3 是 Grim', () => {
-    expect(PLACEHOLDER_MAPPING['33017-2-2']).toBe('90004'); expect(PLACEHOLDER_MAPPING['33026-3-3']).toBe('12412');
+  it('照 Lin 2026-12-30 的老默认表：17 是 Nada 和 Alain（Yousouf 没有 NB 号），20 西边 Chris、东边 Alawi，30 分 4 段；26-3 是 Grim', () => {
+    const who = (line: string) => Array.from({ length: DEFAULT_SPLIT_COUNTS[line] }, (_, i) => PLACEHOLDER_MAPPING[`${line}-${DEFAULT_SPLIT_COUNTS[line]}-${i + 1}`]);
+    expect(who('33017')).toEqual(['12572', '90004']); expect(who('33020')).toEqual(['90003', '90002']); expect(who('33030')).toEqual(['6752', '5847', '90004', '2218']); expect(who('33015')).toEqual(['12699', '13456']); expect(PLACEHOLDER_MAPPING['33026-3-3']).toBe('12412');
   });
 });
 

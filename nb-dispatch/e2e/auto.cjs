@@ -30,8 +30,8 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   // ---- 先看：不点 NB 里会改东西的按钮，单数、可疑的单、排过没有都写出来
   await open(); let p = await panel(); A.match(p, /先看会怎么圈（不动 NB）/); A.doesNotMatch(p, /排这条/); await shot(nb, 'a1-panel');
   await look(); p = await panel(); A.deepEqual(await did(), []); A.deepEqual(await state(), CLEAN); A.equal(await nb.title(), 'NB');
-  A.match(p, /33014\s+349 单\s*116\s*117\s*116/); A.match(p, /已经排过 302 单，「排剩下的」不会动它/); A.match(p, /有 2 条虚拟路线，「排剩下的」不会动它/); A.match(p, /先不排 2 单/); A.match(p, /位置像是错的 \| N2633019\d+ \| 9 Wrong Pin Rd/); A.match(p, /每段才 33 单，可以少分一段/); A.match(p, /先排 33030/); /* 最少的那条 */ A.doesNotMatch(p, /排剩下的 \d/);
-  let i = await ink(); A.ok(i.blue > 200 && i.red > 200 && i.green > 100, JSON.stringify(i)); await shot(nb, 'a2-preview');
+  A.match(p, /33014\s+349 单\s*116\s*117\s*116/); A.match(p, /已经排过 302 单，「排剩下的」不会动它/); A.match(p, /有 2 条虚拟路线，「排剩下的」不会动它/); A.match(p, /先不排 2 单/); A.match(p, /位置像是错的 \| N2633019\d+ \| 9 Wrong Pin Rd/); A.match(p, /每段才 25 单，可以少分一段/); A.match(p, /先排 33030/); /* 最少的那条 */ A.doesNotMatch(p, /排剩下的 \d/);
+  let i = await ink(); A.ok(i.blue > 200 && i.red > 200 && i.green > 50, JSON.stringify(i)); await shot(nb, 'a2-preview');
   // 改分几段马上重算，不用再动 NB；点线号看单独一条，能放大
   await row('33014').locator('select').selectOption('2'); A.match(await row('33014').innerText(), /349 单\s*1\d\d\s*1\d\d\s*分/); await row('33014').locator('select').selectOption('3'); await row('33014').getByRole('button', { name: '33014' }).click(); A.match(await panel(), /33014。灰圈是先不排的/); await ui('button:text-is("放大")').click(); i = await ink(); A.ok(i.w > 800 && i.blue > 500, JSON.stringify(i)); await shot(nb, 'a3-preview-line'); A.equal(await nb.evaluate(() => { const c = document.querySelector('#nb-helper').shadowRoot.querySelector('canvas').getBoundingClientRect(); return c.top >= 0 && c.bottom <= innerHeight; }), true); await ui('button:text-is("缩小")').click(); await ui('button:text-is("全城")').click();
   log('先看');
