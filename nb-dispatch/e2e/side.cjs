@@ -67,7 +67,9 @@ const kept = (no, ends, more = [], auto = AT) => ends.map((b, i) => ({ k: `${no.
   // 书签正在勾一段给人派，它又开始了：停手，勾的先留着，不去点「清空」
   await nb.evaluate(() => { const d = new DataTransfer(); d.setData('text/plain', 'NB派单\tTHIRD202612231200\n33018\t1-143\t90002\tAlawi'); document.querySelector('#nb-helper').shadowRoot.querySelector('[aria-label="粘贴派单表"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); });
   for (const on of [false, true]) { // 刚点了「查看路线」；整条已经勾上，书签还没来得及改成那一段
-    await nb.evaluate(() => { clicks.length = 0; }); await ui('button:text-is("选中")').click(); let got = null; for (let i = 0; i < 300 && !(got = await nb.evaluate(on => { if (!(on ? nb.s.checked.length : clicks.includes('查看路线'))) return null; const r = [!!__nbHelper.state.busy, nb.s.checked.length]; window.NB = { job: { log: [], done: false } }; clicks.length = 0; return r; }, on)); i++) await ctx.clock.runFor(50); A.deepEqual(got, [true, on ? 302 : 0]); // 看到的那一下就让它开始，分两次读，机器忙时会错过
+    // 在页面里盯着，一看到就让 Claude 开始；从外面查，机器忙时会错过
+    await nb.evaluate(on => { clicks.length = 0; window.caught = null; const t = setInterval(() => { if (!(on ? nb.s.checked.length : clicks.includes('查看路线'))) return; clearInterval(t); window.caught = [!!__nbHelper.state.busy, nb.s.checked.length]; window.NB = { job: { log: [], done: false } }; clicks.length = 0; }, 10); }, on);
+    await ui('button:text-is("选中")').click(); for (let i = 0; i < 300 && !(await nb.evaluate(() => caught)); i++) await ctx.clock.runFor(50); A.deepEqual(await nb.evaluate(() => caught), [true, on ? 302 : 0]);
     await settled(); await ctx.clock.runFor(1500);
     A.match(await panel(), /等它停了再点$/); A.deepEqual((await did()).filter(c => c !== '查看路线'), []); await nb.evaluate(() => { NB.job.done = true; nb.s.session = false; nb.s.checked = []; }); await ctx.clock.runFor(1500);
   }
