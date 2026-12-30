@@ -11,7 +11,7 @@
  * 只在「司机」面板看得到，那边也要刷新才是新的。dropNow：不等刷新，一派出去就从列表里消失。s.hide 这几条线没有线头（NB 上面的「隐藏已全部规划」「过滤路线号」）。
  * s.sync：页面最上面那一条（syncing 先给看旧的、正在同步；conflict 有更新，因为勾着单没换；error 没同步上），点「刷新」就没了。s.cover：整页盖着「正在加载路线…」。s.sub 空着：批次正在换，渥太华那份还没来。
  * older：12/29 以前的 NB。单子展开才加载，两边切到哪边才有哪边，司机分批出来，刷新没有结束的信号，用上结果就算排单状态。
- * 选批次的窗口关掉后还留在页面里，列着别的批次。s.dup：下一次「确认派单」报 Duplicate entry，一单没派，窗口还开着。
+ * 选批次的窗口关掉后还留在页面里，列着别的批次。s.dup：下一次「确认派单」报 Duplicate entry，一单没派，窗口还开着。s.wrong：派成了别人。
  * 派司机：先记上派给了谁，等单子和司机重新读完才弹「已分配给」、关窗口。这个人已经有规划号，就再弹一个「确认派单」问一遍（s.twin）。
  * auto：另外仿造排单、地图选点、区域框选、清除排单、虚拟路线，给试用书签用。地图是假的，只有位置换算是真的（和真 Google 地图对过，差不到 1 像素）。
  * 页面上另有两张小地图，认错了就圈歪。 还有单没分进区时「确认并入库」是灰的。
@@ -137,7 +137,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false,
     setTimeout(() => { zs.flat().forEach(i => { stored.add(i); l.off.delete(i); }); if (s.mute !== 'quiet') { x.page = new Set(stored); if (!s.late) x.map = new Map(zs.flat().map((i, k) => [i, k])); } x.v++; }, 1000); window.applied = [...(window.applied || []), [l.no, ...zs.map(z => z.length)]]; if (s.mute !== 'quiet') s.draw.locked = true; lock(n); x.v++; };
   const transfer = () => { const ids = s.all ? [...plans].filter(([, z]) => z === plans.get(s.picks[0])).map(([i]) => i) : s.picks; if (!s.refuse) give(ids, s.toSel || s.to.trim()); if (!s.stay) s.picks = []; s.dialog = ''; if (!s.lazy && !s.refuse) { sync(); openDrivers(); } };
   /** 派出去：先记上派给了谁，等单子、司机重新读完，才弹「已分配给」、关窗口。没派成窗口留着 */
-  const assign = () => { s.giving = true; const id = s.sel || s.who.trim(); setTimeout(() => { if (s.dup) { s.dup = s.giving = false; return say("派单失败: Duplicate entry 'RP' for key 'uk_plan'"); } give(s.give, id); fill(); x.v++; setTimeout(() => { x.panel = people(real); s.giving = s.session = s.route = false; if (s.draw) s.draw.locked = false; s.dialog = s.who = s.sel = ''; x.v++; say(`已分配给 ${nameFor(id)}`); }, 600); }, 300); };
+  const assign = () => { s.giving = true; const id = s.sel || s.who.trim(); setTimeout(() => { if (s.dup) { s.dup = s.giving = false; return say("派单失败: Duplicate entry 'RP' for key 'uk_plan'"); } give(s.give, s.wrong || id); fill(); x.v++; setTimeout(() => { x.panel = people(real); s.giving = s.session = s.route = false; if (s.draw) s.draw.locked = false; s.dialog = s.who = s.sel = ''; x.v++; say(`已分配给 ${nameFor(id)}`); }, 600); }, 300); };
   const tab = (name, f) => h('div', { onClick: f, style: s.tab === name ? 'font-weight:bold' : '' }, name);
   const ticksRow = () => h('div', [`已选: ${s.checked.length} `, s.checked.length || !older ? b('清空', () => { s.checked = []; }) : null, b('刷新', refresh, s.loading)]);
   const assignBtn = () => h(older ? 'button' : 'div', { class: 'bottom-bar__assign-btn', onClick: () => { window.clicks.push('分配司机'); const any = all.flatMap(l => l.list).map(o => o.id); if (older && !s.checked.length) s.checked = any; s.give = older ? s.checked : (s.checked.length ? s.checked : any).filter(i => x.page.has(i) && !drivers.has(i)); if (!s.give.length) return say('请先勾选已入库的订单'); s.dialog = '派单'; s.who = s.sel = ''; s.rows = []; } }, ' 分配司机 ');

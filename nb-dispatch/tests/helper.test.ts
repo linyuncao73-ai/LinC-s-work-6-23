@@ -162,7 +162,7 @@ describe('连着网站时，派单表一变就并进面板', () => {
 describe('书签本身', () => {
   // 成品是去掉空格的，查规矩看拼好的原样
   const code = bookmarkSource(), out = bookmarkCode();
-  it('拼好的代码没有语法错，占位都填上了', () => { for (const c of [code, out]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|LINE|ZONE|LINK|WHO|POINT|AUTO|SIDE)/); } });
+  it('拼好的代码没有语法错，占位都填上了', () => { for (const c of [code, out]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|LINE|ZONE|LINK|WHO|POINT|AUTO|SIDE|GIVE)/); } });
   it('成品只是去掉了空格：要紧的字都在，比原样小', () => { for (const w of ['NB 排线助手', '转几单给别人', '全选', '取消全选', news.v]) expect(out).toContain(w); expect(out.length).toBeLessThan(code.length); expect(out).not.toContain('\n'); });
   it('放进链接再取出来一字不差', () => {
     const href = bookmarkHref(); expect(href.startsWith('javascript:')).toBe(true); expect(decodeURIComponent(href.slice('javascript:'.length))).toBe(out); expect(href.length).toBeLessThan(260_000); // Chrome 的上限是 2 MB，这里只防着无意中变得太大
@@ -200,13 +200,13 @@ it('有新版时书签面板上说一句：文件里的字不长，号是整数'
 describe('试用书签', () => {
   const code = bookmarkSource(true), normal = bookmarkSource();
   it('拼得起来，占位都填上了；放进链接再取出来一字不差', () => {
-    for (const c of [code, bookmarkCode(true)]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|LINE|ZONE|LINK|WHO|POINT|AUTO|SIDE)/); expect(c).toContain(TRIAL_VERSION); }
+    for (const c of [code, bookmarkCode(true)]) { expect(() => new Function(c)).not.toThrow(); expect(c).not.toMatch(/__[A-Z_]+__|\/\*(MOVE|LINE|ZONE|LINK|WHO|POINT|AUTO|SIDE|GIVE)/); expect(c).toContain(TRIAL_VERSION); }
     expect(decodeURIComponent(bookmarkHref(true).slice('javascript:'.length))).toBe(bookmarkCode(true));
   });
-  it('普通书签里没有自动排线；试用的也不派司机、不点「重置」', () => {
-    for (const w of ['自动排线', '^清除排单', 'NBSide', 'yowT', 'Claude', '/*SIDE']) expect(normal, w).not.toContain(w);
+  it('普通书签里没有自动排线、照表派司机；试用的也不点「重置」「转单」，「确认派单」只有照表派那一处点', () => {
+    for (const w of ['自动排线', '照表派司机', 'gv.', '/*GIVE*/', '^清除排单', 'NBSide', 'yowT', 'Claude', '/*SIDE']) expect(normal, w).not.toContain(w);
     expect(code).not.toContain('/*SIDE');
-    expect(code).not.toMatch(/(press|btns?)\('(分配司机|确认派单|重置|确定重置)'/);
+    expect(code).not.toMatch(/(press|btns?)\('(重置|确定重置|转单)'/); expect(code.match(/btns?\('确认派单'/g)).toHaveLength(1); expect(normal).not.toMatch(/btns?\('(分配司机|确认派单)'/);
   });
   it('复制出来的表网站照收', () => { expect(otherBookmark(C.totalsText('THIRD202612231200', [], TRIAL_VERSION))).toBe(false); });
 });

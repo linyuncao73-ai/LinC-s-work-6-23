@@ -1,7 +1,7 @@
   /* ---- 自动排线（试用）。只在试用书签里，拼进 page.js 的闭包，用它的函数和 st ----
    * 先看：每条线展开，算好分区，画一张图。不改 NB 里的东西。
    * 再排：排单（起终点自己定，固定用深度优先，Lin 2026-12-25 定）→ 照算好的圈区 → 改名 → 确认并入库 → 读回来核对。第一条圈好先停住，人看过地图才存。
-   * 不碰已经有司机的线。已经排过的线先问，人点了才清掉重排。不派司机。
+   * 不碰已经有司机的线。已经排过的线先问，人点了才清掉重排。派司机在 give.js。
    * 存之前单数、号段、区名有一样对不上就不存。单子的位置和地址只留在内存里，关掉页面就没了。 */
   const FAR = /^330(45|50|55)$/;
   const au = { sub: '', view: {}, rows: {}, keep: new Set(), show: '', big: false, ok: false, ask: null, sum: '', log: [], report: '', map: null, wiped: false, other: !!window.__nbHelper };
@@ -260,7 +260,7 @@
     if (au.ask) return el('section', { className: 'ask' }, el('h3', {}, T(`${au.ask.no} 圈好了，还没存`, `${au.ask.no} is drawn, not saved yet`)), el('p', {}, T('拖一拖 NB 的地图看：每一区是不是连成一片，1、2、3 的位置对不对。不满意可以在 NB 里自己改圈，改好再点「存」。', 'Move the NB map around. Is each zone one piece, and are 1, 2, 3 in the right places? You can change the zones in NB yourself, then save.')),
       au.ask.bad && el('p', { className: 'warn' }, T(`还不能存：${au.ask.bad}`, `Cannot save yet: ${au.ask.bad}`)), el('div', { className: 'bar' }, el('button', { className: 'main', onclick: () => { au.ask.say = 'yes'; } }, T('圈对了，存进 NB', 'Looks right, save')), el('button', { onclick: () => { au.ask.say = 'no'; } }, T('不对，不存', 'Wrong, do not save'))));
     const n = Object.keys(au.view).length, ready = !st.busy && st.totals.length > 0, rest = todo(), small = st.totals.filter(l => rest.includes(l.no) && kOf(l.no) > 1).sort((a, b) => a.total - b.total)[0]?.no || rest[0];
-    return [sideNote(), el('section', {}, el('h3', {}, T('自动排线', 'Auto schedule'), el('span', { className: 'dim' }, T('试用，不派司机', 'trial, never assigns drivers'))),
+    return [sideNote(), el('section', {}, el('h3', {}, T('自动排线', 'Auto schedule'), el('span', { className: 'dim' }, T('试用', 'trial'))),
       !n && el('p', { className: 'dim' }, T('先看一遍：把每条线打开，算好怎么圈，画给你看，不到一分钟。看过没问题再排。', 'Look first: it opens each line, works out the zones and draws them for you. Under a minute. Schedule only after you have checked.')),
       n > 0 && !au.ok && rest.length > 0 && el('p', { className: 'dim' }, T('先排一条单少的。圈好会停下来等你看，你点了「存」才存。想先排别的，点那一行的「排这条」。', 'Start with one small line. It stops after drawing and saves only when you say so. To start with another line, press "Schedule" on that row.')),
       el('div', { className: 'bar' }, el('button', { className: n ? '' : 'main', disabled: !ready, onclick: () => preview(st.totals.map(l => l.no)) }, n ? T('重新看一遍', 'Look again') : T('先看会怎么圈（不动 NB）', 'Show me the zones first (changes nothing)')),

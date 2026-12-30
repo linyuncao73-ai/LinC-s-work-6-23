@@ -30,7 +30,7 @@
   };
   /** q.put：'' 窗口还没开，look 正在填，ok 填好了，no 没填上、自己填，bad 勾着的单不对、别派。q.why 写着为什么 */
   const putDriver = async () => {
-    const q = st.job, g = goal(); if (!g || st.busy || q.put) return; q.put = 'look';
+    const q = st.job, g = goal(); if (!g || /*GIVE*/st.busy || q.put) return; q.put = 'look';
     const win = () => [...document.querySelectorAll('.el-dialog')].find(d => vis(d) && (g.move ? isTo(d) : /确认派单/.test(d.innerText))), here = () => q === st.job && win();
     const end = (put, why = '') => { Object.assign(q, { put, why }); if (q === st.job && !st.busy) draw(); };
     let d; while (!(d = win()) && Date.now() < q.till && q === st.job) await S(120); if (!d || q !== st.job) { q.put = ''; return; }

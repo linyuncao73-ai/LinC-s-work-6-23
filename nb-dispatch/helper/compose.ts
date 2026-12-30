@@ -8,7 +8,7 @@ import news from '../src/data/bookmark.json';
 import lines from '../src/data/lines.json';
 import { DEFAULT_SPLIT_COUNTS } from '../src/types';
 
-const FILES = ['core.js', 'plan.js', 'page.js', 'move.js', 'line.js', 'zone.js', 'link.js', 'who.js', 'point.js', 'style.css', 'side.js', 'auto.js', 'auto.css'], at = (f: string) => fileURLToPath(new URL(f, import.meta.url));
+const FILES = ['core.js', 'plan.js', 'page.js', 'move.js', 'line.js', 'zone.js', 'link.js', 'who.js', 'point.js', 'style.css', 'side.js', 'auto.js', 'give.js', 'auto.css'], at = (f: string) => fileURLToPath(new URL(f, import.meta.url));
 /** 改了这些文件，本地预览要重新拼 */
 export const BOOKMARK_FILES = [...FILES.map(f => at(`./${f}`)), at('../src/data/bookmark.json'), at('../src/data/lines.json')];
 
@@ -19,10 +19,10 @@ const ENDS = Object.fromEntries(Object.entries(lines).map(([k, v]) => [k, [...v.
 
 /** 还没去空格的整段程序，单测拿它查规矩、算指纹 */
 export function bookmarkSource(trial = false): string {
-  const [core, plan, page, move, line, zone, link, who, point, css, side, auto, autoCss] = FILES.map(f => readFileSync(at(`./${f}`), 'utf8').replace(/\r/g, '')), min = (t: string) => t.replace(/\s*\n\s*/g, '');
+  const [core, plan, page, move, line, zone, link, who, point, css, side, auto, give, autoCss] = FILES.map(f => readFileSync(at(`./${f}`), 'utf8').replace(/\r/g, '')), min = (t: string) => t.replace(/\s*\n\s*/g, '');
   /** page.js 里留给试用书签的位置。普通书签里全是空的，一个字都不多 */
   const only: Record<string, string> = {
-    '  /*AUTO*/\n': `${auto}\n`, '/*AUTO_BOX*/': 'autoBox(), ',
+    '  /*AUTO*/\n': `${auto}\n${give}\n`, '/*AUTO_BOX*/': 'part(autoBox), part(giveBox), ', '/*GIVE*/': '!gv.on && ',
     '/*SIDE_STEP*/': '.then(() => { if (st.busy && running()) throw new Error(WAIT()); })', '/*SIDE_HOLD*/': 'await S(0); ', '/*SIDE_SAW*/': ' noted(z.no);', '/*SIDE_WAIT*/': 'await afterClaude(); ', '/*SIDE_LINE*/': ' fromClaude(st.lines[no]);', '/*SIDE_STOP*/': ' if (running()) throw e;', '/*SIDE_LEFT*/': ' && !running()', '/*SIDE_PLAN*/': ' + NBSide.planText(v)',
   };
   const fill: Record<string, string> = {
