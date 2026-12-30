@@ -254,8 +254,8 @@ describe('排的是哪天的班', () => {
 
 describe('地名', () => {
   it('只在有现成分区图时用区名，不借别的分法的', () => {
-    expect(buildFromTotals({ '33014': { total: 100, k: 2 } }, day).map(r => r.routeLocation)).toEqual(['Barrhaven', 'Barrhaven']);
-    expect(buildFromTotals({ '33030': { total: 100, k: 3 } }, day).map(r => r.routeLocation)).toEqual(['Bayshore', 'Nepean W', 'Britannia']);
+    expect(buildFromTotals({ '33014': { total: 100, k: 6 } }, day).map(r => r.routeLocation)).toEqual(Array(6).fill('Barrhaven'));
+    expect(buildFromTotals({ '33030': { total: 100, k: 3 } }, day).map(r => r.routeLocation)).toEqual(['Bayshore', 'Britannia', 'Westboro']);
     for (const r of ROUTES) expect(buildFromTotals({ [r]: { total: 100, k: DEFAULT_SPLIT_COUNTS[r] } }, day).every(x => x.routeLocation), r).toBe(true);
   });
 });

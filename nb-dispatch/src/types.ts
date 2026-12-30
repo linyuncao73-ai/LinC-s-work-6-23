@@ -180,9 +180,9 @@ export const ZONE_NAMES: Record<string, string> = {
 
   // 33022
   '33022-1': 'Gatineau W',
-  '33022-2': 'Gatineau E',
+  '33022-2': 'Gatineau SW',
   '33022-3': 'Gatineau M',
-  '33022-4': 'Angers',
+  '33022-4': 'Gatineau E',
 
   // 33024
   '33024': 'Gloucester',
@@ -240,6 +240,33 @@ export const ZONE_NAMES: Record<string, string> = {
   '33055-2': 'Perth',
   '33055-3': 'R-G',
   '33055-4': 'M-M-R-E',
+
+  // 按邮编的新分区（2026-12-30）：平常那种分法名字照旧，这里是其余分法
+  '33014-2-1': 'Barrhaven E', '33014-2-2': 'Barrhaven W',
+  '33014-5-1': 'Barrhaven M', '33014-5-2': 'Barrhaven E', '33014-5-3': 'Barrhaven SW', '33014-5-4': 'Stonebridge', '33014-5-5': 'Barrhaven NW',
+  '33017-4-1': 'Orleans W', '33017-4-2': 'Chapel Hill', '33017-4-3': 'Orleans N', '33017-4-4': 'Orleans M',
+  '33018-3-1': 'Orleans E', '33018-3-2': 'Orleans M', '33018-3-3': 'Orleans E M',
+  '33018-4-1': 'Orleans E S', '33018-4-2': 'Orleans E M', '33018-4-3': 'Orleans M', '33018-4-4': 'Orleans E N',
+  '33018-5-1': 'Orleans E S', '33018-5-2': 'Orleans E M', '33018-5-3': 'Orleans E NE', '33018-5-4': 'Orleans M', '33018-5-5': 'Orleans E N',
+  '33019-4-1': 'Hull', '33019-4-2': 'Plateau', '33019-4-3': 'Chelsea', '33019-4-4': 'Hull M',
+  '33020-3-1': 'Aylmer W', '33020-3-2': 'Aylmer N', '33020-3-3': 'Aylmer E',
+  '33020-4-1': 'Aylmer W', '33020-4-2': 'Aylmer S', '33020-4-3': 'Aylmer N', '33020-4-4': 'Aylmer E',
+  '33022-2-1': 'Gatineau W', '33022-2-2': 'Gatineau E',
+  '33022-3-1': 'Gatineau W', '33022-3-2': 'Gatineau M', '33022-3-3': 'Gatineau E',
+  '33022-4-1': 'Gatineau W', '33022-4-2': 'Gatineau SW', '33022-4-3': 'Gatineau M', '33022-4-4': 'Gatineau E',
+  '33022-5-1': 'Gatineau W', '33022-5-2': 'Gatineau SW', '33022-5-3': 'Gatineau M', '33022-5-4': 'Gatineau ME', '33022-5-5': 'Gatineau E',
+  '33024-3-1': 'Alta Vista E', '33024-3-2': 'Alta Vista W', '33024-3-3': 'Gloucester',
+  '33024-4-1': 'Alta Vista E', '33024-4-2': 'Alta Vista W', '33024-4-3': 'Gloucester S', '33024-4-4': 'Gloucester N',
+  '33025-3-1': 'Vanier E', '33025-3-2': 'Rockcliffe', '33025-3-3': 'Vanier N',
+  '33025-4-1': 'Vanier S', '33025-4-2': 'Vanier E', '33025-4-3': 'Vanier M', '33025-4-4': 'Rockcliffe',
+  '33026-2-1': 'Glebe+CT', '33026-2-2': 'DT+Sandyhill',
+  '33026-4-1': 'Sandyhill', '33026-4-2': 'DT+CT', '33026-4-3': 'Glebe+CT', '33026-4-4': 'Downtown M',
+  '33029-2-1': 'Nepean N', '33029-2-2': 'Nepean S',
+  '33029-4-1': 'Nepean N', '33029-4-2': 'Nepean E', '33029-4-3': 'Nepean M', '33029-4-4': 'Nepean S',
+  '33030-2-1': 'Bayshore', '33030-2-2': 'Westboro',
+  '33030-3-1': 'Bayshore', '33030-3-2': 'Britannia', '33030-3-3': 'Westboro',
+  '33034-2-1': 'Hunt Club N', '33034-2-2': 'Findlay+Riverside S',
+  '33034-4-1': 'Findlay', '33034-4-2': 'Hunt Club', '33034-4-3': 'Hunt Club M', '33034-4-4': 'Riverside South',
 };
 
 /**

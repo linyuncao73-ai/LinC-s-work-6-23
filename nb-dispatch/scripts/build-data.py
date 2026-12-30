@@ -1,4 +1,5 @@
-"""把 geojson 模板和邮编库转成网站用的数据。用法: build-data.py <geojson目录> <CA_full.txt>"""
+"""【旧图用的，2026-12-30 起别再跑：会盖掉 scripts/fsa/ 按邮编算的】
+把 geojson 模板和邮编库转成网站用的数据。用法: build-data.py <geojson目录> <CA_full.txt>"""
 import json, glob, sys, os
 src, postal = sys.argv[1], sys.argv[2]
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')

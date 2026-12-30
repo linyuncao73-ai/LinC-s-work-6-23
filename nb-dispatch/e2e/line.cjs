@@ -80,7 +80,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
     // ---- 测试单、定位到法国的先去掉勾；位置像是错的留着，让人看。勾回来、去掉都行。没勾的不圈进区，存完说还有几单没排
     async ctx => {
       const x = await night(ctx, 'odd'); await x.press('33019'); A.match(await x.card(), /有 2 单先没勾，写在面板上/); A.equal((await x.st()).n, 171); let h = await x.here(); A.match(h, /3 单要看一眼，排不排点一下/); for (const w of [/测试单，没勾 N\S+ \| TEST ORDER[^\n]*\s+照排/, /定位到外地去了，没勾 N\S+ \| 7 Rue de Paris[^\n]*\s+照排/, /位置像是错的 N\S+ \| 9 Wrong Pin Rd[^\n]*\s+不排/]) A.match(h, w); A.match(h, /没勾的不会排进去。最后告诉 Lin 是哪几单/); await x.shot('1');
-      const row = t => x.ui('.here .out', { hasText: t }).locator('button'); await row('Wrong Pin').click(); await x.run(400); A.equal((await x.st()).n, 170); await row('TEST').click(); await x.run(400); A.equal((await x.st()).n, 171); A.match(await x.here(), /测试单 N[^]*位置像是错的，没勾/); await row('TEST').click(); await row('Wrong Pin').click(); await x.run(400); await x.shot('2');
+      const row = t => x.ui('.here .out', { hasText: t }).locator('button'); await row('Wrong Pin').click(); await x.run(400); A.equal((await x.st()).n, 170); await row('TEST').click(); await x.run(400); A.equal((await x.st()).n, 171); h = await x.here(); A.match(h, /测试单 N/); A.match(h, /位置像是错的，没勾 N/); await row('TEST').click(); await row('Wrong Pin').click(); await x.run(400); await x.shot('2');
       await x.solve(); await x.press('圈好 2 个区'); A.match(await x.card(), /圈好了 2 个区/); await x.store(); await x.run(1200); await x.tap('结束排单并清空'); await x.tap('确定清空'); await x.run(3000); A.match((await x.lines())['33019'], /^1-\d\d \d+-171 !还有 2 单没排$/); A.match(await x.panel(), /33019\s*173 单，2 段/); await x.nb.close(); log('可疑地址');
     },
     // ---- 圈歪一次：收掉再来，成了。一直歪：收掉，说清楚，照图自己圈，也能让书签再试

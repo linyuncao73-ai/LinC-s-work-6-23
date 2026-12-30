@@ -32,7 +32,7 @@ describe('自动排线：哪些单先不排', () => {
   type O = { id: string; coord: P | null; address: string; postalCode: string };
   const line = (key: string, n = 25): O[] => T[key].flatMap((_, z) => inZone(key, z, n)).map((coord, i) => ({ id: `n${i}`, coord, address: `${i} Main St`, postalCode: 'K2J 1A1' }));
   const why = (os: O[], rings?: [number, number][][]): string[] => A.odd(os, rings, C.inRing), add = (os: O[], coord: P | null, o: Partial<O> = {}) => [...os, { id: 'x', coord, address: '9 Main St', postalCode: 'K2J 1A1', ...o }];
-  it('这条线范围里的单一单都不挑，邮编散得再开也一样', () => { for (const key of Object.keys(T)) expect(why(line(key), R[key.slice(0, 5)]).filter(Boolean), key).toEqual([]); });
+  it('这条线范围里的单一单都不挑，邮编散得再开也一样', () => { for (const key of Object.keys(T).filter(k => !k.startsWith('33015-')/* 旧分区有一块按邮编归了 14、29、34 */)) expect(why(line(key), R[key.slice(0, 5)]).filter(Boolean), key).toEqual([]); });
   it('测试单、没坐标的单', () => { const os = line('33014-3'); expect(why(add(os, os[0].coord, { address: 'TEST address' }), R['33014']).at(-1)).toBe('test'); expect(why(add(os, null), R['33014']).at(-1)).toBe('none'); });
   it('离同邮编的单 3 公里以上、又在线外面，才算位置不对', () => {
     const os = line('33014-3'), south = Math.min(...os.map(o => o.coord!.y)), x = os[0].coord!.x, wrong = { x, y: south - 0.1 };
