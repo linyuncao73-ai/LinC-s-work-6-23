@@ -1,7 +1,7 @@
   /* ---- 排单的次序：把 NB「深度优先」那张结果，换成书签按区排好的（tour.js）。拼进 page.js 的闭包 ----
    * NB 的五种算法都在它自己的计算线程里跑，算完把次序交回页面。这里只在交回来的时候换掉「深度优先」那一份的次序：单子一单不多一单不少，里程、时间用 NB 问来的路况重算。
    * 别的四张不动。应用、圈区、存，还是人在 NB 里点。对不上、没有路况、人关了开关，就一个字不改，用 NB 原来的。 ---- */
-  /** 换过的那条线。less 每个司机送自己那段加起来，比 NB 原来的少开百分之几 */
+  /** 换过的那条线，k 当时分几段。less 每个司机送自己那段加起来，比 NB 原来的少开百分之几 */
   let swapped = null; const ORDER_ALG = 'dfs';
   /** 这批单是哪条线的。混着几条线的不管 */
   const lineOfIds = ids => [...new Set([here.no, ...st.totals.map(l => l.no)])].find(no => { if (!no) return false; const has1 = new Set((route(no)?.orders || []).map(o => o.id)); return ids.every(i => has1.has(i)); });
@@ -16,7 +16,7 @@
     const sec = (i, j) => (dur[i * N + j] > 0 ? dur[i * N + j] : dis[i * N + j] / 9); pts.forEach((p, i) => { if (!zone[i]) zone[i] = zone[sure.reduce((a, b) => (sec(i, b) < sec(i, a) ? b : a))]; });
     const order = NBTour.lineUp(pts, sec, zone, k, i => !odd[i]); if (order.length !== n || new Set(order).size !== n) return null;
     const at = new Map(ids.map((id, i) => [id, i])), was = theirs.map(id => at.get(id)), a = NBTour.spent(order, zone, sec), b = NBTour.spent(was, zone, sec); if (was.length !== n || was.includes(undefined) || !(a > 0) || a > b * 1.1) return null;
-    return { no, less: Math.round((1 - a / b) * 100), ids: order.map(i => ids[i]), xy: new Float64Array(order.flatMap(i => [pts[i].x, pts[i].y])).buffer, m: NBTour.measure(order, pts, start, end, dis, dur) };
+    return { no, k, less: Math.round((1 - a / b) * 100), ids: order.map(i => ids[i]), xy: new Float64Array(order.flatMap(i => [pts[i].x, pts[i].y])).buffer, m: NBTour.measure(order, pts, start, end, dis, dur) };
   };
   /** 要交给计算线程的数一交出去这边就没了，先抄一份 */
   const jobOf = m => {
@@ -32,12 +32,12 @@
     const P = window.Worker?.prototype; if (!P) return; const raw = P.postMessage.raw || P.postMessage;
     P.postMessage = Object.assign(function (m) {
       try {
-        const job = jobOf(m), own = this.onmessage?.own || this.onmessage; if (job && typeof own === 'function') {
+        if (/^CALCULATE_/.test(m?.type) && !m.payload?.regionPlan) swapped = null; const job = jobOf(m), own = this.onmessage?.own || this.onmessage; if (job && typeof own === 'function') {
           const back = e => {
             let d = e.data; const p = d?.payload;
             if (d?.requestId === job.id && (d.type === 'PATH_RESULT' || (d.type === 'ALGORITHM_RESULT' && p?.algorithm === ORDER_ALG))) try {
               swapped = null; const r = better(job, p.sortedOrderIds || []);
-              if (r) { swapped = { no: r.no, less: r.less }; d = { ...d, payload: { ...p, coordsBuffer: r.xy, sortedOrderIds: r.ids, ...(d.type === 'PATH_RESULT' ? { totalDistance: r.m.totalDistance, totalDurationSeconds: r.m.totalDurationSeconds } : { metrics: r.m }) } }; }
+              if (r) { swapped = { no: r.no, k: r.k, less: r.less }; d = { ...d, payload: { ...p, coordsBuffer: r.xy, sortedOrderIds: r.ids, ...(d.type === 'PATH_RESULT' ? { totalDistance: r.m.totalDistance, totalDurationSeconds: r.m.totalDurationSeconds } : { metrics: r.m }) } }; }
             } catch { swapped = null; }
             if (d?.requestId === job.id && /^(ALL_RESULTS_DONE|PATH_RESULT|ERROR)$/.test(d.type) && this.onmessage === back) this.onmessage = own;
             return own.call(this, d === e.data ? e : { data: d });
@@ -50,5 +50,6 @@
   };
   /** 面板第 2 步下面那一句 */
   const orderNote = (no, now) => el('div', { className: 'dim' },
+    swapped?.no === no && swapped.k !== kOf(no) && now === 3 ? el('p', { className: 'warn' }, T(`次序是照分 ${swapped.k} 段排的，段数改过了，再点一次 NB 的「排单」`, `The order was made for ${swapped.k} zone${swapped.k === 1 ? '' : 's'}. You changed the number, so press 「排单」 in NB again`)) :
     swapped?.no === no && !here.plain && now > 1 ? T(`次序是书签排的：每个区从离仓库近的一头开始，到对角结束${swapped.less > 0 ? `，路上比 NB 原来的少开 ${swapped.less}%` : ''}。`, `The bookmark set the order: each zone starts at the end near the warehouse and finishes at the far corner${swapped.less > 0 ? `, ${swapped.less}% less driving than NB's own` : ''}.`) : null,
     now < 3 && el('label', {}, el('input', { type: 'checkbox', checked: !here.plain, onchange: e => { here.plain = !e.target.checked; draw(); } }), T(' 用书签排的次序（换到「深度优先」那张上）', ' Use the bookmark\'s order (put on the 「深度优先」 card)')));

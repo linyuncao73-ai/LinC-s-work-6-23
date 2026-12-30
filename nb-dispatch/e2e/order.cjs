@@ -39,6 +39,11 @@ const LINES = [{ no: '33014', counts: [150, 149, 148], unscheduled: 999 }, { no:
     }
     A.ok(mine < theirs * 0.95, `没变短 ${mine} ${theirs}`); await x.tap('确认并入库'); await x.tap('确认并入库'); await nb.waitForTimeout(2500); A.deepEqual(await nb.evaluate(() => nb.map()), b.ids); log(`圈区、存完次序不变，三个区加起来 ${theirs.toFixed(0)} → ${mine.toFixed(0)} 公里`);
 
+  }, late = async () => {
+    // 排完才改分几段：提醒再排一次。路况缺得多：用 NB 自己的，标签也收掉
+    const x = await night(); await x.press('33019'); await x.solve(); await x.use(); await x.nb.waitForTimeout(500); A.doesNotMatch(await x.here(), /段数改过了/); await x.ui('.here select').selectOption('3'); await x.nb.waitForTimeout(500); A.match(await x.here(), /次序是照分 2 段排的，段数改过了，再点一次 NB 的「排单」/);
+    await x.solve(); await x.nb.waitForTimeout(500); A.match(await x.ring(), /书签排的次序/); await x.use(); await x.nb.waitForTimeout(500); A.doesNotMatch(await x.here(), /段数改过了/); A.match(await x.here(), /次序是书签排的/);
+    await x.nb.evaluate(() => { const raw = crew.postMessage; crew.postMessage = function (m, t) { new Float32Array(m.payload.distancesBuffer).fill(NaN); return raw.call(this, m, t); }; }); const o = await x.solve(); A.equal(dfs(o).ids.length, 173); await x.nb.waitForTimeout(500); A.equal(await x.ring(), '点这里'); await x.nb.close(); log('改段数会提醒，路况缺得多就不换');
   }, odd1 = async () => {
     // 一单地址错的照样排进去，不当头尾；路网忙、多区域、混着两条线、只算一小块：都不动
     const y = await night(); await y.press('33019'); const odd = dfs(await y.solve()); A.equal(odd.ids.length, 173); const wrong = await y.nb.evaluate(() => nb.all.find(l => l.no === '33019').list.find(o => /Wrong Pin/.test(o.address)).id); A.ok(odd.ids.includes(wrong) && odd.ids[0] !== wrong && odd.ids[172] !== wrong); A.match(await y.ring(), /书签排的次序/);
@@ -49,6 +54,6 @@ const LINES = [{ no: '33014', counts: [150, 149, 148], unscheduled: 999 }, { no:
   }, again = async () => {
     // 再点一次书签不会包两层
     const z = await night(); await z.nb.evaluate(() => { __nbHelper.version = ''; }); await z.put(); await z.press('33025'); const one = dfs(await z.solve()); A.equal(new Set(one.ids).size, 121); A.equal(await z.nb.evaluate(() => !!Worker.prototype.postMessage.raw.raw), false); log('重装不包两层，一个人跑整条的也行');
-  }; await Promise.all([main(), odd1(), again()]);
+  }; await Promise.all([main(), late(), odd1(), again()]);
   A.deepEqual(errs, []); await br.close(); server.close(); log('全过');
 })().catch(e => { console.error(e); process.exit(1); });
