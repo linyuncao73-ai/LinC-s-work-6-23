@@ -301,7 +301,7 @@ export const DRIVER_PANEL_ORDER: string[] = [
   '13955', // Barkhad
   '5750',  // Tyus
   '12412', // Grim — part-time
-  '14214', // Belkacemi (MO) — part-time
+  '14214', // MO（NB 里显示的名字，原来写 Belkacemi） — part-time
 ];
 
 export interface DriverRegistryEntry {
@@ -325,7 +325,7 @@ export interface DriverRegistry {
 /** 中介在 NB 里的主号，名下司机是主号后面加三位。还不知道哪个司机时先记主号，消息里写 TBD */
 export const NB_TEAMS: Record<string, string> = { Kaneza: '90001', Alawi: '90002', Chris: '90003', Alain: '90004', Parfait: '90017' };
 
-/** UniUni 司机号 → NB 司机号，按「YOW NB 司机号总表」（2026-12-24）对的，名册里手填的优先 */
+/** UniUni 司机号 → NB 司机号，按「YOW NB 司机号总表」（2026-12-30）对的，名册里手填的优先 */
 export const NB_IDS: Record<string, string> = {
   '6752': '90007', '5528': '90008', '14214': '90010', '2566': '90011', '19492': '90012', '13955': '90015', '12699': '90016',
   '18843': '90018', '5267': '90019', '13952': '90020', '3978': '90021', '5847': '90022', '18844': '90023', '12412': '90024',
@@ -411,7 +411,7 @@ function buildInitialRegistry(): DriverRegistry {
     '13955': { name: 'Barkhad', group: 'Company' },
     '5750': { name: 'Tyus', group: 'Company' },
     '12412': { name: 'Grim', group: 'Company' },
-    '14214': { name: 'Belkacemi', group: 'Company' },
+    '14214': { name: 'MO', group: 'Company' },
     // 中介主号
     ...Object.fromEntries(Object.entries(NB_TEAMS).map(([group, id]) => [id, { name: group, group }])),
   // 下面是中介司机的 UniUni 号。NB 里用不到，留着是为了认出中介报错了号

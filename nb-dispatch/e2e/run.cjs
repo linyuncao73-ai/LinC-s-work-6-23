@@ -80,7 +80,7 @@ const LINES = [
   A.equal(await who('33014-2NB'), '90004'); // 原来 Nabil 的那段默认给 Alain
   const pick = async (zone, id) => { const s = site.getByLabel(`${zone} 谁跑`, { exact: true }); await s.selectOption(id); return s.evaluate(e => e.selectedOptions[0].text); };
   A.match(await pick('33014-2NB', '6725'), /Nabil 没有 NB 号/); // 手动选没有号的人，要看得出来
-  A.match(await pick('33014-2NB', '14214'), /Belkacemi 90010/);
+  A.match(await pick('33014-2NB', '14214'), /MO 90010/);
   log('排好司机');
 
   // ---- NB 排单页：照着复制
@@ -159,7 +159,7 @@ const LINES = [
   A.match(p, /读好 6 条，1 条有问题/); A.match(p, /33014\s*349 单，已派 233 单[\s\S]*1-116 90008[\s\S]*117-233 90010\s*234-349\n/); A.match(p, /33018\s*302 单，已派 302 单[\s\S]*144-302 90017003/); A.equal(p.match(/号码不连续/g).length, 1);
   await click('复制号段表'); const after = await clip(); A.match(after, /33014-1NB\t1-116\t116\t90008/); A.match(after, /33014-3NB\t234-349\t116\t\t/); A.match(after, /33018-2NB\t144-302\t159\t90017003\t/); A.match(after, /33020\t-\t71-136\t66\t90003\t/);
   await paste('#nb-table', after); t = await text(site); await shot(site, '12-checked', { fullPage: true }); A.doesNotMatch(t, /书签是旧的/);
-  A.match(t, /NB 里派对了 4 段，派错 1 段/); // Ben、Belkacemi、Adam、Parfait 的人（网站还是 TBD，照 NB 补上）对；20-2 派成了 Chris 的主号
+  A.match(t, /NB 里派对了 4 段，派错 1 段/); // Ben、MO、Adam、Parfait 的人（网站还是 TBD，照 NB 补上）对；20-2 派成了 Chris 的主号
   await site.getByRole('navigation', { name: '每条线' }).getByRole('button', { name: /33018/ }).click(); t = await text(site); A.match(t, /33018 做完了/);
   await site.getByRole('navigation', { name: '每条线' }).getByRole('button', { name: /33020/ }).click(); t = await text(site); A.match(t, /在 NB 里派的是 90003，这里是 90002007 Bilal/);
   log('派完核对');

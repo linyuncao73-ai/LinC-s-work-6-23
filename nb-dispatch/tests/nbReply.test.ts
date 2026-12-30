@@ -111,6 +111,6 @@ describe('套用到表上', () => {
   });
   it('报个人司机的 NB 号，换成名册里的那个人', () => {
     const out = applyFeedbackOps(board, read('14-2 90010').ops, reg).routes;
-    expect(out.find(r => r.routeNum === '33014-3-2')).toMatchObject({ driverId: '14214', driverName: 'Belkacemi', driverGroup: 'Company' });
+    expect(out.find(r => r.routeNum === '33014-3-2')).toMatchObject({ driverId: '14214', driverName: 'MO', driverGroup: 'Company' });
   });
 });
