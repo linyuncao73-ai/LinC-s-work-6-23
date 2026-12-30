@@ -83,7 +83,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
     A.equal(await x.st(() => nb.s.tab), '区域'); await paste(1, '33014 的 30-50，从 90005 给 90003'); await x.run(4000); A.deepEqual(await boxes(), ['90005', '33014 30-50', '90003']);
     // 点进格子，名单里就有人，不用切到「司机」；下面写明他有哪几号
     A.equal(await x.st(() => nb.s.tab), '区域'); A.deepEqual(await x.nb.evaluate(() => { const r = document.querySelector('#nb-helper').shadowRoot, i = r.querySelector('.mv input'); return [i.list?.id, [...r.querySelectorAll('datalist option')].map(o => `${o.value} ${o.label}`)]; }), ['nbh-who', ['90005 Test One，33014 1-116', '90002 Demo Two，33018 1-143', '90007 Demo Seven，33020 1-70']]);
-    A.match(await x.panel(), /Test One 90005：33014 1-116，共 116 单。90003 在这个批次里还没有单，转的时候看清名字/); await x.shot('7-paste'); await x.ui('.mv input').nth(1).press('Enter'); await x.wait(); A.deepEqual(await x.picks(), await x.ids('33014', 30, 50)); await x.press('取消勾选');
+    A.match(await x.panel(), /Test One 90005：33014 1-116，共 116 单。转给 Test Xpress I[^ ]* 90003/); await x.shot('7-paste'); await x.ui('.mv input').nth(1).press('Enter'); await x.wait(); A.deepEqual(await x.picks(), await x.ids('33014', 30, 50)); await x.press('取消勾选');
     // 光标在格子里，真的按 Ctrl + V
     await x.nb.evaluate(() => navigator.clipboard.writeText('90002 7-8 90007')); await x.ui('.mv input').nth(1).click(); await x.nb.keyboard.press('Control+V'); await x.run(1500); A.deepEqual(await boxes(), ['90002', '7-8', '90007']); await x.nb.keyboard.press('Enter'); await x.wait(); A.deepEqual(await x.picks(), await x.ids('33018', 7, 8)); await x.press('取消勾选');
     // 名字只对上一个人才算；两个 Demo 就让他写清楚

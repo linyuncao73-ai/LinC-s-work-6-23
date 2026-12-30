@@ -123,8 +123,8 @@ const LINES = [
   await site.getByLabel('中介回复').last().fill('[9:33 p.m., 2026-12-23] Alawi: 18-1 90002001 Adam\n20-1 90002007 Bilal\n18-2 90002003 Danny\n19-9 ok'); await site.getByRole('button', { name: '读一下' }).click(); t = await text(site); await shot(site, '09-reply');
   A.match(t, /19-9 ok 没报司机号/); A.match(t, /这条线现在是 Parfait 的/); A.match(t, /2 个新司机号，记进名册：90002001 Adam、90002007 Bilal/);
   await site.getByRole('button', { name: '用这 2 条' }).click(); await site.waitForTimeout(100); A.deepEqual([await who('33018-1NB'), await who('33020-1NB'), await who('33018-2NB')], ['90002001', '90002007', '90017']);
-  // 发过之后改了：提醒重发，自动写明换掉旧的
-  await nav('3 发群').click(); A.match(await text(site), /上次复制之后又改了，要重发/); await site.getByRole('button', { name: '复制更正版' }).click(); A.match(await clip(), /Please use this version, it replaces the earlier one/); A.match(await clip(), /90002001 - Adam @/);
+  // 对方报了司机，只变了「谁跑」：不叫人重发。日期改了：提醒重发，自动写明换掉旧的
+  await nav('3 发群').click(); A.doesNotMatch(await text(site), /上次复制之后又改了，要重发/); const shift = site.getByLabel('哪天的班'); await shift.fill('12/25/2026'); A.match(await text(site), /上次复制之后又改了，要重发/); await site.getByRole('button', { name: '复制更正版' }).click(); A.match(await clip(), /Please use this version, it replaces the earlier one/); A.match(await clip(), /90002001 - Adam @/); await shift.fill('12/24/2026');
   log('发群和回复');
 
   // ---- 派单表带去 NB：书签勾好一段，人点「分配司机」「确认派单」

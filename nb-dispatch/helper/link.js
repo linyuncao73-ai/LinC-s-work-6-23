@@ -57,9 +57,11 @@
     if (!on) { flush(); draw(); }
   });
   /** 每 2.5 秒：打个招呼，没送到的再送。单量连着两次一样才带：NB 刚刷新时会先冒出半截的数 */
+  /** 司机名单：NB 打开时自己读好的，拿来给网站，不用翻 Excel。只经过这里，不存；换过才再送 */
+  let named = ''; const sendPeople = () => { const l = staff(); if (!l.length) return; const text = C.peopleText(l, VER); if (text !== named) { named = text; send('people', text); } };
   const beat = () => {
     const on = linked(), sum = st.totals.length && !st.busy ? C.totalsText(st.batch, st.totals, VER) : ''; if (sum) { if (sum === link.was) link.sum = sum; link.was = sum; }
-    link.miss++; for (const w of new Set(on ? [link.peer] : [link.peer, link.win, window.opener])) if (w !== window) post(w, hello('hi')); if (on) flush(); if (link.shown !== linked()) draw();
+    link.miss++; for (const w of new Set(on ? [link.peer] : [link.peer, link.win, window.opener])) if (w !== window) post(w, hello('hi')); if (on) { if (!st.busy) sendPeople(); flush(); } if (link.shown !== linked()) draw();
   };
   /** 开着就切过去，没开就打开。认名字：浏览器只让这样切到别的标签页。再点一次还没连上，就让它重新打开网站 */
   const showSite = () => {

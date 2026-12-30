@@ -43,7 +43,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
       store: async () => { await h.tap('确认并入库'); await h.tap('确认并入库', 0); await x.run(4500); },
       line: async (no, k) => { await h.press(no); await h.solve(); await h.zone(no); await h.press(`改好 ${k} 个区的名字`); await h.store(); },
       /** 点「选中」以后照人的样子派出去：点「分配司机」，号和人自己填好，看一眼再点「确认派单」 */
-      assign: async (id, k) => { await x.run(500); A.equal(await h.ring(), '分配司机'); await h.tap('分配司机', 0); await x.run(2500); A.equal(await nb.evaluate(() => nb.s.sel), id); A.match(await h.panel(), new RegExp(`✓ 填好了：${id} [^。]+。\\s*窗口里写着 ${k} 单，就点「确认派单」`)); A.equal(await h.ring(), '确认派单'); await h.tap('确认派单'); await x.run(3000); A.equal(await h.ring(), ''); },
+      assign: async (id, k) => { await x.run(500); A.equal(await h.ring(), '分配司机'); await h.tap('分配司机', 0); await x.run(2500); A.equal(await nb.evaluate(() => nb.s.sel), id); A.match(await h.panel(), new RegExp(`✓ 填好了：${id} [^。]+。\\s*窗口里写着 ${k} 单，就点「确认派单」`)); A.equal(await h.ring(), '确认派单'); await h.tap('确认派单'); await x.run(4000); /* 2.5 秒看一次结果，0.4 秒换一次圈，再加 NB 自己的时间 */ A.equal(await h.ring(), ''); },
     }; return h;
   };
 

@@ -319,6 +319,8 @@ export function partitionRegistry(registry: DriverRegistry): { permanent: Driver
 /** 没有口令时传上云的名册：中介司机的真名换成「Alawi Team」，NB 全名去掉。云端没加密就谁都能读 */
 export const withoutNames = (registry: DriverRegistry): DriverRegistry => Object.fromEntries(Object.entries(registry).map(([id, { nbName: _, ...d }]) =>
   [id, AGENCIES.includes(d.group) && NB_TEAMS[d.group] !== id ? { ...d, name: `${d.group} Team` } : d]));
+/** 表里中介子账号的真名也一样，不带口令就不上云 */
+export const rowsWithoutNames = (routes: RouteData[]): RouteData[] => routes.map(r => (NB_TEAMS[r.driverGroup ?? ''] && r.driverId !== NB_TEAMS[r.driverGroup!] ? { ...r, driverName: `${r.driverGroup} Team`, driver: `${r.driverGroup} Team` } : r));
 /** 云端来的名册盖到本机的上面：本机知道真名的，不被「Alawi Team」冲掉 */
 export const keepNames = (incoming: DriverRegistry, local: DriverRegistry): DriverRegistry => Object.fromEntries(Object.entries(incoming).map(([id, d]) => {
   const mine = local[id];

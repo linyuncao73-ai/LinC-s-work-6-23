@@ -5,6 +5,12 @@
    * 真 NB 上点过的只有「全选」一整段（2026-12-27）。单独勾一单、只转一部分，照 NB 的程序对过（2026-12-29），没在真 NB 上点过。 ---- */
   const panelList = () => findPart('DriverPanel')?.props.driversBySubBatch || [];
   const nameOf = id => String(panelList().find(d => String(d.driverNum) === id)?.name || '').replace(/[\u200b-\u2060]/g, '').trim();
+  /** NB「分配司机」窗口手里的整张名单，窗口没开也在。找不到就过 10 秒再找，不老翻 NB 的页面 */
+  let crew = { from: null, list: [], at: 0 }; const staff = () => {
+    if (!crew.from && Date.now() - crew.at < 10000) return []; const from = findPart('AssignDriverDialog')?.props.drivers || null;
+    if (from !== crew.from || (from && from.length !== crew.n) || !from) crew = { from: from?.length ? from : null, n: from?.length, list: C.peopleOf(from), at: Date.now() }; return crew.list;
+  };
+  const fullName = id => nameOf(id) || staff().find(d => d.id === id)?.name || '';
   /** 页面和想的不一样，不是人填错了：面板上多一个「复制出错细节」 */
   const strange = (zh, e) => Object.assign(new Error(T(zh, e)), { strange: true });
   /** 一块东西长什么样：只有标签和样式名，没有字 */
@@ -82,7 +88,7 @@
     need(!ticks().length, T(`NB 的「司机」里已经勾着 ${ticks().length} 单，先取消掉再点`, `${ticks().length} orders are already ticked in the 「司机」 panel. Untick them first`));
     const job = { main: id, plan: hit.plan, all: hit.all, ids: [] };
     try { await tickIn(await openPlan(id, hit.plan), hit.all, hit.want); } catch (e) { await unpick(job).catch(() => {}); throw e; }
-    st.sent = 0; st.job = { ...job, g: { id, to, no: hit.no, n: hit.want.length, w: range(hit) + (hit.nums.length > 4 ? T(' 里', ' (part)') : ''), name: nameOf(to), ids: hit.want.map(keyOf), rest: hit.all.filter(o => !hit.want.includes(o)).map(keyOf), ...more } };
+    st.sent = 0; st.job = { ...job, g: { id, to, no: hit.no, n: hit.want.length, w: range(hit) + (hit.nums.length > 4 ? T(' 里', ' (part)') : ''), name: fullName(to), ids: hit.want.map(keyOf), rest: hit.all.filter(o => !hit.want.includes(o)).map(keyOf), ...more } };
   };
 
   /** 点了转单窗口的「确定」，NB 会再问一遍「确认转单」：几单、从谁转给谁（2026-12-29 起）。在这个窗口里点「确定」才真的转 */
@@ -134,8 +140,8 @@
   /** 「司机」面板上有渥太华单的人 */
   const people = () => panelList().map(d => ({ id: String(d.driverNum), name: nameOf(String(d.driverNum)), parts: C.spanOf([d], String(d.driverNum)) })).filter(p => p.parts.length);
   const ownText = p => `${p.parts.slice(0, 4).map(q => `${q.no} ${q.lo}-${q.hi}`).join(T('、', ', '))}${p.parts.length > 4 ? '…' : ''}`, howMany = p => p.parts.reduce((a, q) => a + q.n, 0);
-  /** 填的是 NB 号就用号；是名字，就在「司机」面板里找，只有一个人对得上才算 */
-  const idOf = text => { const t = text.normalize('NFKC').trim(); if (/^\d{5}(\d{3})?$/.test(t)) return t; const hit = t.length > 1 ? people().filter(p => p.name.toLowerCase().includes(t.toLowerCase())) : []; return hit.length === 1 ? hit[0].id : ''; };
+  /** 填的是 NB 号就用号；是名字，就在「司机」面板里找，转给谁还在整张名单里找（中介报的子账号多半还没有单）。只有一个人对得上才算 */
+  const idOf = (text, all) => { const t = text.normalize('NFKC').trim(); if (/^\d{5}(\d{3})?$/.test(t)) return t; const hit = t.length > 1 ? (all && staff().length ? staff() : people()).filter(p => p.name.toLowerCase().includes(t.toLowerCase())) : []; return hit.length === 1 ? hit[0].id : ''; };
   const wantText = w => [w.no, w.all ? T('全部', 'all') : (w.spans || []).map(([a, b]) => (a === b ? a : `${a}-${b}`)).join(T('、', ', '))].filter(Boolean).join(' ');
   /** 断成好几截的，只写头尾 */
   const range = ({ nums }) => (nums.length > 4 ? `${nums[0].split('-')[0]}-${nums[nums.length - 1].split('-').pop()}` : nums.join(T('、', ', ')));
@@ -145,10 +151,10 @@
     for (const k of ['id', 'span', 'to']) { const p = C.parseMove(m[k]); if (p) { for (const q of ['id', 'span', 'to']) if (p[q] || q === k) m[q] = p[q]; break; } }
     try {
       need(!popup(), T('NB 里有弹窗开着，先处理完', 'NB has a dialog open. Finish it first'));
-      const NAME = { id: T('从谁', 'From'), to: T('转给谁', 'To') }, who = k => (m[k] = need(idOf(m[k]), T(`「${NAME[k]}」写他的 NB 号，5 位或 8 位。名字要写到只剩一个人对得上`, `In "${NAME[k]}", enter the NB driver ID (5 or 8 digits), or enough of the name to match one driver`)));
+      const NAME = { id: T('从谁', 'From'), to: T('转给谁', 'To') }, who = k => (m[k] = need(idOf(m[k], k === 'to'), T(`「${NAME[k]}」写他的 NB 号，5 位或 8 位。名字要写到只剩一个人对得上`, `In "${NAME[k]}", enter the NB driver ID (5 or 8 digits), or enough of the name to match one driver`)));
       for (const k of ['id', 'to']) { need(m[k].trim(), T(`「${NAME[k]}」还没填`, `"${NAME[k]}" is empty`)); if (/^\d+$/.test(m[k].trim())) who(k); }
       const want = opt || need(C.parseWant(m.span), T('「哪几号」写成 30-50 这样，几段用逗号隔开。整条都转写「全部」', 'Write the numbers like 30-50. Use commas between ranges, or "all" for the whole route'));
-      need(idOf(m.id) !== idOf(m.to) || !idOf(m.id), T('两个号一样', 'Both IDs are the same'));
+      need(idOf(m.id) !== idOf(m.to, true) || !idOf(m.id), T('两个号一样', 'Both IDs are the same'));
       st.stop = false; st.busy = T('正在找这几单，先别动 NB', 'Finding these orders. Do not touch NB'); draw();
       const early = /^\d+$/.test(m.to.trim()) && m.to; if (early) await putId(early); await calm(); await closeSaved(); await release(); guard(); m.state = ''; m.ask = null; if (!opt) m.left = null;
       let r = null; await seek(idOf(m.id), () => { r = idOf(m.id) && C.chooseMove(panelList(), idOf(m.id), want); return r && r.ask !== 'none' && r.ask !== 'miss'; });
@@ -166,12 +172,12 @@
   const peek = async () => { if (st.busy || panelList().length) return fillWho(); try { guard(); } catch { return; } sideTab(/^司\s*机$/)?.click(); await until(() => panelList().length, 8000); await S(1500); fillWho(); };
   /** 填着的时候就写明：他有哪几号，转给的是谁 */
   const whoText = () => {
-    const ps = people(), id = idOf(st.mv.id), to = idOf(st.mv.to), a = ps.find(p => p.id === id); if (!ps.length) return '';
-    return [id && (a ? `${a.name} ${id}${T('：', ': ')}${ownText(a)}${T(`，共 ${howMany(a)} 单`, `, ${howMany(a)} orders`)}` : T(`${id} 名下没有渥太华的单`, `${id} has no Ottawa orders`)), to && (nameOf(to) ? T(`转给 ${nameOf(to)} ${to}`, `to ${nameOf(to)} ${to}`) : T(`${to} 在这个批次里还没有单，转的时候看清名字`, `${to} has no orders in this batch yet. Check the name when you transfer`))].filter(Boolean).join(T('。', '. '));
+    const ps = people(), id = idOf(st.mv.id), to = idOf(st.mv.to, true), a = ps.find(p => p.id === id); if (!ps.length) return '';
+    return [id && (a ? `${a.name} ${id}${T('：', ': ')}${ownText(a)}${T(`，共 ${howMany(a)} 单`, `, ${howMany(a)} orders`)}` : T(`${id} 名下没有渥太华的单`, `${id} has no Ottawa orders`)), to && (fullName(to) ? T(`转给 ${fullName(to)} ${to}`, `to ${fullName(to)} ${to}`) : T(`${to} 在这个批次里还没有单，转的时候看清名字`, `${to} has no orders in this batch yet. Check the name when you transfer`))].filter(Boolean).join(T('。', '. '));
   };
   const fillWho = () => {
     const l = root.querySelector('datalist'), h = root.querySelector('.who'); if (!l || !h) return; const ps = people(); h.textContent = whoText();
-    const list = ps.map(p => [p.id, `${p.name}${T('，', ', ')}${ownText(p)}`]), key = list.join('|'); if (l.dataset.key !== key) { l.dataset.key = key; l.replaceChildren(...list.map(([value, label]) => el('option', { value, label }))); }
+    const main = idOf(st.mv.id).slice(0, 5), list = [...ps.map(p => [p.id, `${p.name}${T('，', ', ')}${ownText(p)}`]), /* 从主账号转出去的，他家的子账号都列上 */ ...staff().filter(d => main && d.id.length === 8 && d.id.startsWith(main) && !ps.some(p => p.id === d.id)).map(d => [d.id, d.name])], key = list.join('|'); if (l.dataset.key !== key) { l.dataset.key = key; l.replaceChildren(...list.map(([value, label]) => el('option', { value, label }))); }
   };
   /** 勾好以后人要点的几步。派单表里的转单、转几单都用它 */
   const moveSteps = (g, name) => [

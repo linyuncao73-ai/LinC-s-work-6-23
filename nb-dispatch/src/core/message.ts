@@ -44,6 +44,15 @@ export function groupMessages(routes: RouteData[], reg: DriverRegistry, info: { 
   });
 }
 
+/** 中介报了司机以后，消息里只有「谁跑」变了：那是他自己报的，不用再发给他。线、号段、单数变了才要重发 */
+export const sameAsk = (a: string, b: string): boolean => {
+  const core = (s: string) => s.replace(/^• .*?(?=( @ [^(]*)?\(#)/gm, '• ').replace(/^Tomorrow's NB routes.*$/m, '');
+  return a === b || (!a.startsWith('*DISPATCH*') && core(a) === core(b));
+};
+/** 催他报还没报的那几段 */
+export const chaseText = (team: string, date: string, left: { zone: string; range: string; n: number }[]): string =>
+  [`*${team.toUpperCase()}* | ${date}`, '', 'Still waiting for a driver on:', ...left.map(x => `• #${x.zone}${x.range && ` [${x.range}]`} [${x.n}]`), '', 'Please send me the driver name and NB driver ID for each route, thanks'].join('\n');
+
 /** 发过之后又改了，重发时要写明换掉旧的 */
 export const REPLACES = 'Please use this version, it replaces the earlier one';
 export const asCorrection = (text: string) => text.replace('\n', `\n${REPLACES}\n`);

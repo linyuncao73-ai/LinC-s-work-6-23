@@ -1,9 +1,9 @@
 import { RouteData, DriverRegistry } from "../types";
 import { t as tr } from "../i18n";
-import { driverKey, isTeamMain, looksNb, teamOfNbId } from "../core/nb";
+import { driverKey, isTeamMain, looksNb, NB_TEAMS, teamOfNbId } from "../core/nb";
 
 /** partIdx 0 = the base row; n = the ".n" cut row of that base. */
-export interface FeedbackSegment { driverId: string; volume: number | null; partIdx: number; /** 回复里写的司机名字 */ name?: string }
+export interface FeedbackSegment { driverId: string; volume: number | null; partIdx: number; /** 回复里写的司机名字 */ name?: string; /** 他没写号，照名字在他家名单里找到的 */ found?: boolean }
 export interface FeedbackOp { routeNum: string; segments: FeedbackSegment[] }
 
 export interface CandidateRoute {
@@ -11,6 +11,8 @@ export interface CandidateRoute {
   orderVolume: number;
   driverId: string;
   driverGroup: string;
+  /** 这一段剪开给了几家时，都是哪几家 */
+  teams?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -19,7 +21,7 @@ export interface CandidateRoute {
 // for anything it can't read.
 // ---------------------------------------------------------------------------
 
-interface RawEntry { driverId: string; routeToken: string; volume: number | null; name?: string; /** 照抄我们格式时带的 [143]，只有一段拆给几个人时才用得上 */ weak?: number }
+interface RawEntry { driverId: string; routeToken: string; volume: number | null; name?: string; found?: boolean; /** 照抄我们格式时带的 [143]，只有一段拆给几个人时才用得上 */ weak?: number }
 
 /** "29-2.1" → { base: "29-2", segIdx: 1 }; "33020-2" → { base: "33020-2", segIdx: 0 } */
 function splitSegSuffix(token: string): { base: string; segIdx: number } {
@@ -112,7 +114,7 @@ const NB_ID = /(?<!\d)(900\d{2}(?:\d{3})?|30880)(?!\d)/g;
 const TAG = /(?<![\d-])(?:(33\d{3}-\d-\d)|(?:330)?(\d{2}\s?-\s?\d))(?:\s?\.\s?(\d{1,2}))?\s*(?:NB)?(?![\d-])/gi;
 const NOT_A_NAME = new Set('nb id ids am pm tbd no route routes line lines driver drivers name names number order orders item items parcel parcels pkg pkgs pcs sum total the for and is on to will do take takes with new please thanks thank ok okay yes hi hello good morning evening tomorrow today'.split(' '));
 
-interface NbLine { tags: string[]; people: { id: string; volume: number | null; name: string }[]; weak?: number }
+interface NbLine { tags: string[]; people: { id: string; volume: number | null; name: string; found?: boolean }[]; weak?: number }
 
 function volumeIn(text: string): number | null {
   const range = text.match(/(?<![\d-])(\d{1,3})\s*[-–~]\s*(\d{1,3})(?![\d-])/);
@@ -138,8 +140,21 @@ function readNbLine(raw: string): NbLine {
 export interface SkippedLine { line: string; why: string }
 export interface ParsedReply { ops: FeedbackOp[]; /** 像是在说派工但没用上的行，要人看一眼 */ skipped: SkippedLine[] }
 
-/** 整段回复逐行读。规则解析，不联网；读不懂的行不丢，放进 skipped */
-export function parseReply(text: string, candidates: CandidateRoute[]): ParsedReply {
+/** 一行里去掉线号、单数，剩下的像名字的字 */
+const saidName = (line: string) => nameIn(line.replace(/\[[^\]]*\]/g, ' ').replace(TAG, ' ').replace(/\d+\s*[a-z]*/gi, ' '));
+/** 他只写了名字：在这几家的子账号里找。每个词都要一模一样，正好一个人才算；不然就说清楚差在哪，让人去问 */
+function byName(said: string, teams: string[], reg: DriverRegistry): { id: string } | { why: string } {
+  const want = words(said), crew = Object.keys(reg).filter(id => teams.includes(teamOfNbId(id)) && !isTeamMain(id) && !/ Team$/.test(reg[id].name)).map(id => ({ id, name: reg[id].nbName || reg[id].name }));
+  const show = (l: typeof crew) => l.slice(0, 4).map(d => `${d.name} ${d.id}`).join(tr('、', ', '));
+  if (!want.length || !crew.length) return { why: '' };
+  const hit = crew.filter(d => { const w: string[] = words(d.name); return want.every(x => w.includes(x)); }); if (hit.length === 1) return { id: hit[0].id };
+  if (hit.length) return { why: tr(`没报号，叫这个名字的有 ${hit.length} 个：${show(hit)}。问清楚是哪个`, `No ID, and ${hit.length} drivers have this name: ${show(hit)}. Ask which one`) };
+  const near = crew.filter(d => sameName(said, d.name));
+  return { why: near.length ? tr(`没报号，名字最像的是 ${show(near)}。问清楚`, `No ID. The closest names are ${show(near)}. Ask to be sure`) : tr(`没报号，${teams.join('、')} 的名单里也没有这个名字`, `No ID, and this name is not on the ${teams.join(', ')} list`) };
+}
+
+/** 整段回复逐行读。规则解析，不联网；读不懂的行不丢，放进 skipped。给了名册，只写名字的也找得到号 */
+export function parseReply(text: string, candidates: CandidateRoute[], reg?: DriverRegistry): ParsedReply {
   const entries: (RawEntry & { line: string })[] = [], skipped: SkippedLine[] = [];
   // 线和号分两行写时先存着：先写线的，等下一行的号；先写号的，后面几行线都归它
   const held: { tags?: { list: string[]; line: string }; person?: { who: NbLine['people'][number]; line: string; used: boolean } } = {};
@@ -147,7 +162,7 @@ export function parseReply(text: string, candidates: CandidateRoute[]): ParsedRe
   const dropPerson = () => { if (held.person && !held.person.used) skipped.push({ line: held.person.line, why: NO_LINE }); held.person = undefined; };
   const NO_LINE = tr('没写是哪条线', 'No route given');
   const add = (tags: string[], people: NbLine['people'], line: string, weak?: number) => {
-    for (const routeToken of tags) for (const p of people) entries.push({ driverId: p.id, routeToken, volume: p.volume, line, ...(p.name ? { name: p.name } : {}), ...(weak ? { weak } : {}) });
+    for (const routeToken of tags) for (const p of people) entries.push({ driverId: p.id, routeToken, volume: p.volume, line, ...(p.name ? { name: p.name } : {}), ...(p.found ? { found: true } : {}), ...(weak ? { weak } : {}) });
   };
   for (const raw of text.split(/\r?\n/)) {
     const line = cleanLine(raw);
@@ -164,6 +179,14 @@ export function parseReply(text: string, candidates: CandidateRoute[]): ParsedRe
     if (old.length) { dropTags(); entries.push(...old.map(e => ({ ...e, line }))); continue; }
     // 表头、扫描号、合计、客套话
     if (/^\W*(sum|total|tomorrow|thanks|please|we are holding|hold)\b/i.test(line) || /^\D*\d{4}\D*$/.test(line) || (line.includes('|') && /\d\/\d/.test(line))) continue;
+    // 只写了名字：18-1 Adam，或者先写线、下一行写名字
+    const tags = x.tags.length ? x.tags : held.tags?.list ?? [], said = reg && !held.person && tags.length ? saidName(line) : '';
+    if (reg && said) {
+      const owners = [...new Set(tags.flatMap(t => { const c = candidates.find(c => c.routeNum === resolveRoute(splitSegSuffix(t).base, candidates)); return c ? c.teams ?? [c.driverGroup] : []; }))].filter(g => NB_TEAMS[g]);
+      const who = owners.length ? byName(said, owners, reg) : { why: '' };
+      if ('id' in who) { if (x.tags.length) dropTags(); held.tags = undefined; add(tags, [{ id: who.id, name: said, volume: volumeIn(line.replace(TAG, ' ')), found: true }], line, x.weak); continue; }
+      if (x.tags.length && who.why) { dropTags(); skipped.push({ line, why: who.why }); continue; }
+    }
     if (x.tags.length) {
       if (held.person) { add(x.tags, [held.person.who], line); held.person.used = true; }
       else { dropTags(); held.tags = { list: x.tags, line }; }
@@ -193,7 +216,7 @@ export function parseReply(text: string, candidates: CandidateRoute[]): ParsedRe
     ops.push({
       routeNum,
       segments: items.map((i, pos) => ({
-        driverId: i.e.driverId, volume: i.e.volume ?? (hasDuplicates ? i.e.weak ?? null : null), partIdx: hasDuplicates ? pos : i.segIdx, ...(i.e.name ? { name: i.e.name } : {}),
+        driverId: i.e.driverId, volume: i.e.volume ?? (hasDuplicates ? i.e.weak ?? null : null), partIdx: hasDuplicates ? pos : i.segIdx, ...(i.e.name ? { name: i.e.name } : {}), ...(i.e.found ? { found: true } : {}),
       })),
     });
   }

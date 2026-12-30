@@ -1,4 +1,4 @@
-import { RouteData, BatchInfo, DriverRegistry, EbinderData, withoutNames } from "../types";
+import { RouteData, BatchInfo, DriverRegistry, EbinderData, rowsWithoutNames, withoutNames } from "../types";
 import { encryptJson, decryptJson, isEncryptedPayload } from "./snapshotCrypto";
 
 // Filled in once the team's Supabase project details are provided.
@@ -49,7 +49,7 @@ function getConfig(): { url: string; key: string } {
 export async function saveSnapshot(data: DispatchSnapshot): Promise<void> {
   const { url, key } = getConfig();
   const passcode = getTeamPasscode();
-  const body = passcode ? await encryptJson(data, passcode) : { ...data, registry: withoutNames(data.registry) };
+  const body = passcode ? await encryptJson(data, passcode) : { ...data, registry: withoutNames(data.registry), routes: rowsWithoutNames(data.routes) };
   const res = await fetch(`${url}/rest/v1/dispatch_snapshots`, {
     method: 'POST',
     headers: {
@@ -119,7 +119,7 @@ export async function saveArchive(data: DispatchSnapshot, batchDate: string): Pr
   if (!id) return;
   const { url, key } = getConfig();
   const passcode = getTeamPasscode();
-  const body = passcode ? await encryptJson(data, passcode) : { ...data, registry: withoutNames(data.registry) };
+  const body = passcode ? await encryptJson(data, passcode) : { ...data, registry: withoutNames(data.registry), routes: rowsWithoutNames(data.routes) };
   const res = await fetch(`${url}/rest/v1/dispatch_snapshots`, {
     method: 'POST',
     headers: {

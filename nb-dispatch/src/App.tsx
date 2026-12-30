@@ -12,7 +12,7 @@ import { baseOf, buildFromTotals, buildLines, defaultK, driverFields, isChecked,
 import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, assignState, boardDiffs, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
 import { linkStep, liveSay, readNow, sameBatch, seenAfter, type Live, type NbNow, type Seen } from './core/nbLink';
 import { NB_URL, showNb, useNbLink, useSameBoard, type Ask, type Card, type Reply } from './link';
-import { parseNbRoster } from './core/roster';
+import { isNbPeople, nameRows, parseNbRoster, takePeople } from './core/roster';
 import { parseExcelFile } from './services/excelParser';
 import { RouteData, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, keepNames, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getDispatchDateString, findBatch, boardDay, boardCovers, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
 import { getStoredApiKey, setStoredApiKey } from './services/apiKey';
@@ -507,9 +507,9 @@ const FeedbackModal: React.FC<{
       // cut that the reply re-assigns (e.g. "5003303 15-1.1").
       const candidates = routes
         .filter(r => !r.routeNum.includes('.'))
-        .map(r => ({ routeNum: r.routeNum, orderVolume: r.orderVolume, driverId: r.driverId || '', driverGroup: r.driverGroup || '' }));
+        .map(r => ({ routeNum: r.routeNum, orderVolume: r.orderVolume, driverId: r.driverId || '', driverGroup: r.driverGroup || '', teams: routes.filter(x => x.routeNum === r.routeNum || x.routeNum.startsWith(`${r.routeNum}.`)).map(x => x.driverGroup || '') }));
       // 规则读：马上出结果，不联网。一条都没读出来、又填过 key 时才用 AI
-      const read = parseReply(text, candidates);
+      const read = parseReply(text, candidates, registry);
       let found = read.ops;
       if (!found.length && getStoredApiKey()) found = await (await import('./services/feedbackAi')).parseBrokerFeedback(text, candidates);
       if (!found.length) {
@@ -612,6 +612,7 @@ const FeedbackModal: React.FC<{
                               {was && <span className="text-slate-500"><s>{was}</s> →</span>}
                               <span className="font-black font-mono text-slate-900">{nbDriver(next.driverId!, next.driverGroup, registry).id || seg.driverId}</span>
                               <span className="font-bold text-slate-700">{known?.name ?? seg.name ?? ''}</span>
+                              {seg.found && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">{t(`回复只写了「${seg.name}」，照名字找到的`, `Reply only said "${seg.name}". Found by name`)}</span>}
                               <span className={`px-2 py-0.5 rounded-full text-[11px] font-black border ${known ? getAgencyColor(known.group) : 'bg-amber-100 text-amber-900 border-amber-300'}`}>{known ? known.group : t('新司机', 'new driver')}</span>
                               <span className="text-xs font-bold text-slate-600 ml-auto">{seg.volume !== null ? t(`${seg.volume} 单`, `${seg.volume} orders`) : op.segments.length > 1 ? t('剩下的', 'the rest') : t('整段', 'whole route')}</span>
                             </div>
@@ -740,8 +741,8 @@ const DriversView: React.FC<{
         </div>
       </div>
       <div className="px-8 py-4 border-b border-slate-100 bg-teal-50/50">
-        <label htmlFor="nb-roster" className="block text-sm font-bold text-slate-900">{t('粘贴「YOW NB 司机号总表」：中介报的号和名字就能自动核对', 'Paste the "YOW NB 司机号总表" sheet: broker IDs and names are then checked for you')}</label>
-        <p className="text-xs text-slate-600 mt-0.5">{t('在总表里全选（Ctrl + A）、复制，点下面的框，Ctrl + V。名字只存在这台电脑，点「上传名册」才给同事。', 'Select all in the sheet (Ctrl + A), copy, click the box below, Ctrl + V. Names stay on this computer until you press "Upload roster".')}</p>
+        <label htmlFor="nb-roster" className="block text-sm font-bold text-slate-900">{t('没连着 NB 时：粘贴「YOW NB 司机号总表」', 'Not linked to NB: paste the "YOW NB 司机号总表" sheet')}</label>
+        <p className="text-xs text-slate-600 mt-0.5">{t('连着 NB 时，司机名单和中介的子账号自己从 NB 读过来，不用贴。没连着就在总表里全选（Ctrl + A）、复制，点下面的框，Ctrl + V。名字只存在这台电脑，点「上传名册」才给同事。', 'When NB is linked, the driver list comes from NB by itself. If not, select all in the sheet (Ctrl + A), copy, click the box below, Ctrl + V. Names stay on this computer until you press "Upload roster".')}</p>
         <input id="nb-roster" value="" onChange={() => { /* 只收粘贴 */ }} onPaste={e => { e.preventDefault(); setImported(onImport(e.clipboardData.getData('text'))); }}
           placeholder={t('点这里，Ctrl + V', 'Click here, Ctrl + V')} className="mt-2 w-full max-w-md px-4 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:border-teal-600 focus:outline-none" />
         {imported && <p role="status" className="mt-2 text-sm font-bold text-teal-900">{imported}</p>}
@@ -1653,7 +1654,8 @@ const App: React.FC = () => {
       if (validGroups.has(d.group) && !REMOVED_DRIVER_IDS.includes(id) && !deleted.includes(id)) cleaned[id] = d;
     }
     // The cloud roster only holds approved drivers — keep local temp ones
-    setRegistry(prev => ({ ...keepNames(cleaned, prev), ...partitionRegistry(prev).temp }));
+    // 从 NB 读来的子账号云端没有，也留着
+    setRegistry(prev => ({ ...Object.fromEntries(Object.entries(prev).filter(([id, d]) => d.nbName && !deleted.includes(id))), ...keepNames(cleaned, prev), ...partitionRegistry(prev).temp }));
     setDeletedDriverIds(deleted);
   };
 
@@ -1813,7 +1815,7 @@ const App: React.FC = () => {
     // 本机多出来的人留着（比如刚贴过总表），那边删掉的去掉
     const reg = snap.registry ? withCodeDrivers({ ...registry, ...keepNames(snap.registry, registry) }, liveTombstones(snap.deletedDriverIds || [])) : registry;
     if (!snap.batchInfo || boardDay(snap.batchInfo) !== boardDay(batchInfo)) forgetProgress();
-    setRoutes(tidyRows(snap.routes, reg)); setNbReport(null); setNbOdd(null); setNbSeen(freshSeen);
+    setRoutes(nameRows(tidyRows(snap.routes, reg), reg)); setNbReport(null); setNbOdd(null); setNbSeen(freshSeen);
     if (snap.batchInfo) setBatchInfo(snap.batchInfo);
     setRegistry(reg);
     setEbinderData(snap.ebinderData ?? null);
@@ -2116,6 +2118,7 @@ const App: React.FC = () => {
     const seen = seenAfter(now, nbSeen, step.risky); if (JSON.stringify(seen) !== JSON.stringify(nbSeen)) setNbSeen(seen);
   };
   const onNbTable = (text: string, id: string): Reply => {
+    if (isNbPeople(text)) { const all = takePeople(text, registry, deletedDriverIds); if (all !== registry) { setRegistry(all); setRoutes(prev => nameRows(prev, all)); } return { say: '' }; }
     const batch = findBatch(text);
     if (!batch) return { say: t('认不出批次，网站没动', 'Batch not recognised. The site was not changed') };
     if (refused.current.has(id)) return { say: t('没换，网站上还是原来那张表', 'Not taken. The site kept its board') };
@@ -2519,7 +2522,7 @@ const App: React.FC = () => {
                       /* Regular Views with Data */
                       <>
                         {view === 'main' && <MainEditor routes={routes} registry={registry} offDriverIds={offDriverIdsFinal} onUpdate={onUpdateRoute} onAssign={handleAssign} onDeleteRow={onDeleteRoute} onAddRow={addEmptyRow} onOpenSplit={setSplittingRoute} onOpenReassign={setReassigningRoute} onOpenFeedback={() => setShowFeedbackModal(true)} />}
-                        {view === 'reports' && <MessagesView routes={routes} registry={registry} batchInfo={batchInfo} off={offDriverIdsFinal} contacts={teamContacts} color={getAgencyColor} onBatch={b => setBatchInfo(prev => ({ ...(b.date === undefined ? {} : { day: boardDay(prev) }), ...prev, ...b }))} />}
+                        {view === 'reports' && <MessagesView routes={routes} registry={registry} batchInfo={batchInfo} off={offDriverIdsFinal} contacts={teamContacts} color={getAgencyColor} onAssign={handleAssign} onReply={() => setShowFeedbackModal(true)} onNb={goNb} onBatch={b => setBatchInfo(prev => ({ ...(b.date === undefined ? {} : { day: boardDay(prev) }), ...prev, ...b }))} />}
                         {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setShowFeedbackModal(true)} onTable={handleNbTable} report={nbReport} planDiff={planDiff} onPlan={answerPlan} onSetK={handleSetK} linked={linked} live={twin && link === 'on' ? nbLive : null} onNb={goNb} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
                         {view === 'print' && <PrintView routes={routes} registry={registry} batchInfo={batchInfo} />}
                       </>
