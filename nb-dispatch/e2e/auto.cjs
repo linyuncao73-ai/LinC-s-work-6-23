@@ -43,7 +43,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   // 人在 NB 里改了圈：区名不对不给存，改好了，单数和算的不一样也照存
   await nb.evaluate(() => { const z = nb.s.draw.zones; z[0].name = '区域 1'; const ids = [...z[0].ids]; ids.slice(0, 30).forEach(x => { z[0].ids.delete(x); z[1].ids.add(x); }); }); await save(); await until(asking, '没再问'); A.match(await panel(), /还不能存：区名不对：区域 1、33019-2NB/);
   await nb.evaluate(() => { nb.s.draw.zones[0].name = '33019-1NB'; }); await save(); await until(idle, '存太久'); p = await panel(); const first = (await applied())[0];
-  A.equal(first[0], '33019'); A.equal(first[1] + first[2], 172); A.match(p, new RegExp(`33019[\\s\\S]*✓ 排好了[\\s\\S]*1-${first[1]} \\| ${first[1] + 1}-172　71 km　1 单没排，在下面`)); A.match(p, /排剩下的 2 条，约 2 分钟/); A.equal(await nb.evaluate(() => used), '深度优先 71.0'); /* 固定深度优先，不是里程最短的那个 */ await shot(nb, 'a6-first-line');
+  A.equal(first[0], '33019'); A.equal(first[1] + first[2], 172); A.match(p, new RegExp(`33019[\\s\\S]*✓ 排好了[\\s\\S]*1-${first[1]} \\| ${first[1] + 1}-172　[\\d.]+ km　1 单没排，在下面`)); A.match(p, /排剩下的 2 条，约 2 分钟/); A.match(await nb.evaluate(() => used), /^深度优先 [\d.]+$/); /* 固定深度优先，不是里程最短的那个 */ await shot(nb, 'a6-first-line');
   log('先排一条');
 
   // ---- 排剩下的：不再停；排过的、有虚拟路线的不动；别人刚在别的电脑上派了 33030 的司机，也不动
@@ -63,7 +63,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
   log('清掉重排');
 
   // ---- 停下来的时候，人直接点了 NB 自己的「确认并入库」：也算存了，不再存第二遍。人把框选关掉了：说清楚存不了
-  await open(); await look(); await hit('33030'); await until(asking, '没停下来'); await nb.getByRole('button', { name: '确认并入库' }).click(); await nb.evaluate(() => [...document.querySelectorAll('.el-message-box button')].find(b => b.innerText === '确认并入库').click()); await until(idle, '没接着走'); p = await panel(); A.match(p, /33030[\s\S]*✓ 排好了/); A.equal((await applied()).length, 1); A.match(p, new RegExp(`1-${(await applied())[0][1]} \\|[^\n]*-98　71 km`)); A.doesNotMatch(p, /复制问题/);
+  await open(); await look(); await hit('33030'); await until(asking, '没停下来'); await nb.getByRole('button', { name: '确认并入库' }).click(); await nb.evaluate(() => [...document.querySelectorAll('.el-message-box button')].find(b => b.innerText === '确认并入库').click()); await until(idle, '没接着走'); p = await panel(); A.match(p, /33030[\s\S]*✓ 排好了/); A.equal((await applied()).length, 1); A.match(p, new RegExp(`1-${(await applied())[0][1]} \\|[^\n]*-98　[\\d.]+ km`)); A.doesNotMatch(p, /复制问题/);
   await open(); await look(); await hit('33030'); await until(asking, '没停下来'); await nb.getByRole('button', { name: '退出框选' }).click(); await save(); await until(asking, '没再问'); A.match(await panel(), /还不能存：NB 的框选面板关掉了/); await ui('button:text-is("不对，不存")').click(); await until(idle, '收太久'); A.deepEqual(await applied(), []); A.deepEqual(await state(), CLEAN);
   log('人自己点了应用');
 

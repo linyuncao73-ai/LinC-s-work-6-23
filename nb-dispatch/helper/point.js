@@ -48,7 +48,7 @@
     const r = aim?.isConnected && aim.textContent === words && aim.getBoundingClientRect(); if (!r || !r.width) { ring.hidden = true; return; }
     dodge(); const up = () => { const q = aim.getBoundingClientRect(), t = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return !!t && (t === host || t === aim || aim.contains(t)); };
     if (!up() && shown !== aim) aim.scrollIntoView({ block: 'nearest', inline: 'nearest' }); shown = aim; if ((ring.hidden = !up())) return;
-    const q = aim.getBoundingClientRect(); Object.assign(ring.style, { left: `${q.left - 6}px`, top: `${q.top - 6}px`, width: `${q.width + 12}px`, height: `${q.height + 12}px` }); ring.classList.toggle('up', q.bottom > innerHeight - 40); ring.firstChild.textContent = T('点这里', 'Click here');
+    const q = aim.getBoundingClientRect(); Object.assign(ring.style, { left: `${q.left - 6}px`, top: `${q.top - 6}px`, width: `${q.width + 12}px`, height: `${q.height + 12}px` }); ring.classList.toggle('up', q.bottom > innerHeight - 40); ring.firstChild.textContent = swapped && !here.plain && aim.innerText.trim() === '应用此结果' ? T('点这里，书签排的次序', 'Click here: the bookmark\'s order') : T('点这里', 'Click here');
   };
   /** 每画一帧看一眼按钮挪了没有。NB 多出一个按钮，后面的整排往后挪，圈留在原地就套到别的按钮上了 */
   let going = false, spot = ''; const track = () => {

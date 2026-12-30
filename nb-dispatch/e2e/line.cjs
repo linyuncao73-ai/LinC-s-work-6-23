@@ -54,10 +54,10 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
       const x = await night(ctx, 'flow'); let p = await x.panel(); A.match(p, /排线：点一条开始\s+33014\s+33018\s+33019\s+33025\s+33026/); A.equal(await x.ring(), ''); await x.shot('1-open');
       await x.ui('button:text-is("33014")').click(); await x.run(1500); A.equal(await x.veil(), true); A.equal(await x.ring(), ''); A.match(await x.card(), /正在准备 33014，先别动 NB/); await x.shot('2-busy'); await x.idle();
       A.equal(await x.veil(), false); A.match(await x.card(), /✓ 33014 勾好了，起点终点也填好了[^]*接着点 NB 的「排单」，就是画了圈的那个/); let s = await x.st(); A.equal(s.n, 349); near(s.from, '33014', 3); A.ok(s.polys >= 3, '分区图没画上');
-      A.match(await x.here(), /正在排 33014\s*349 单[^]*✓\s+勾了 349 单，起点终点填好了\s+2\s+点「排单」→「单区域排单」→「开始排单」，再点「深度优先」那张的「应用此结果」\s+3\s+圈好 3 个区\s+4\s+看一眼 NB 地图，点「确认并入库」/); A.doesNotMatch(await x.here(), /要看一眼/);
+      A.match(await x.here(), /正在排 33014\s*349 单[^]*✓\s+勾了 349 单，起点终点填好了\s+2\s+点「排单」→「单区域排单」→「开始排单」，再点「深度优先」那张的「应用此结果」[^]*3\s+圈好 3 个区\s+4\s+看一眼 NB 地图，点「确认并入库」/); A.doesNotMatch(await x.here(), /要看一眼/);
       A.deepEqual(await x.did(), ['地图选点']); await x.run(500); A.equal(await x.ring(), '排单'); await x.shot('3-ready'); await x.run(7000); A.equal(await x.card(), ''); // 说完自己收掉
       await x.follow('排单'); await x.run(500); await x.shot('4-mode'); await x.follow('开始排单', 500); A.match(await x.here(), /NB 正在算路线，等一会儿/); A.equal(await x.ring(), ''); await x.run(1200); await x.shot('5-result'); await x.follow('应用此结果', 1700); A.match(await x.nb.evaluate(() => used), /^深度优先/);
-      A.equal(await x.ring(), ''); A.match(await x.here(), /✓\s+路线排好了\s+3\s+圈好 3 个区\s+书签替你圈、替你改名，不会存/); await x.shot('6-applied'); await x.clear();
+      A.equal(await x.ring(), ''); A.match(await x.here(), /✓\s+路线排好了\s+次序是书签排的[^]*3\s+圈好 3 个区\s+书签替你圈、替你改名，不会存/); await x.shot('6-applied'); await x.clear();
       await x.ui('button:text-is("圈好 3 个区")').click(); await x.run(9000); A.equal(await x.veil(), true); A.match(await x.card(), /正在圈 33014：圈第 \d 区（共 3 区）\s+停/); await x.shot('7-drawing'); await x.idle();
       A.deepEqual((await x.st()).draw, ['33014-1NB', '33014-2NB', '33014-3NB']); for (const n of await x.off('33014')) A.ok(n <= 6, `圈错了 ${n} 单`); A.deepEqual((await x.did()).filter(t => !OWN.includes(t)), []); A.match(await x.card(), /✓ 33014 圈好了 3 个区，名字也改好了\s+1 区 1\d\d 单，2 区 1\d\d 单，3 区 1\d\d 单。看一眼 NB 地图，对了就点「确认并入库」，弹窗里再点一次/);
       A.match(await x.here(), /✓\s+圈好了：1 区 1\d\d，2 区 1\d\d，3 区 1\d\d\s+4\s+看一眼 NB 地图/); A.deepEqual(await x.lines(), {}); await x.run(500); await x.shot('8-drawn'); const cut = await x.nb.evaluate(() => { let n = 0; return nb.s.draw.zones.map(z => `${n + 1}-${(n += z.ids.size)}`).join(' '); });
@@ -137,7 +137,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
     // ---- 改分几段：起点终点、分区图跟着换
     async ctx => {
       const x = await night(ctx, 'k'); await x.press('33014'); await x.ui('.here select').selectOption('4'); await x.run(700); A.match(await x.here(), /1\s+填好起点终点\s+2\s+点「排单」[^]*圈好 4 个区/); A.equal(await x.ring(), ''); await x.shot('1'); await x.press('填好起点终点'); near((await x.st()).from, '33014', 4); A.match(await x.here(), /✓\s+勾了 349 单，起点终点填好了/); await x.run(500); A.equal(await x.ring(), '排单');
-      const n = (await x.st()).polys; await x.ui('.here label input[type=checkbox]').click(); await x.run(300); A.ok(n > 0); A.equal((await x.st()).polys, 0); await x.solve(); await x.press('圈好 4 个区'); A.deepEqual((await x.st()).draw, [1, 2, 3, 4].map(z => `33014-${z}NB`)); await x.nb.close(); log('改段数');
+      const n = (await x.st()).polys; await x.ui('.here label input[type=checkbox]').last().click(); await x.run(300); A.ok(n > 0); A.equal((await x.st()).polys, 0); await x.solve(); await x.press('圈好 4 个区'); A.deepEqual((await x.st()).draw, [1, 2, 3, 4].map(z => `33014-${z}NB`)); await x.nb.close(); log('改段数');
     },
     // ---- 新加的线没有现成的起点终点：叫人自己定，定了才算填好。分区图没下载下来：过半分钟自己再试
     async ctx => {

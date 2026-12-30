@@ -348,6 +348,7 @@
   /*MOVE*/
   /*LINE*/
   /*ZONE*/
+  /*ORDER*/
   /*LINK*/
   /*WHO*/
   /* ---- 派司机：照派单表勾好一段，剩下的人点 ---- */
@@ -675,5 +676,6 @@
   fetch(NEWS_URL).then(r => r.json()).then(j => { if (j.n > BUILD) { st.news = { old: j.min > BUILD, v: String(j.v).slice(0, 12), zh: String(j.zh).slice(0, 60), en: String(j.en).slice(0, 120) }; draw(); } }).catch(() => { /* 看不到就算了 */ });
   fetch(WHO_URL).then(r => r.json()).then(j => { if (j.lines && j.who && Array.isArray(j.team)) { usual = j; draw(); } }).catch(() => { /* 没有默认的，就等网站的派单表 */ });
   look(); st.note = st.totals.length ? '' : st.note; draw(); beat(); setTimeout(() => { part(glance); beat(); }, 600);
+  watchOrder();
   window.__nbHelper = { version: VER, toggle: () => { mini = !mini; look(); draw(); }, state: st, read, readBoard, views };
 })();

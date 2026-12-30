@@ -1,8 +1,8 @@
 {
-  "n": 8,
+  "n": 9,
   "min": 8,
-  "v": "12-30c",
-  "zh": "认得 NB 的新线名（YOW-OTT-014 就是 33014），分区和起点终点跟着网站更新",
-  "en": "works with the new line names in NB (YOW-OTT-014 is 33014); zones, start and end follow the site",
-  "auto": 12
+  "v": "12-30d",
+  "zh": "排出来的号不乱了：每个区从离仓库近的一头开始，到对角结束，换在「深度优先」那张上",
+  "en": "cleaner stop order: each zone starts near the warehouse and ends at the far corner, on the 「深度优先」 card",
+  "auto": 13
 }

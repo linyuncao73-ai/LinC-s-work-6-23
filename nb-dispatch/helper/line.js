@@ -140,7 +140,7 @@
         li(1, now === 1 && E ? btn1(T('填好起点终点', 'Set start and end'), () => act(T('正在填起点终点，先别动 NB', 'Setting start and end. Do not touch NB'), () => spots(E))) : now === 1 ? T('在 NB 里定起点、终点', 'Set the start and end in NB') : T(`勾了 ${on.size} 单，起点终点填好了`, `${on.size} orders ticked, start and end are set`)),
         li(2, now > 2 ? T('路线排好了', 'The route is applied') : at === 'fly' ? T('NB 觉得有几单离得远，乡下的单常这样。点「保留全部并继续排单」。别点蓝色的「排除」：排除了就不会排进去', 'NB thinks some orders are too far away. Country orders often are. Press 「保留全部并继续排单」 (keep all). Do not press the blue 「排除」 (exclude): those orders would not be scheduled')
           : at === 'calc' ? T('NB 正在算路线，等一会儿', 'NB is working out the route. Wait a moment') : at === 'poor' ? el('span', { className: 'warn' }, T('写着「直线估算」：NB 的路网正忙，这次的不能用。点「关闭」，等 20 秒再点「排单」', 'It says 「直线估算」 (straight-line estimate): the NB road network is busy, so do not use this result. Press 「关闭」, wait 20 seconds, then press 「排单」 again'))
-          : T('点「排单」→「单区域排单」→「开始排单」，再点「深度优先」那张的「应用此结果」', 'Press 「排单」 → 「单区域排单」 → 「开始排单」, then 「应用此结果」 on the 「深度优先」 card')),
+          : T('点「排单」→「单区域排单」→「开始排单」，再点「深度优先」那张的「应用此结果」', 'Press 「排单」 → 「单区域排单」 → 「开始排单」, then 「应用此结果」 on the 「深度优先」 card'), orderNote(no, now)),
         k > 1 ? li(3, draw3(), now > 2 && miss) : li(3, T('点「应用路径」，看到「已入库」就存好了', 'Press 「应用路径」. It is saved when NB says 「已入库」'), now > 2 && miss),
         k > 1 && li(4, T('看一眼 NB 地图，点「确认并入库」，弹窗里再点一次', 'Look at the NB map, press 「确认并入库」, then again in the pop-up'))),
       k > 1 && map && el('label', { className: 'dim' }, el('input', { type: 'checkbox', checked: here.map, onchange: e => { here.map = e.target.checked; seeLine(); } }), T(' 在 NB 地图上画出分区：', ' Show the zones on the NB map: '), Array.from({ length: k }, (_, i) => { const b = el('b', {}, T(`${i + 1} 区 `, `${i + 1} `)); b.style.color = COLOR[i]; return b; })),
@@ -163,7 +163,7 @@
   };
   /**
    * 存上了没有，两样都看：NB 说了「已入库」或「已锁定」，或者单子从没存过变成全存了；存着的单数要和切点对得上。
-   * 存完大约 1 秒，NB 才换成照区编的号，所以等号变过、又停住了才算。这条线要收掉、已经被人收掉（号也跟着没了）、或者等太久了，就只记切点。
+   * 存完大约 1 秒，NB 才换成照区编的号，所以等号变过、又停住了才算。书签排的次序本来就按区连着，存完号可能一个都不变，等 3 秒就算。这条线要收掉、已经被人收掉（号也跟着没了）、或者等太久了，就只记切点。
    */
   const savedLine = closing => {
     const w = saving; if (!w) return;
@@ -174,7 +174,7 @@
       if (w.ok && !cuts) { saving = null; st.note = T(`${no} 存好了，可是没圈区。一个人跑整条线，先把它改成分 1 段，再点它的号读一遍`, `${no} is saved without zones. If one driver runs the whole line, change it to 1 zone, then press its number to read it`); return draw(); }
       const stored = !!end && mine.length === end && !L.gone; if (!(stored ? w.ok || w.old < end : w.ok && late && os.length >= end)) return;
       const key = stored ? numbersOf(mine) : ''; if (key !== w.key) { w.key = key; w.at = now; }
-      const still = now - w.at, settled = !!key && still >= (cuts.length > 1 && key === w.first ? 6000 : 1400); if (!settled && !late) return;
+      const still = now - w.at, settled = !!key && still >= (cuts.length > 1 && key === w.first ? (swapped?.no === no ? 3000 : 6000) : 1400); if (!settled && !late) return;
       if (settled) { const m = props().sortedCoordsMap; number(L, mine, new Map(mine.map(o => [o.id, get(m, o.id) + 1]))); if (!late && (L.bad || wrongPlace(L, cuts))) return; } // 可能还是照区编号之前的，再等等
       else { Object.assign(L, { scheduled: end, todo: false, warn: os.length > end ? [unsorted(os.length - end)] : [] }); keep(L, Array.from({ length: end }, (_, i) => ({ n: i + 1, driver: '', fsa: '' }))); }
       saving = null; here.saved = no; here.no = ''; (st.cuts[st.sub] ??= {})[no] = cuts; st.even[no] = false; save(); st.lines[no] = L; sendLines([no]); const v = lineView(L), n = v.rows.length;
