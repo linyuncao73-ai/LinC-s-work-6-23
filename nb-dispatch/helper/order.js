@@ -3,6 +3,11 @@
    * 别的四张不动。应用、圈区、存，还是人在 NB 里点。对不上、没有路况、人关了开关，就一个字不改，用 NB 原来的。 ---- */
   /** 换过的那条线，k 当时分几段。less 每个司机送自己那段加起来，比 NB 原来的少开百分之几 */
   let swapped = null; const ORDER_ALG = 'dfs';
+  /** 没圈区、直接点了「应用路径」：NB 现在的号正好是书签排的那个次序，每段从哪到哪就是知道的。用了别的卡片、又重排过，次序对不上，就不说 */
+  const ownCuts = no => {
+    const s = swapped; if (s?.no !== no || s.k !== kOf(no) || !s.cuts) return null; const m = props().sortedCoordsMap;
+    return s.ids.every((id, i) => has(m, id) && (!i || get(m, id) > get(m, s.ids[i - 1]))) ? s.cuts : null;
+  };
   /** 这批单是哪条线的。混着几条线的不管 */
   const lineOfIds = ids => [...new Set([here.no, ...st.totals.map(l => l.no)])].find(no => { if (!no) return false; const has1 = new Set((route(no)?.orders || []).map(o => o.id)); return ids.every(i => has1.has(i)); });
   /** 换不了就返回 null */
@@ -15,8 +20,9 @@
     const lab = NBPlan.split(sure.map(i => pts[i]), k, map, C.inRing), zone = Array(n).fill(0); sure.forEach((i, j) => { zone[i] = lab.zone[j]; }); if (lab.counts.some(v => !v)) return null;
     const sec = (i, j) => (dur[i * N + j] > 0 ? dur[i * N + j] : dis[i * N + j] / 9); pts.forEach((p, i) => { if (!zone[i]) zone[i] = zone[sure.reduce((a, b) => (sec(i, b) < sec(i, a) ? b : a))]; });
     const order = NBTour.lineUp(pts, sec, zone, k, i => !odd[i]); if (order.length !== n || new Set(order).size !== n) return null;
+    const cuts = []; order.forEach((i, j) => { if (!j || zone[i] !== zone[order[j - 1]]) cuts.push([j + 1, j + 1]); else cuts[cuts.length - 1][1] = j + 1; });
     const at = new Map(ids.map((id, i) => [id, i])), was = theirs.map(id => at.get(id)), a = NBTour.spent(order, zone, sec), b = NBTour.spent(was, zone, sec); if (was.length !== n || was.includes(undefined) || !(a > 0) || a > b * 1.1) return null;
-    return { no, k, less: Math.round((1 - a / b) * 100), ids: order.map(i => ids[i]), xy: new Float64Array(order.flatMap(i => [pts[i].x, pts[i].y])).buffer, m: NBTour.measure(order, pts, start, end, dis, dur) };
+    return { no, k, cuts: cuts.length === k ? cuts : null, less: Math.round((1 - a / b) * 100), ids: order.map(i => ids[i]), xy: new Float64Array(order.flatMap(i => [pts[i].x, pts[i].y])).buffer, m: NBTour.measure(order, pts, start, end, dis, dur) };
   };
   /** 要交给计算线程的数一交出去这边就没了，先抄一份 */
   const jobOf = m => {
@@ -37,7 +43,7 @@
             let d = e.data; const p = d?.payload;
             if (d?.requestId === job.id && (d.type === 'PATH_RESULT' || (d.type === 'ALGORITHM_RESULT' && p?.algorithm === ORDER_ALG))) try {
               swapped = null; const r = better(job, p.sortedOrderIds || []);
-              if (r) { swapped = { no: r.no, k: r.k, less: r.less }; d = { ...d, payload: { ...p, coordsBuffer: r.xy, sortedOrderIds: r.ids, ...(d.type === 'PATH_RESULT' ? { totalDistance: r.m.totalDistance, totalDurationSeconds: r.m.totalDurationSeconds } : { metrics: r.m }) } }; }
+              if (r) { swapped = { no: r.no, k: r.k, less: r.less, cuts: r.cuts, ids: r.ids }; d = { ...d, payload: { ...p, coordsBuffer: r.xy, sortedOrderIds: r.ids, ...(d.type === 'PATH_RESULT' ? { totalDistance: r.m.totalDistance, totalDurationSeconds: r.m.totalDurationSeconds } : { metrics: r.m }) } }; }
             } catch { swapped = null; }
             if (d?.requestId === job.id && /^(ALL_RESULTS_DONE|PATH_RESULT|ERROR)$/.test(d.type) && this.onmessage === back) this.onmessage = own;
             return own.call(this, d === e.data ? e : { data: d });

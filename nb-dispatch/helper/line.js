@@ -132,7 +132,7 @@
     const cp = (t, text) => el('button', { className: 'mini', title: text, onclick: e => copy(text, e.currentTarget, T(`${t}已复制，去 NB 粘贴`, `${t} copied. Paste it in NB`)) }, t);
     const draw3 = () => {
       if (zoning && from1()) return T('编号选成了「每区从 1 起」，号段会对不上。点「各区域连续」', 'The numbering is set to 「每区从 1 起」 (restart in every zone), so the ranges would be wrong. Press 「各区域连续」');
-      if (now > 3) return T(`圈好了：${rs.map((r, i) => `${i + 1} 区 ${r.n}`).join('，')}`, `Drawn: ${rs.map((r, i) => `zone ${i + 1} ${r.n}`).join(', ')}`); if (!rs.length) return !map ? byHand : here.own === no ? [byHand, ' ', btn1(T('让书签再圈一次', 'Let the bookmark try again'), () => zoneAll(no), false)] : [btn1(T(`圈好 ${k} 个区`, `Draw the ${k} zones`), () => zoneAll(no), now === 3), now === 3 && el('p', { className: 'dim' }, T('书签替你圈、替你改名，不会存。想自己圈，点 NB 的「区域框选」', 'The bookmark draws and names them, and does not save. To draw them yourself, press 「区域框选」 in NB'))];
+      if (now > 3) return T(`圈好了：${rs.map((r, i) => `${i + 1} 区 ${r.n}`).join('，')}`, `Drawn: ${rs.map((r, i) => `zone ${i + 1} ${r.n}`).join(', ')}`); if (!rs.length) return !map ? byHand : here.own === no ? [byHand, ' ', btn1(T('让书签再圈一次', 'Let the bookmark try again'), () => zoneAll(no), false)] : [btn1(T(`圈好 ${k} 个区`, `Draw the ${k} zones`), () => zoneAll(no), now === 3), now === 3 && el('p', { className: 'dim' }, T('书签替你圈、替你改名，不会存。想自己圈，点 NB 的「区域框选」', 'The bookmark draws and names them, and does not save. To draw them yourself, press 「区域框选」 in NB'), ownCuts(no) && T(`。不圈也行：直接点「应用路径」，书签照自己排的 ${k} 段记号段`, `. You can also skip the zones: press 「应用路径」 and the bookmark records its own ${k} ranges`))];
       if (rs.length < k) return T(`点「新建」，圈第 ${rs.length + 1} 区。照 1、2、3 的次序圈，号码跟着它编`, `Press 「新建」 and draw zone ${rs.length + 1}. Keep the order 1, 2, 3. The numbers follow it`);
       return looseNow() ? T(`还有 ${looseNow()} 单没分进区，点「自动分配未分组」`, `${looseNow()} orders are in no zone. Press 「自动分配未分组」`) : [T(`圈了 ${rs.length} 个区。`, `${rs.length} zones drawn. `), btn1(T(`改好 ${rs.length} 个区的名字`, `Name the ${rs.length} zones`), () => nameAll(no))];
     };
@@ -174,16 +174,16 @@
     try {
       if (Date.now() - w.from > 40000) { saving = null; return; }
       if (locked() || /已入库/.test(says())) w.ok = true; if (popup() || !orderPanel() || (zoneText() && !locked())) return;
-      const { no } = w, os = route(no).orders || [], L = blank(no), mine = weigh(L, os), cuts = w.cuts || (kOf(no) === 1 && (mine.length || w.n) ? [[1, mine.length || w.n]] : null), end = cuts ? cuts[cuts.length - 1][1] : 0, now = Date.now(), late = closing === true || now - w.from > 15000 || (w.ok && !locked() && !picked());
-      if (w.ok && !cuts) { saving = null; st.note = T(`${no} 存好了，可是没圈区。一个人跑整条线，先把它改成分 1 段，再点它的号读一遍`, `${no} is saved without zones. If one driver runs the whole line, change it to 1 zone, then press its number to read it`); return draw(); }
+      const { no } = w, os = route(no).orders || [], L = blank(no), mine = weigh(L, os), own = !w.cuts && kOf(no) > 1 ? ownCuts(no) : null, cuts = w.cuts || own || (kOf(no) === 1 && (mine.length || w.n) ? [[1, mine.length || w.n]] : null), end = cuts ? cuts[cuts.length - 1][1] : 0, now = Date.now(), late = closing === true || now - w.from > 15000 || (w.ok && !locked() && !picked());
+      if (w.ok && !cuts && swapped?.no === no && now - w.from < 5000) return; if (w.ok && !cuts) { saving = null; st.note = T(`${no} 存好了，可是没圈区。一个人跑整条线，先把它改成分 1 段，再点它的号读一遍`, `${no} is saved without zones. If one driver runs the whole line, change it to 1 zone, then press its number to read it`); return draw(); }
       const stored = !!end && mine.length === end && !L.gone; if (!(stored ? w.ok || w.old < end : w.ok && late && os.length >= end)) return;
       const key = stored ? numbersOf(mine) : ''; if (key !== w.key) { w.key = key; w.at = now; }
       const still = now - w.at, settled = !!key && still >= (cuts.length > 1 && key === w.first ? (swapped?.no === no ? 3000 : 6000) : 1400); if (!settled && !late) return;
       if (settled) { const m = props().sortedCoordsMap; number(L, mine, new Map(mine.map(o => [o.id, get(m, o.id) + 1]))); if (!late && (L.bad || wrongPlace(L, cuts))) return; } // 可能还是照区编号之前的，再等等
       else { Object.assign(L, { scheduled: end, todo: false, warn: os.length > end ? [unsorted(os.length - end)] : [] }); keep(L, Array.from({ length: end }, (_, i) => ({ n: i + 1, driver: '', fsa: '' }))); }
-      saving = null; here.saved = no; here.no = ''; (st.cuts[st.sub] ??= {})[no] = cuts; st.even[no] = false; save(); st.lines[no] = L; sendLines([no]); const v = lineView(L), n = v.rows.length;
+      saving = null; here.saved = st.tip = no; here.no = ''; (st.cuts[st.sub] ??= {})[no] = cuts; st.even[no] = false; save(); st.lines[no] = L; sendLines([no]); const v = lineView(L), n = v.rows.length;
       st.fine = st.note = T(`✓ ${no} 存好了，${n} 段${linked() ? '，送去网站了' : ''}`, `✓ ${no} is saved, ${n} range${n === 1 ? '' : 's'}${linked() ? ', sent to the site' : ''}`);
-      if (!closing) done(st.note, v.notes.length ? T('有要看的，写在面板上。', 'There is something to check in the panel.') : T('点下一条线的号，接着排。这一条不用自己收。', 'Press the next line number to go on. No need to clear this one.'));
+      if (!closing) done(st.note, v.notes.length ? T('有要看的，写在面板上。', 'There is something to check in the panel.') : () => [tipLines(no), T('点下一条线的号，接着排。这一条不用自己收。', 'Press the next line number to go on. No need to clear this one.')], 12000);
       try { outline(''); } catch { here.on = []; here.key = ''; } draw();
     } catch { /* NB 正在换页面，下一次再看 */ }
   };

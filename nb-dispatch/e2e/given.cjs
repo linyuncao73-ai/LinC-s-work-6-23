@@ -37,7 +37,10 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
       await x.nb.evaluate(() => { nb.assign('33018', 144, 302, '90011'); }); await x.run(9000); A.match((await x.board())[4] + (await x.say()), /33018-2-2 90017 144-302 90011/); await nav(x.site, '2 NB 排单'); A.match(await x.site.innerText('body'), /派错/);
       // 在网站上点「去 NB 排」：NB 那边勾好整条线；网站写着排到哪一步，自己翻到那条
       await x.site.getByRole('button', { name: /^33019/ }).click(); await x.run(500); await x.site.getByRole('button', { name: /去 NB 排 33019/ }).click(); await x.run(1500); A.match(await x.say(), /NB：正在准备 33019/); await x.idle(); A.match(await x.panel(), /正在排 33019/); A.equal(await x.nb.evaluate(() => nb.s.checked.length), 173); await x.run(3000);
-      A.match(await x.say(), /NB：正在排 33019，这一步：排单/); A.match(await x.site.innerText('nav[aria-label="每条线"]'), /33019\s*173\s*正在排/); await x.shot(x.site, '2'); await x.shot(x.nb, '2-nb'); log('连着网站');
+      A.match(await x.say(), /NB：正在排 33019，这一步：排单/); A.match(await x.site.innerText('nav[aria-label="每条线"]'), /33019\s*173\s*正在排/); await x.shot(x.site, '2'); await x.shot(x.nb, '2-nb');
+      // 存好了：网站还没送来时先写平常是谁；送来了照网站的，那边换过人就写换的那个
+      await x.tap('排单'); await x.tap('开始排单'); await x.tap('应用此结果'); await x.press('圈好 2 个区'); await x.tap('确认并入库'); await x.nb.evaluate(() => [...document.querySelectorAll('.el-message-box button')].find(b => b.innerText.trim() === '确认并入库').click()); await x.run(9000); await x.run(6000);
+      const adv = await x.nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.advice')?.innerText || document.querySelector('#nb-helper').shadowRoot.querySelector('.box').innerText); A.match(adv, /33019 建议派给[^]*1 区 1-86[^]*90019 Julio[^]*选中[^]*2 区 87-173[^]*90023 Ismail[^]*选中/); await x.shot(x.nb, '3-advice'); log('连着网站');
     },
     // 网站上点「去 NB 选中」：勾的就是那一段，派给谁由人点
     async () => {

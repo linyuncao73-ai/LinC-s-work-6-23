@@ -558,16 +558,40 @@
   };
   const pasteJobs = () => el('input', { className: 'wide', value: '', placeholder: T('网站上点「复制派单表」，点这里 Ctrl + V', 'Press "Copy assign list" on the site, click here, Ctrl + V'), 'aria-label': T('粘贴派单表', 'Paste the assign list'),
     onpaste: e => { e.preventDefault(); const p = C.parseJobs(e.clipboardData.getData('text')); st.note = p && p.jobs.length ? '' : T('这不是派单表。在网站「2 NB 排单」点「复制派单表」', 'This is not the assign list. Press "Copy assign list" on the site'); if (p && p.jobs.length) { st.jobs = p.jobs; st.jobBatch = p.batch; st.src = 'list'; } draw(); } });
+  /** 派司机的一行。z：放在「建议派给」里，写第几区，线号标题上有了 */
+  const jobRow = (j, z) => { const n = j => j.to - j.from + 1; return el('div', { className: `job ${j.state}`, title: `${j.no} ${j.from}-${j.to}` }, el('span', {}, z ? T(`${z} 区 `, `Zone ${z} `) : '', el('b', {}, z ? `${j.from}-${j.to}` : `${j.no} ${j.from}-${j.to}`), ` ${n(j)}`), j.key ? whoPick(j) : el('span', {}, j.main ? T('转单 → ', 'transfer → ') : '', el('b', {}, j.id), ` ${j.name.replace(/大号$/, T('大号', 'main ID'))}`),
+        el('button', { className: j.state === 'picked' ? '' : 'main', disabled: !!st.busy || !j.id, onclick: () => pick(j) }, j.state === 'picked' ? T('重新勾', 'Tick again') : T('选中', 'Tick')),
+        j.state === 'picked' && j.main && st.job?.g && el('div', { className: 'tip' }, T(`选好了 ${n(j)} 单，${gotId(j.id)}。`, `${n(j)} orders selected and ${gotId(j.id)}.`), moveSteps(st.job.g, j.name ? T(`名字是 ${j.name}`, `The name is ${j.name}`) : T('名字和中介报的一样', 'The name is the one the broker sent'))),
+        j.state === 'picked' && !j.main && el('p', { className: 'tip' }, putText() || T(`勾好了 ${n(j)} 单，${gotId(j.id)}。点 NB 最下面的「分配司机」，司机号自己填好。`, `${n(j)} orders ticked and ${gotId(j.id)}. Press 「分配司机」 at the bottom of NB. The driver ID fills in by itself.`), T('提示他已有规划号、要新建，点「确定」。', ' If NB says they already have a plan and a new one will be made, press 「确定」.')),
+        j.state === 'bad' && el('p', { className: 'warn' }, j.main && st.job?.g?.over ? badMove(st.job.g) : T(`派成了 ${j.got}，应该是 ${j.id}。告诉 Lin`, `Assigned to ${j.got} instead of ${j.id}. Tell Lin`))); };
+  /** 刚存好的那条线，每一段建议给谁。表里有的（网站送来的，或者照默认列的）照表；没有的写平常是谁，不替人定 */
+  const tipRows = no => {
+    const L = st.lines[no], rows = L ? lineView(L).rows : [], own = usual?.lines[`${no}-${rows.length}`];
+    return rows.map((r, i) => { const w = own?.[i] || ''; return { r, z: i + 1, j: st.jobs.find(j => j.no === no && !j.main && j.from === r.from && j.to === r.to), usual: /^\d/.test(w) ? `${nameIn(w).replace(/大号$/, T('大号', 'main ID'))} ${w}`.trim() : w && T(`${w}，没有 NB 号`, `${w}, no NB ID`) }; });
+  };
+  const tipOpen = () => (st.tip && !here.no && st.lines[st.tip] ? tipRows(st.tip).filter(x => !x.r.driver && x.j?.state !== 'ok') : []), inTip = j => tipOpen().some(x => x.j === j);
+  /** 平常不是分这么多段：说说平常谁跑这条线 */
+  const regulars = no => [...new Set(Object.entries(usual?.lines || {}).filter(([k]) => k.startsWith(`${no}-`)).flatMap(([, l]) => l).filter(Boolean).map(w => nameIn(w).replace(/ ?大号$/, '') || w))].join(T('、', ', '));
+  /** 自己的司机一晚上一般只跑一段。别处也写着他，就提醒一句；中介大号本来就有好几段 */
+  const twiceOn = j => {
+    if (!j.id || !usual || usual.team.includes(j.id) || j.id.length > 5) return ''; const at = (no, r) => `${no} ${r.from}-${r.to}`, me = at(j.no, j);
+    return [...new Set([...st.jobs.filter(x => x.id === j.id).map(x => at(x.no, x)), ...Object.values(st.lines).flatMap(L => lineView(L).rows.filter(r => r.driver === j.id).map(r => at(L.no, r)))])].filter(x => x !== me).join(T('、', ', '));
+  };
+  const tipName = x => (x.j?.id ? `${x.j.name.replace(/大号$/, T('大号', 'main ID'))} ${x.j.id}`.trim() : x.usual || T('还没定', 'not set'));
+  const tipLines = no => { const l = tipRows(no); return l.length ? [T('建议派给：', 'Suggested drivers:'), ...l.map(x => el('b', { className: 'give1' }, `${T(`${x.z} 区`, `Zone ${x.z}`)}  ${x.r.from}-${x.r.to} → ${tipName(x)}`))] : ''; };
+  const tipBox = () => {
+    const open = tipOpen(), no = st.tip; if (!open.length) return null; const none = !usual?.lines[`${no}-${lineView(st.lines[no]).rows.length}`], who = none && regulars(no);
+    return el('section', { className: 'advice' }, el('h3', {}, T(`${no} 建议派给`, `Suggested drivers for ${no}`), el('button', { className: 'link', onclick: () => { st.tip = ''; draw(); } }, T('收起', 'Hide'))),
+      who && el('p', { className: 'dim' }, T(`平常不这样分段。平常跑这条线的：${who}`, `This split is unusual. Drivers who usually run this line: ${who}`)),
+      open.map(x => { const also = x.j && twiceOn(x.j); return x.j ? [jobRow(x.j, x.z), also && el('p', { className: 'warn' }, T(`${tipName(x)} 今晚还有 ${also}，看看是不是重了`, `${tipName(x)} also has ${also} tonight. Check it is not a mistake`))]
+        : el('div', { className: 'job' }, el('span', {}, T(`${x.z} 区 `, `Zone ${x.z} `), el('b', {}, `${x.r.from}-${x.r.to}`), ` ${x.r.n}`), el('span', {}, x.usual ? T(`平常是 ${x.usual}`, `Usually ${x.usual}`) : T('还没定，问 Lin', 'Not set. Ask Lin')), linked() && el('p', { className: 'dim' }, T('网站上定了这一段给谁，这里就能点「选中」', 'Once the site has a driver for this range, you can press "Tick" here'))); }));
+  };
   const jobBox = () => {
     const go = st.jobs.filter(j => j.state !== 'ok'), done = st.jobs.filter(j => j.state === 'ok'), n = j => j.to - j.from + 1;
     return el('section', {}, el('h3', {}, T('派司机', 'Assign drivers'), st.jobs.length > 0 && el('span', { className: 'dim' }, go.length ? T(`还有 ${go.length} 段`, `${go.length} left`) : T('都派完了，再「读派单结果」核对一遍', 'All done. Read the assignments to check'))),
       linked() ? !st.jobs.length && el('p', { className: 'dim' }, T('网站上号段填好、司机定了，要派的就自己出现在这里。', 'When the ranges and drivers are set on the site, the list shows up here by itself.')) : [st.src === 'usual' && go.length > 0 && el('p', { className: 'dim' }, T('照默认司机列的。今天谁休息、换了谁，就在这里换。网站上排过的，连上网站，或者把派单表贴在下面。', 'These are the usual drivers. If someone is off today, change it here. If you planned on the site, link it or paste the list below.')), pasteJobs()],
       go.length > 1 && el('label', { className: 'dim' }, el('input', { type: 'checkbox', checked: st.flow, onchange: e => { st.flow = e.target.checked; try { localStorage.setItem(KEY, JSON.stringify({ ...store(), flow: st.flow })); } catch { /* 下次再勾 */ } } }), T(' 派好一段，自动勾下一段', ' After each one, tick the next by itself')),
-      go.map(j => el('div', { className: `job ${j.state}` }, el('span', {}, el('b', {}, `${j.no} ${j.from}-${j.to}`), ` ${n(j)}`), j.key ? whoPick(j) : el('span', {}, j.main ? T('转单 → ', 'transfer → ') : '', el('b', {}, j.id), ` ${j.name.replace(/大号$/, T('大号', 'main ID'))}`),
-        el('button', { className: j.state === 'picked' ? '' : 'main', disabled: !!st.busy || !j.id, onclick: () => pick(j) }, j.state === 'picked' ? T('重新勾', 'Tick again') : T('选中', 'Tick')),
-        j.state === 'picked' && j.main && st.job?.g && el('div', { className: 'tip' }, T(`选好了 ${n(j)} 单，${gotId(j.id)}。`, `${n(j)} orders selected and ${gotId(j.id)}.`), moveSteps(st.job.g, j.name ? T(`名字是 ${j.name}`, `The name is ${j.name}`) : T('名字和中介报的一样', 'The name is the one the broker sent'))),
-        j.state === 'picked' && !j.main && el('p', { className: 'tip' }, putText() || T(`勾好了 ${n(j)} 单，${gotId(j.id)}。点 NB 最下面的「分配司机」，司机号自己填好。`, `${n(j)} orders ticked and ${gotId(j.id)}. Press 「分配司机」 at the bottom of NB. The driver ID fills in by itself.`), T('提示他已有规划号、要新建，点「确定」。', ' If NB says they already have a plan and a new one will be made, press 「确定」.')),
-        j.state === 'bad' && el('p', { className: 'warn' }, j.main && st.job?.g?.over ? badMove(st.job.g) : T(`派成了 ${j.got}，应该是 ${j.id}。告诉 Lin`, `Assigned to ${j.got} instead of ${j.id}. Tell Lin`)))),
+      go.filter(j => !inTip(j)).map(j => jobRow(j)),
       done.length > 0 && el('details', { open: !!st.showDone, ontoggle: e => { st.showDone = e.target.open; } }, el('summary', { className: 'good' }, T(`✓ 派好了 ${done.length} 段`, `✓ ${done.length} done`)), el('p', { className: 'rows' }, done.map(j => el('span', {}, `${j.no} ${j.from}-${j.to} → ${j.id}`)))));
   };
   /** 标签页的标题：做事的时候写做到哪了，人在别的标签页也看得见。空着就换回 NB 自己的 */
@@ -590,11 +614,11 @@
     if (p) card.replaceChildren(el('h2', {}, T('正在读号段', 'Reading ranges')), el('p', { className: 'big' }, el('b', {}, `${p.i} / ${p.n}`), ` ${p.no}`), el('div', { className: 'track' }, el('i', { style: `width:${Math.round((p.i - 0.5) / p.n * 100)}%` })),
       el('p', {}, left ? T(`还剩约 ${left} 秒。`, `About ${left} seconds left. `) : '', T('留在这一页，先别点 NB。', 'Stay on this page and leave NB alone.')), stopBtn());
     else if (on) card.replaceChildren(el('h2', {}, st.busy), el('div', { className: 'track run' }, el('i')), ...(st.slow ? [el('p', {}, T('NB 有点慢。再等等，或者点「停」，过一会儿再来。', 'NB is slow. Wait a little longer, or press "Stop" and try again later.'))] : []), stopBtn());
-    else if (st.over) card.replaceChildren(el('h2', {}, st.over.title), el('p', {}, st.over.text));
+    else if (st.over) card.replaceChildren(el('h2', {}, st.over.title), el('p', {}, typeof st.over.text === 'function' ? part(st.over.text, '') : st.over.text));
   };
   /** 做完了，中间写一句，过几秒自己收掉。人在别的标签页，就等他切回来再收 */
-  const done = (title, text) => {
-    const o = st.over = { title, text }, shut = () => setTimeout(() => { if (st.over === o) { st.over = null; cover(); } }, 6000);
+  const done = (title, text, ms = 6000) => {
+    const o = st.over = { title, text }, shut = () => setTimeout(() => { if (st.over === o) { st.over = null; cover(); } }, ms);
     if (document.hidden) document.addEventListener('visibilitychange', shut, { once: true }); else shut();
   };
   const footEl = el('footer');
@@ -640,7 +664,7 @@
         linkBox(),
         solo ? null : el('div', { className: 'bar' }, !on && copyTotals(), el('span', { className: 'dim' }, st.totals.length ? T(`${st.totals.length} 条线，${sum} 单，${st.batch}`, `${st.totals.length} lines, ${sum} orders, ${st.batch}`) : ''), !st.totals.length && el('button', { onclick: async () => { st.note = ''; try { await showArea(); } catch (e) { st.note = e.message; } look(); draw(); } }, T('再找一次', 'Look again'))),
         stale() && el('p', { className: 'warn' }, here.no ? T('NB 说后台数据有更新。先把这条做完、存好，再点下一条时书签会替你刷新', 'NB says there is newer data. Finish and save this line first. The bookmark refreshes NB when you go on to the next one') : T('NB 上的是旧数据。点下面任何一个按钮，书签会先替你刷新', 'NB shows old data. Press any button below and the bookmark refreshes it first')),
-        part(hereBox, el('p', { className: 'dim' }, T('等 NB 加载完…', 'Waiting for NB to load…'))), solo ? null : [rest.length > 0 && todoBox(rest, rest.every(no => wait.some(l => l.no === no))),
+        part(hereBox, el('p', { className: 'dim' }, T('等 NB 加载完…', 'Waiting for NB to load…'))), solo ? null : [part(tipBox), rest.length > 0 && todoBox(rest, rest.every(no => wait.some(l => l.no === no))),
         el('div', { className: 'bar' }, st.busy ? stopBtn() : el('button', { onclick: () => read() }, T('读号段', 'Read ranges')),
           !on && good > 0 && !st.busy && copyRanges(),
           el('span', { className: 'dim' }, v.length ? tally(v) : over ? T('都派完了，用下面的「读派单结果」', 'Everything is assigned. Use "Read assignments" below') : T('存好的线会自己记下。NB 刷新过，才要点它重读', 'Saved lines are read by themselves. Press this only after NB was reloaded'))),
