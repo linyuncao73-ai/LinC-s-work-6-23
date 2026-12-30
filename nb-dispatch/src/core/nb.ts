@@ -195,11 +195,13 @@ export function learnShares(routes: RouteData[]): Record<string, number[]> {
 /** 这一段平常是谁。剪出去的 .1 不算 */
 export const usualOf = (routeNum: string): string => PLACEHOLDER_MAPPING[routeNum] ?? '';
 /** 给书签用的默认司机表（src/data/defaults.json）：没连着网站时，书签照它列「派司机」。没有 NB 号的写名字 */
-export function usualTable(reg: DriverRegistry): { lines: Record<string, string[]>; who: Record<string, string>; team: string[] } {
+export function usualTable(reg: DriverRegistry): { k: Record<string, number>; lines: Record<string, string[]>; who: Record<string, string>; team: string[] } {
   const nb = (w: string) => (!w ? '' : NB_TEAMS[w] ?? NB_IDS[w] ?? reg[w]?.name ?? ''), own = Object.entries(NB_IDS).filter(([uni]) => reg[uni]?.group === 'Company');
-  return { lines: Object.fromEntries(Object.entries(DEFAULT_DRIVERS).map(([k, l]) => [k, l.map(nb)])), who: Object.fromEntries([...own.map(([uni, id]) => [id, reg[uni].name]), ...Object.entries(NB_TEAMS).map(([team, id]) => [id, team])]), team: Object.values(NB_TEAMS) };
+  return { k: DEFAULT_SPLIT_COUNTS, lines: Object.fromEntries(Object.entries(DEFAULT_DRIVERS).map(([k, l]) => [k, l.map(nb)])), who: Object.fromEntries([...own.map(([uni, id]) => [id, reg[uni].name]), ...Object.entries(NB_TEAMS).map(([team, id]) => [id, team])]), team: Object.values(NB_TEAMS) };
 }
 
+/** 2026-12-30 起 NB 把 33014 改叫 YOW-OTT-014，都换回 33014 */
+export const sameNo = (text: string) => text.replace(/YOW-(?:[A-Z]+-)?0?(\d{2})(?!\d)/gi, '330$1');
 const SCANS = new Set(Object.values(SCAN_ID_MAP));
 /**
  * 从任意粘贴的表里认出「线号 + 单数」。认不准没关系，导入前有一屏可以改。
@@ -208,7 +210,7 @@ const SCANS = new Set(Object.values(SCAN_ID_MAP));
 export function parseLineTotals(text: string): Record<string, number> {
   // 书签的单量表后面可能跟着号段表，那里面的数不是单量
   if (/(^|\n)NB单量\t/.test(text)) text = text.replace(/(^|\n)NB号段[\s\S]*$/, '');
-  const t = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/\r/g, '');
+  const t = sameNo(text).replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/\r/g, '');
   const known = Object.keys(SCAN_ID_MAP);
   const out: Record<string, number> = {};
   const hits = [...t.matchAll(/(?<![\d-])(33\d{3})(?![\d-])/g)].filter(m => known.includes(m[1]));

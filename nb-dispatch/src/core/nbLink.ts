@@ -1,6 +1,6 @@
 import { boardCovers, boardDay, findBatch, type BatchInfo, type RouteData } from '../types';
 import { t } from '../i18n';
-import { buildLines, parseRouteNum, type Line } from './nb';
+import { buildLines, parseRouteNum, sameNo, type Line } from './nb';
 
 /** 和 NB 连着的时候，书签每 2.5 秒说一次：NB 开着哪个批次、每条线几单 */
 export interface NbNow { batchId: string; /** 这个批次哪天上班 */ date: string; totals: Record<string, number> }
@@ -25,7 +25,7 @@ export interface Seen { batch: string; totals: Record<string, number> }
 
 export function readNow(batch: string, text: string): NbNow | null {
   const b = findBatch(batch);
-  return b && { ...b, totals: Object.fromEntries([...text.matchAll(/^(33\d{3})\t(\d+)\s*$/gm)].map(m => [m[1], +m[2]])) };
+  return b && { ...b, totals: Object.fromEntries([...sameNo(text).matchAll(/^(33\d{3})\t(\d+)\s*$/gm)].map(m => [m[1], +m[2]])) };
 }
 
 const isSub = (id: string) => /^YOWSBT/.test(id);

@@ -12,7 +12,7 @@
  * 开始前先确认 NB 里没有没做完的东西，有就不动。
  */
 (() => {
-  const VER = __VERSION__, BUILD = __BUILD__, K_DEFAULT = __K__, ZONES_URL = __ZONES_URL__, NEWS_URL = __NEWS_URL__, WHO_URL = __WHO_URL__, SITE_URL = __SITE_URL__, C = NBCore, KEY = 'nbh_v1';
+  const VER = __VERSION__, BUILD = __BUILD__, K_DEFAULT = __K__, ZONES_URL = __ZONES_URL__, LINES_URL = __LINES_URL__, NEWS_URL = __NEWS_URL__, WHO_URL = __WHO_URL__, SITE_URL = __SITE_URL__, C = NBCore, KEY = 'nbh_v1';
   if (window.__nbHelper && window.__nbHelper.version === VER) { window.__nbHelper.toggle(); return; }
   document.querySelector('#nb-helper')?.remove();
   const store = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
@@ -54,11 +54,11 @@
   const NO_YOW = () => T('这个批次里没有渥太华（YOW）的单。看看批次选对了没有，或者等单进来，点 NB 的「刷新」', 'This batch has no Ottawa (YOW) orders. Check the batch, or wait for the orders and press 「刷新」 (refresh) in NB');
   const props = () => need(orderPanel(), NO_PANEL()).props;
   const sub = () => need(props().subBatchList.find(b => /^YOWSBT/.test(b.subBatchNo)), NO_YOW());
-  const route = no => need(sub().routes.find(r => String(r.routeNo) === no), T('找不到 ', 'Cannot find ') + no);
-  const heads = () => [...document.querySelectorAll('.el-collapse-item__header')], head = no => heads().find(h => h.innerText.trim().startsWith(no));
+  const noOf = r => C.lineNo(r.routeNo) || String(r.routeNo), route = no => need(sub().routes.find(r => noOf(r) === no), T('找不到 ', 'Cannot find ') + no);
+  const heads = () => [...document.querySelectorAll('.el-collapse-item__header')], lineAt = h => C.lineNo(h.innerText), head = no => heads().find(h => lineAt(h) === no || h.innerText.trim().startsWith(no));
   const opened = h => h.classList.contains('is-active'), lineHead = no => need(head(no), T(`${no} 不在列表里。NB 上面的「过滤路线号」里有字，就清掉再来`, `${no} is not in the list. If 「过滤路线号」 (the route filter) in NB has text in it, clear it and try again`));
   /** 线头写着「总 / 没派 / 已派」。点过「查看路线」，NB 会把它换成「没排 / 排好 / 已派」，所以先看 NB 手里的数（partOf），没有才看线头 */
-  const counts = h => (h?.innerText.match(/(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)/) || []).slice(1).map(Number), partOf = no => orderPanel()?.props.subBatchList.find(b => /^YOWSBT/.test(b.subBatchNo))?.routes.find(r => String(r.routeNo) === no);
+  const counts = h => (h?.innerText.match(/(\d+)\s*\/\s*(\d+)\s*\/\s*(\d+)/) || []).slice(1).map(Number), partOf = no => orderPanel()?.props.subBatchList.find(b => /^YOWSBT/.test(b.subBatchNo))?.routes.find(r => noOf(r) === no);
   /** 整条派完了：线头写着「已全部规划」。勾了「隐藏已全部规划路线」就没有线头了，照 NB 手里的数算 */
   const lineGone = no => {
     const h = head(no); if (h) return /已全部规划/.test(h.innerText); const r = partOf(no), n = r?.orderCount || 0, os = r?.orders || [], d = orderPanel()?.props.orderDriverMap;
@@ -75,8 +75,10 @@
   /** 先看页面主体：选批次的窗口关掉后可能还藏在页面里，里面列着别的批次 */
   const batchNo = () => { const re = /(?:FIRST|SECOND|THIRD|FOURTH|FIFTH)20\d{10}(?!\d)/; return (textAt('batch', re).match(re) || document.body.textContent.match(re) || [''])[0]; };
   const fsa = o => (o.postalCode || '').replace(/\s/g, '').slice(0, 3).toUpperCase();
+  /** NB 按邮编分线。邮编写错的单，进的线和位置对不上：说出位置在哪条线那边 */
+  const elsewhere = (no, o) => { const at = o.coord && Object.keys(lineMap || {}).find(k => k !== no && lineMap[k].some(r => C.inRing(o.coord.x, o.coord.y, r))); return at ? T(`位置在 ${at} 那边，多半是邮编写错了`, `the pin is in ${at}, so the postal code is probably wrong`) : ''; };
   /** 地址可疑的单，why 是为什么（zone.js 的 oddOf） */
-  const suspects = (no, os) => { const w = oddOf(no, os); return os.flatMap((o, i) => (w[i] ? [{ id: o.id, why: w[i], text: [o.id, o.address, o.postalCode].filter(Boolean).join(' | ') }] : [])); };
+  const suspects = (no, os) => { const w = oddOf(no, os); return os.flatMap((o, i) => (w[i] ? [{ id: o.id, why: w[i], text: [o.id, o.address, o.postalCode, w[i] === 'far' && elsewhere(no, o)].filter(Boolean).join(' | ') }] : [])); };
   /** 这单派给了谁。NB 记的是内部编号，不是 900 开头的司机号；「司机」名单里两个都有，对得上就换成司机号。以前的版本格式不一定：数字、文字、对象里找得到 YOW 的号也算，找不到写 ? */
   const driverId = v => {
     if (v === null || v === undefined || v === '') return '';
@@ -117,7 +119,7 @@
   };
 
   /* ---- 派过司机以后：派掉的单不在「区域」里了，只有「司机」面板看得到 ---- */
-  const started = () => st.jobs.length > 0 || sub().routes.some(r => r.routedOrderCount > 0) || heads().some(h => /^\s*33\d{3}/.test(h.innerText) && (/已全部规划/.test(h.innerText) || counts(h).slice(1).filter(Boolean).length === 2)) || sub().routes.some(r => (r.orders || []).some(o => get(props().orderDriverMap, o.id)));
+  const started = () => st.jobs.length > 0 || sub().routes.some(r => r.routedOrderCount > 0) || heads().some(h => lineAt(h) && (/已全部规划/.test(h.innerText) || counts(h).slice(1).filter(Boolean).length === 2)) || sub().routes.some(r => (r.orders || []).some(o => get(props().orderDriverMap, o.id)));
   /** 页面上的单子、号是不是三分钟里刚加载的 */
   const recent = () => { const t = Date.now() - st.fresh; return t >= 0 && t < 180000; };
   /** 页面上谁拿了哪单还新不新。派过、转过以后没刷新，或者刷新过去三分钟了，就算旧的。刚刷过的不再等一遍 */
@@ -150,12 +152,12 @@
   /** 勾着的单都是哪条线的；几条线都有就是空的。右边切走了，框选面板还开着，就还是刚才那条 */
   const lineNow = () => {
     const p = orderPanel()?.props, on = new Set(p?.checkedOrderIds); if (!on.size) return zoneText() ? here.no : '';
-    const by = sub().routes.filter(r => (r.orders || []).some(o => on.has(o.id))); return by.length === 1 ? String(by[0].routeNo) : '';
+    const by = sub().routes.filter(r => (r.orders || []).some(o => on.has(o.id))); return by.length === 1 ? noOf(by[0]) : '';
   };
   const zonesOnScreen = () => {
     const z = drawn().filter(r => r.n && r.to).sort((a, c) => a.from - c.from), cuts = z.map(m => [m.from, m.to]); if (!z.length) return null;
-    const named = [...new Set(z.map(m => (m.name.match(/^33\d{3}/) || [])[0]).filter(Boolean))], act = heads().filter(h => /^\s*33\d{3}/.test(h.innerText) && opened(h));
-    const no = lineNow() || (named.length === 1 ? named[0] : !named.length && act.length === 1 ? act[0].innerText.trim().slice(0, 5) : '');
+    const named = [...new Set(z.map(m => (m.name.match(/^33\d{3}/) || [])[0]).filter(Boolean))], act = heads().filter(h => lineAt(h) && opened(h));
+    const no = lineNow() || (named.length === 1 ? named[0] : !named.length && act.length === 1 ? lineAt(act[0]) : '');
     return no && C.cutsFit(cuts, cuts[cuts.length - 1][1]) ? { no, cuts } : null;
   };
   const capture = () => {
@@ -168,7 +170,9 @@
   /* ---- 分区图：和排线网站用同一份 ---- */
   /** zoneMap 每条线每种分法的几个区；lineMap 每条线的范围 */
   let zoneMap = null, lineMap = null;
-  const loadZones = async () => { if (zoneMap) return; try { const c = new AbortController(); setTimeout(() => c.abort(), 8000); const j = await (await fetch(ZONES_URL, { signal: c.signal })).json(); lineMap = j.routes; zoneMap = j.templates; } catch { /* 没有图就不推、不核对位置 */ } };
+  const loadZones = async () => { if (zoneMap) return; try { const c = new AbortController(); setTimeout(() => c.abort(), 8000); const j = await (await fetch(ZONES_URL, { signal: c.signal })).json(); lineMap = j.routes; zoneMap = j.templates; } catch { /* 没有图就不推、不核对位置 */ }
+    // 起点终点也用网站上最新的：分区改了，不用重装书签
+    try { const j = await (await fetch(LINES_URL, { signal: AbortSignal.timeout(6000) })).json(); for (const [k, v] of Object.entries(j)) if (Array.isArray(v.start) && Array.isArray(v.end)) ENDS[k] = [...v.start, ...v.end].map(Number); } catch { /* 用书签里带着的 */ } };
   const labelsOf = (no, k, os) => { const t = zoneMap?.[`${no}-${k}`]; return t ? os.map(o => (o.coord ? t.findIndex(s => s.rings.some(r => C.inRing(o.coord.x, o.coord.y, r))) + 1 : 0)) : null; };
 
   /** 存过号的单有几单 */
@@ -177,7 +181,7 @@
   const loaded = no => { const r = route(no), n = (r.orders || []).length; return n > 0 && n >= (r.unRoutedOrderCount ?? counts(head(no))[1] ?? r.orderCount); };
   /** 展开一条线，等它的单子加载出来 */
   const openLine = async no => {
-    for (const h of heads()) if (/^\s*33\d{3}/.test(h.innerText) && !h.innerText.trim().startsWith(no) && opened(h)) { h.click(); await S(60); }
+    for (const h of heads()) if (lineAt(h) && lineAt(h) !== no && opened(h)) { h.click(); await S(60); }
     const h = lineHead(no); if (!opened(h)) h.click();
     if (!(await until(() => (route(no).orders || []).length, 8000))) return { h, os: null };
     await until(() => loaded(no), 600); h.scrollIntoView({ block: 'start' });
@@ -261,10 +265,10 @@
   };
 
   /** 这条线分几段：面板上选过的，网站上排的，平常的 */
-  const kOf = no => st.k[no] ?? K_DEFAULT[no] ?? 1;
+  const kUsual = no => usual?.k?.[no] ?? K_DEFAULT[no], kOf = no => st.k[no] ?? kUsual(no) ?? 1;
   /** 切点从哪来：nb 记下的或手填的；even 没有图、先均分的；driver 每段都派了人；map 按位置推的；'' 不知道 */
   const cutsOf = L => {
-    const n = L.items.length, k = kOf(L.no) || K_DEFAULT[L.no] || 1, saved = (st.cuts[st.sub] || {})[L.no];
+    const n = L.items.length, k = kOf(L.no) || kUsual(L.no) || 1, saved = (st.cuts[st.sub] || {})[L.no];
     if (!n || L.bad) return { cuts: null, how: '' };
     if (C.cutsFit(saved, n) && !L.clash) return { cuts: saved, how: st.even[L.no] ? 'even' : 'nb' };
     // 派掉的单没有位置，按规划号推。clash：圈完又重排过，记下的切点是旧的；都派完了，就照真派的分
@@ -318,7 +322,7 @@
     }
     if (keyNow() !== st.key) draw();
   };
-  const look = () => { try { const s = sub(); if (s.subBatchNo !== st.sub) { st.lines = {}; st.board = null; st.sub = s.subBatchNo; } st.batch = batchNo() || s.subBatchNo; st.totals = s.routes.filter(r => r.orderCount).map(r => ({ no: String(r.routeNo), total: r.orderCount })).sort((a, b) => a.no - b.no); return true; } catch (e) { st.totals = []; st.note = e.message; return false; } };
+  const look = () => { try { const s = sub(); if (s.subBatchNo !== st.sub) { st.lines = {}; st.board = null; st.sub = s.subBatchNo; } st.batch = batchNo() || s.subBatchNo; st.totals = s.routes.filter(r => r.orderCount).map(r => ({ no: noOf(r), total: r.orderCount })).sort((a, b) => a.no - b.no); return true; } catch (e) { st.totals = []; st.note = e.message; return false; } };
   /** NB 里勾着的正好是书签刚勾的那一段，可以放心收掉 */
   const mine = () => { if (!st.job) return false; const ids = new Set(st.job.ids); try { return [...props().checkedOrderIds].every(i => ids.has(i)); } catch { return false; } };
   /** 人点完「确认派单」的结果，看 NB 给这几单记的是谁。刚派出去，NB 的司机名单晚一下才换成新的，等几秒再说看不出是谁；now：要收掉了，不等 */
@@ -531,9 +535,9 @@
   const labels = r => [...new Set([...r.querySelectorAll('button,[class*=-btn]')].filter(vis).map(b => b.innerText.trim()).filter(x => /^[\u4e00-\u9fff]{2,8}$/.test(x)))].slice(0, 40).join(' ');
   const SENT = () => T('已复制，发给 Lin', 'Copied. Send it to Lin'), detail = msg => {
     const keys = (o, re) => Object.keys(o || {}).filter(k => re.test(k)).join(' '), of = c => (c ? `有，${keys(c.props, /./)} | ${keys(c.vnode.props, /^on[A-Z]/)}` : '没开');
-    const saved = orderPanel()?.props.storedOrders, hs = heads().filter(h => /^\s*33\d{3}/.test(h.innerText)), on = hs.find(opened)?.closest('.el-collapse-item');
+    const saved = orderPanel()?.props.storedOrders, hs = heads().filter(lineAt), on = hs.find(opened)?.closest('.el-collapse-item');
     return [`NB 排线助手 ${VER} 出错细节`, msg, `批次 ${batchNo()}，窗口 ${innerWidth}x${innerHeight}，${(navigator.userAgent.match(/Chrome\/\d+/) || [''])[0]}`, `司机面板：${of(findPart('DriverPanel'))}`, `区域面板：${of(orderPanel())}`,
-      hs.length && `线头：${hs.map(h => (h.innerText.match(/33\d{3}|\d+\s*\/\s*\d+\s*\/\s*\d+|已全部规划/g) || []).join(' ')).join('，')}`, saved && `存过的单：${Object.prototype.toString.call(saved).slice(8, -1)} ${saved?.size ?? Object.keys(saved || {}).length}`, on && `开着的线有按钮：${labels(on)}`, `看得见的按钮：${labels(document)}`, `输入框：${[...document.querySelectorAll('input')].filter(i => vis(i) && i.placeholder).map(i => i.placeholder).slice(0, 12).join(' ')}`, st.trace].filter(Boolean).join('\n');
+      hs.length && `线头：${hs.map(h => (h.innerText.match(/33\d{3}|YOW-[A-Z\d-]+|\d+\s*\/\s*\d+\s*\/\s*\d+|已全部规划/g) || []).join(' ')).join('，')}`, saved && `存过的单：${Object.prototype.toString.call(saved).slice(8, -1)} ${saved?.size ?? Object.keys(saved || {}).length}`, on && `开着的线有按钮：${labels(on)}`, `看得见的按钮：${labels(document)}`, `输入框：${[...document.querySelectorAll('input')].filter(i => vis(i) && i.placeholder).map(i => i.placeholder).slice(0, 12).join(' ')}`, st.trace].filter(Boolean).join('\n');
   };
   const fail = e => { st.note = e.message; if (e.strange) { st.diag = detail(e.message); st.trace = ''; } };
   const views = () => Object.values(st.lines).sort((a, b) => a.no - b.no).map(lineView);

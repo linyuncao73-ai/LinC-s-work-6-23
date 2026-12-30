@@ -26,7 +26,7 @@
  * nb.deliver 送掉几单：从「司机」面板消失，线头不变（2026-12-27 真 NB 就是这样）。nb.swap 换批次：批次号先变，单子 3 秒后才换；second 传 false，新批次没有 YOW。
  * window.nb 给测试用：圈区、派司机、改号。
  */
-window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false, older = false }) => {
+window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false, older = false, oldNames = false }) => {
   const { createApp, h, reactive, shallowReactive, defineComponent, watch } = Vue;
   window.clicks = []; document.head.insertAdjacentHTML('beforeend', '<style>.flying-order-dialog{position:fixed;right:20px;top:60px;width:580px;box-sizing:border-box;z-index:2100;padding:14px 18px;background:#fff;border-radius:8px;box-shadow:0 0 0 1px #cdd3dc,0 10px 40px rgba(0,0,0,.25)}.region-mode-card{display:block;margin:6px 0}.region-mode-card.is-active{outline:2px solid #409eff}.bottom-bar__assign-btn{display:inline-block;margin:0 8px;padding:2px 10px;background:#409eff;color:#fff;cursor:pointer}.el-dialog,.el-message-box{position:fixed;left:240px;top:300px;z-index:2000;max-width:640px;padding:14px 18px;background:#fff;border-radius:8px;box-shadow:0 0 0 1px #cdd3dc,0 10px 40px rgba(0,0,0,.25)}.foot{position:fixed;left:0;right:0;bottom:0;z-index:20;box-sizing:border-box;height:46px;padding:10px 12px;background:#fff;border-top:1px solid #cdd3dc}.el-message{position:fixed;left:50%;top:14px;z-index:2100;padding:8px 14px;background:#ecfdf3;border-radius:6px}</style>'); // 真 NB 的窗口浮在最上面，「分配司机」那一排在屏幕最下面
   const inRing = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [a, b] = r[i], [p, q] = r[j]; if ((b > y) !== (q > y) && x < ((p - a) * (y - b)) / (q - b) + a) c = !c; } return c; };
@@ -42,13 +42,14 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false,
     list.sort(() => rnd() - 0.5);
     return { no, counts, list, virtual, off: new Set(list.slice(0, unscheduled).map(o => o.id)) };
   });
-  const lineOf = no => all.find(l => l.no === no), byId = new Map(all.flatMap(l => l.list.map(o => [o.id, o]))), stored = new Set(all.flatMap(l => l.list.filter(o => !l.off.has(o.id)).map(o => o.id))); // stored：服务器上存过的
+  // 2026-12-30 起真 NB 把 33014 改叫 YOW-OTT-014
+  const nm = no => (older || oldNames ? no : `YOW-OTT-0${no.slice(3)}`), lineOf = no => all.find(l => l.no === no || nm(l.no) === no), byId = new Map(all.flatMap(l => l.list.map(o => [o.id, o]))), stored = new Set(all.flatMap(l => l.list.filter(o => !l.off.has(o.id)).map(o => o.id))); // stored：服务器上存过的
   const real = new Map(), drivers = new Map(); let seen = new Map(); // real：服务器上谁拿了哪单；drivers：页面上刚派的；seen：上次刷新时页面看到的
   const s = reactive({ on: {}, top: { YUL: true, YOW: true }, checked: [], session: false, who: '', sel: '', rows: [], toSel: '', drop: false, nobody: false, dialog: '', give: [], region: null, tab: '司机', loading: false, dup: false, twin: false, giving: false, spot: -1, from: ['', ''], cards: null, mode: false, open: {}, picks: [], long: false, roll: {}, tap: 'box', cap: 20, sift: '', again: 0, odd: 0, en: false, lazy: false, refuse: false, all: false, stay: false, names: {}, plan: null, to: '', draw: null, msg: '', ask: '', slow: 0, late: false, route: false, view: '', ids: [], fly: 0, flying: null, multi: false, from1: false, geo: false, hide: [], ready: false, skew: 0, flaky: 0, deaf: false, mute: '', sync: '', cover: false, batch: 'THIRD202612231200', sub: 'YOWSBT20261223003' }), sent = new Set();
   const listed = l => l.list.filter(o => !seen.has(o.id)), numbered = l => listed(l).filter(o => !l.off.has(o.id)), untaken = l => listed(l).filter(o => older || !drivers.has(o.id));
   /** 「清除排单」清的是哪些：派掉的不动；有勾着的，只清勾着的 */
   const toDrop = l => { const os = listed(l).filter(o => x.page.has(o.id) && !drivers.has(o.id)), on = os.filter(o => s.checked.includes(o.id)); return !older && on.length ? on : os; };
-  const row = l => { const os = listed(l), n = l.list.length; return { routeNo: l.no, orderCount: n, ...(older ? {} : { routedOrderCount: n - os.length, unRoutedOrderCount: os.length }), orders: older ? [] : os, virtualRoutes: Array(l.virtual).fill({}) }; };
+  const row = l => { const os = listed(l), n = l.list.length; return { routeNo: nm(l.no), orderCount: n, ...(older ? {} : { routedOrderCount: n - os.length, unRoutedOrderCount: os.length }), orders: older ? [] : os, virtualRoutes: Array(l.virtual).fill({}) }; };
   /** page：页面知道存过的；map：页面手里的号 */
   const x = shallowReactive({ v: 0, map: new Map(), page: new Set(stored), panel: [], routes: all.map(row) });
   const inner = id => `18${String(id).padStart(15, '0')}`, wrap = id => (!id ? id : driverFormat === 'object' ? { driverId: 8123, driverNo: id, driverName: '某人' } : driverFormat === 'text' ? `某人(${id})` : driverFormat === 'internal' ? 8123 : older ? Number(id) : inner(id)); // older 那时候还不知道是什么格式，几种都仿
@@ -64,7 +65,7 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false,
   /** 「司机」面板：每人的派送号都从 1 开始。以前的 NB 切过去才加载，分两批出来 */
   const people = (from = seen) => {
     const by = new Map([['20061', { id: inner(20061), driverNum: 20061, name: 'Montreal', driverRoutePlans: [{ customerOrders: [{ routeNumber: '55001', deliveryOrderSortNo: 1 }] }] }]]);
-    for (const l of all) for (const [i, id] of from) if (!sent.has(i) && byId.get(i)?.no === l.no) { const d = by.get(id) ?? { id: inner(id), driverNum: Number(id), name: s.names[id] || `\u200b司机 ${id}`, driverRoutePlans: [] }, z = plans.get(i) || 'RP1', pl = d.driverRoutePlans.find(p => p.planName === z) || (d.driverRoutePlans.push({ planName: z, customerOrders: [] }), d.driverRoutePlans[d.driverRoutePlans.length - 1]), os = pl.customerOrders; os.push({ id: i, entrustedOrderNumber: i, routeNumber: l.no, deliveryOrderSortNo: s.whole ? byId.get(i).stop + 1 : os.length + 1 }); by.set(id, d); } // s.whole：12/25 起真 NB 留着整条线的号
+    for (const l of all) for (const [i, id] of from) if (!sent.has(i) && byId.get(i)?.no === l.no) { const d = by.get(id) ?? { id: inner(id), driverNum: Number(id), name: s.names[id] || `\u200b司机 ${id}`, driverRoutePlans: [] }, z = plans.get(i) || 'RP1', pl = d.driverRoutePlans.find(p => p.planName === z) || (d.driverRoutePlans.push({ planName: z, customerOrders: [] }), d.driverRoutePlans[d.driverRoutePlans.length - 1]), os = pl.customerOrders; os.push({ id: i, entrustedOrderNumber: i, routeNumber: nm(l.no), deliveryOrderSortNo: s.whole ? byId.get(i).stop + 1 : os.length + 1 }); by.set(id, d); } // s.whole：12/25 起真 NB 留着整条线的号
     return [...by.values()];
   };
   const openDrivers = () => { s.tab = '司机'; if (!older) return; const list = people(); x.panel = []; setTimeout(() => { x.panel = list.slice(0, Math.ceil(list.length / 2)); }, 700); setTimeout(() => { x.panel = list; }, 1900); };
@@ -75,11 +76,11 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false,
     render() {
       const item = (key, open, title, toggle, body) => h('div', { class: 'el-collapse-item', key }, [h('div', { class: ['el-collapse-item__header', open && 'is-active'], onClick: toggle }, [h('span', { class: 'el-checkbox', onClick: e => { if (!auto) return; e.stopPropagation(); const ids = untaken(lineOf(key)).map(o => o.id); s.checked = ids.every(i => s.checked.includes(i)) ? s.checked.filter(i => !ids.includes(i)) : [...new Set([...s.checked, ...ids])]; } }), ` ${title}`]), open ? h('div', body()) : null]);
       const title = l => {
-        const n = l.list.length, os = listed(l), out = older || os.length < n ? n - os.length : os.filter(o => drivers.has(o.id)).length; if (s.loading) return `${l.no} 0 / 0 / 0`; if (older && out === n) return `${l.no} 已全部规划`;
-        const a = s.view === l.no ? [os.filter(o => !x.page.has(o.id)).length, os.filter(o => x.page.has(o.id) && !drivers.has(o.id)).length, os.filter(o => drivers.has(o.id)).length] : [n, n - out, out]; return `${l.no} ${a.join(' / ')}${out === n ? ' 已全部规划' : ''}`;
+        const n = l.list.length, os = listed(l), out = older || os.length < n ? n - os.length : os.filter(o => drivers.has(o.id)).length; if (s.loading) return `${nm(l.no)} 0 / 0 / 0`; if (older && out === n) return `${nm(l.no)} 已全部规划`;
+        const a = s.view === l.no ? [os.filter(o => !x.page.has(o.id)).length, os.filter(o => x.page.has(o.id) && !drivers.has(o.id)).length, os.filter(o => drivers.has(o.id)).length] : [n, n - out, out]; return `${nm(l.no)} ${a.join(' / ')}${out === n ? ' 已全部规划' : ''}`;
       };
-      return h('div', this.subBatchList.map(sb => { const k = sb.subBatchNo.slice(0, 3); return item(sb.subBatchNo, s.top[k], sb.subBatchNo, () => { s.top[k] = !s.top[k]; }, () => sb.routes.filter(r => !s.hide.includes(r.routeNo)).map(r => { const l = lineOf(r.routeNo); return item(r.routeNo, s.on[r.routeNo], l ? title(l) : r.routeNo,
-        () => { s.on[r.routeNo] = !s.on[r.routeNo]; if (l && !s.loading && older) setTimeout(() => { r.orders = listed(l); x.v++; }, 200); },
+      return h('div', this.subBatchList.map(sb => { const k = sb.subBatchNo.slice(0, 3); return item(sb.subBatchNo, s.top[k], sb.subBatchNo, () => { s.top[k] = !s.top[k]; }, () => sb.routes.filter(r => !s.hide.includes(lineOf(r.routeNo)?.no)).map(r => { const l = lineOf(r.routeNo), on = l?.no ?? r.routeNo; return item(r.routeNo, s.on[on], l ? title(l) : r.routeNo,
+        () => { s.on[on] = !s.on[on]; if (l && !s.loading && older) setTimeout(() => { r.orders = listed(l); x.v++; }, 200); },
         () => (l && listed(l).length ? [b(older ? '清除排单' : `清除排单(${toDrop(l).length})`, () => { s.ask = r.routeNo; }, !toDrop(l).length), ...(r.virtualRoutes || []).map(() => h('span', { onClick: () => { s.ask = 'v' + r.routeNo; } }, '撤销')), b('查看路线', () => {
           if (older) { s.checked = numbered(l).map(o => o.id); s.session = true; setTimeout(() => { x.map = new Map(numbered(l).map(o => [o.id, o.stop])); x.v++; }, 350); return; }
           setTimeout(() => { const os = numbered(l); if (s.loading || !os.length) return; x.map = new Map(os.map(o => [o.id, o.stop])); s.checked = os.filter(o => !drivers.has(o.id)).map(o => o.id); Object.assign(s, { view: l.no, route: false, from: ['', ''] }); x.v++; }, 700);
@@ -167,13 +168,13 @@ window.startMock = ({ lines, zones, driverFormat, dropNow = false, auto = false,
   window.nb = {
     s, all, real,
     deliver(no, from, to) { lineOf(no).list.forEach(o => { if (o.stop + 1 >= from && o.stop + 1 <= to) sent.add(o.id); }); if (!older) x.panel = people(); },
-    swap(batch, sub, drop) { s.batch = batch; setTimeout(() => { s.sub = sub; if (drop) x.routes = x.routes.filter(r => r.routeNo !== drop); x.v++; }, 3000); },
+    swap(batch, sub, drop) { s.batch = batch; setTimeout(() => { s.sub = sub; if (drop) x.routes = x.routes.filter(r => lineOf(r.routeNo)?.no !== drop); x.v++; }, 3000); },
     /** 当作点过「刷新」、排单没变：手里没有号了，要一条一条点「查看路线」 */
     forget() { x.map = new Map(); x.v++; },
     /** 当作这条线排好、入库了 */
     schedule(no) { const l = lineOf(no); l.off.clear(); l.list.forEach(o => stored.add(o.id)); x.page = new Set(stored); x.v++; },
     /** 又进来 n 单，还没排。线头的数字马上变 */
-    grow(no, n) { const l = lineOf(no); for (let i = 0; i < n; i++) { const o = { ...l.list[i], id: `N26${no}9${String(l.list.length + 1).padStart(3, '0')}`, stop: l.list.length }; l.list.push(o); l.off.add(o.id); byId.set(o.id, o); } l.counts[l.counts.length - 1] += n; const r = x.routes.find(a => a.routeNo === no), had = r.orders.length; Object.assign(r, row(l)); if (older && had) r.orders = listed(l); x.v++; },
+    grow(no, n) { const l = lineOf(no); for (let i = 0; i < n; i++) { const o = { ...l.list[i], id: `N26${no}9${String(l.list.length + 1).padStart(3, '0')}`, stop: l.list.length }; l.list.push(o); l.off.add(o.id); byId.set(o.id, o); } l.counts[l.counts.length - 1] += n; const r = x.routes.find(a => lineOf(a.routeNo)?.no === no), had = r.orders.length; Object.assign(r, row(l)); if (older && had) r.orders = listed(l); x.v++; },
     /** 先单独派掉几单飞单（号从 1 起），剩下的再从 1 排一遍。飞单从最后一区里拿 */
     strays(no, n, id) { const l = lineOf(no), by = [...l.list].sort((a, b) => a.stop - b.stop), out = by.filter(o => o.zone === l.counts.length).slice(0, n), rest = by.filter(o => !out.includes(o)); rest.forEach(o => { o.stop = 9999; }); out.forEach((o, i) => { o.stop = i; }); give(out.map(o => o.id), id); rest.forEach((o, i) => { o.stop = i; }); l.counts = l.counts.map((c, z) => (z === l.counts.length - 1 ? c - n : c)); },
     /** 派掉一部分以后，把没派的重排了一遍：号又从 1 起 */

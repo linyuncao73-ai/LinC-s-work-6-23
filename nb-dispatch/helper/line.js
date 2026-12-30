@@ -60,7 +60,7 @@
     await settle(); btns('退出框选')[0]?.click(); await S(300); await settle();
   };
   /** 起点、终点。分成一段的没有单独的，用平常那种分法的 */
-  const endsOf = no => { const e = ENDS[`${no}-${kOf(no)}`] || ENDS[`${no}-${K_DEFAULT[no]}`]; return e && [e.slice(0, 2), e.slice(2)]; };
+  const endsOf = no => { const e = ENDS[`${no}-${kOf(no)}`] || ENDS[`${no}-${kUsual(no)}`]; return e && [e.slice(0, 2), e.slice(2)]; };
   /** 动一下 NB：写着在做什么，出了错说清楚 */
   const act = async (text, f) => {
     if (st.busy) return; st.note = st.diag = ''; st.stop = false; st.busy = text; draw();
@@ -132,7 +132,7 @@
       if (rs.length < k) return T(`点「新建」，圈第 ${rs.length + 1} 区。照 1、2、3 的次序圈，号码跟着它编`, `Press 「新建」 and draw zone ${rs.length + 1}. Keep the order 1, 2, 3. The numbers follow it`);
       return looseNow() ? T(`还有 ${looseNow()} 单没分进区，点「自动分配未分组」`, `${looseNow()} orders are in no zone. Press 「自动分配未分组」`) : [T(`圈了 ${rs.length} 个区。`, `${rs.length} zones drawn. `), btn1(T(`改好 ${rs.length} 个区的名字`, `Name the ${rs.length} zones`), () => nameAll(no))];
     };
-    return el('section', { className: 'here' }, el('h3', {}, T(`正在排 ${no}`, `Scheduling ${no}`), el('span', { className: 'dim' }, T(`${total} 单`, `${total} orders`)), linked() && link.batch === st.batch ? el('span', { className: 'dim' }, T(`分 ${k} 段`, k === 1 ? '1 zone' : `${k} zones`)) : el('select', { 'aria-label': T(`${no} 分几段`, `Zones for ${no}`), onchange: e => { st.k[no] = +e.target.value; seeLine(); } }, [1, 2, 3, 4, 5].map(n => el('option', { value: n, selected: n === k }, T(`分 ${n} 段`, n === 1 ? '1 zone' : `${n} zones`)))),
+    return el('section', { className: 'here' }, el('h3', {}, T(`正在排 ${no}`, `Scheduling ${no}`), el('span', { className: 'dim', title: T(`NB 上叫 ${route(no).routeNo}`, `${route(no).routeNo} in NB`) }, T(`${total} 单`, `${total} orders`)), linked() && link.batch === st.batch ? el('span', { className: 'dim' }, T(`分 ${k} 段`, k === 1 ? '1 zone' : `${k} zones`)) : el('select', { 'aria-label': T(`${no} 分几段`, `Zones for ${no}`), onchange: e => { st.k[no] = +e.target.value; seeLine(); } }, [1, 2, 3, 4, 5].map(n => el('option', { value: n, selected: n === k }, T(`分 ${n} 段`, n === 1 ? '1 zone' : `${n} zones`)))),
         el('button', { className: 'link', onclick: () => { here.more = here.more === no ? '' : no; draw(); } }, here.more === no ? T('收起别的', 'Hide the rest') : T('别的功能', 'Everything else'))),
       odd.length > 0 && now < 3 && el('details', { open: !here.fold, ontoggle: e => { here.fold = !e.target.open; } }, el('summary', {}, T(`${odd.length} 单要看一眼，排不排点一下`, `${odd.length} ${odd.length === 1 ? 'order' : 'orders'} to check. Include or leave out`)), odd.map(o => el('p', { className: 'out' }, el('span', {}, el('b', {}, [WHY(o.why), !on.has(o.id) && T('没勾', 'left out')].filter(Boolean).join(T('，', ', '))), ` ${o.text}`), el('button', { className: 'mini', onclick: () => { orderPanel()?.vnode.props.onToggleOrder?.(o.id, route(no).orders.find(x => x.id === o.id)?.coord); setTimeout(seeLine, 300); } }, on.has(o.id) ? T('不排', 'Leave out') : T('照排', 'Include')))), odd.some(o => !on.has(o.id)) && el('p', { className: 'dim' }, T('没勾的不会排进去。最后告诉 Lin 是哪几单', 'Orders left out are not scheduled. Tell Lin which ones at the end'))),
       left.length > 12 && now < 3 && el('p', { className: 'dim' }, T(`这条线还有 ${left.length} 单没勾，不会排进去`, `${left.length} orders of this line are not ticked and will not be scheduled`)),

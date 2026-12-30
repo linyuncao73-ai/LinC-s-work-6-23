@@ -192,7 +192,7 @@
       tell(no, i, nos.length, `正在看 ${no}（${i + 1}/${nos.length}）`, `Looking at ${no} (${i + 1}/${nos.length})`); note(no);
       try { if (lineGone(no)) au.view[no] = { done: true }; else { await openAll(no); snap(no); } } catch (e) { if (st.stop) break; if (running()) throw e; au.view[no] = { err: e.message }; au.report = report(e.message, no); }
     }
-    const h = heads().find(x => /^\s*33\d{3}/.test(x.innerText) && opened(x)); if (h) h.click();
+    const h = heads().find(x => lineAt(x) && opened(x)); if (h) h.click();
     if (st.stop) st.note = T('停了', 'Stopped');
     // 趁没动手，先看要用的东西 NB 里有没有
     theMap(); need(window.google?.maps?.event && window.google.maps.LatLngBounds, T('NB 的地图还没好', 'The NB map is not ready'));

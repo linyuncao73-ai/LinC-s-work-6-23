@@ -40,7 +40,7 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
     async () => {
       const x = await night('none', { off: NOS }); await x.press('读号段'); let p = await x.panel(); await x.shot(x.nb, 'panel');
       A.match(p, /5 条还没排\n/); A.match(p, /这个批次在 NB 里还没排，没有号段可读/); A.doesNotMatch(p, /读好|有问题/); A.equal(await x.ui('button:text-is("复制号段表")').count(), 0); await calm(x); A.deepEqual(await x.nb.evaluate(() => clicks), []);
-      await x.press('排过了还在这里？复制细节发给 Lin'); const d = await x.clip(); A.match(d, /线头：33014 349 \/ 349 \/ 0，33017 199 \/ 199 \/ 0/); A.match(d, /存过的单：Set 0/); A.doesNotMatch(d, /N26|Main St|K2J|某人/);
+      await x.press('排过了还在这里？复制细节发给 Lin'); const d = await x.clip(); A.match(d, /线头：YOW-OTT-014 349 \/ 349 \/ 0，YOW-OTT-017 199 \/ 199 \/ 0/); A.match(d, /存过的单：Set 0/); A.doesNotMatch(d, /N26|Main St|K2J|某人/);
       await x.nb.evaluate(() => { nb.schedule('33017'); nb.draw('33017'); }); await x.ctx.clock.runFor(2600); await x.nb.getByRole('button', { name: '确认并入库' }).click();
       await x.press('33017'); p = await x.panel(); A.match(p, /读好 1 条，4 条还没排/); A.match(p, /33017\s*199 单，2 段/); A.doesNotMatch(p, /这个批次在 NB 里还没排/); await x.nb.evaluate(() => { __nbHelper.read('33018'); }); await x.idle(); A.match(await x.panel(), /33018 在 NB 里还没排，没有号段可读/); await x.shot(x.nb, 'one'); // 读过的线，在 NB 里又清掉了
       const t = await x.table(''); A.match(t, /33017\t33017-1NB\t1-98\t/); A.match(t, /33014\t!\t还没排/); const before = await x.bases(); await x.drop(t); const r = await x.report(); await x.shot(x.site, 'site');

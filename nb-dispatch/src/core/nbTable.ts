@@ -1,7 +1,7 @@
 import type { DriverRegistry, RouteData } from '../types';
 import { SCAN_ID_MAP, findBatch, getDefaultTimeSlot } from '../types';
 import { t } from '../i18n';
-import { applyNbRanges, baseOf, buildLines, defaultK, driverFields, extraCount, isChecked, isConfirmed, isExtra, isTeamMain, nbDriver, placeOf, rangeText, segments, teamOfNbId, zonesOf, type Line } from './nb';
+import { applyNbRanges, baseOf, buildLines, defaultK, driverFields, extraCount, isChecked, isConfirmed, isExtra, isTeamMain, nbDriver, placeOf, rangeText, sameNo, segments, teamOfNbId, zonesOf, type Line } from './nb';
 
 /**
  * 书签「NB 排线助手」复制出来的号段表。每行：线 区 起-止 单量 已派司机 邮编。
@@ -13,6 +13,7 @@ export interface NbTable { batchId: string; date: string; lines: TableLine[] }
 export const isNbTable = (text: string) => /(^|\n)NB号段/.test(text);
 
 export function parseNbTable(text: string): NbTable | null {
+  text = sameNo(text);
   if (!isNbTable(text)) return null;
   const lines = new Map<string, TableLine>();
   for (const raw of text.replace(/\r/g, '').split('\n')) {
@@ -212,6 +213,7 @@ export const isNbTotals = (text: string) => /(^|\n)NB单量\t/.test(text);
 export const isNbBoard = (text: string) => /(^|\n)NB派线\t/.test(text);
 
 export function parseNbBoard(text: string): NbBoard | null {
+  text = sameNo(text);
   if (!isNbBoard(text)) return null;
   const lines = new Map<string, NbBoard['lines'][number]>(), of = (base: string) => { const l = lines.get(base) ?? { base, total: 0, full: false, rows: [] }; lines.set(base, l); return l; };
   for (const raw of text.replace(/\r/g, '').split('\n')) {

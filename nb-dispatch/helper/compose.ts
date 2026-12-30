@@ -27,7 +27,7 @@ export function bookmarkSource(trial = false): string {
   };
   const fill: Record<string, string> = {
     '  /*MOVE*/\n': move, '  /*LINE*/\n': line, '  /*ZONE*/\n': zone, '  /*LINK*/\n': link, '  /*WHO*/\n': who, '  /*POINT*/\n': point, ...(trial ? only : Object.fromEntries(Object.keys(only).map(k => [k, '']))),
-    __VERSION__: JSON.stringify(trial ? `${news.v}-auto${news.auto}` : news.v), __BUILD__: String(news.n), __K__: JSON.stringify(DEFAULT_SPLIT_COUNTS), __ENDS__: JSON.stringify(ENDS), __ZONES_URL__: JSON.stringify(`${DATA}/zones.json`), __NEWS_URL__: JSON.stringify(`${DATA}/bookmark.json`), __WHO_URL__: JSON.stringify(`${DATA}/defaults.json`), __SITE_URL__: JSON.stringify(SITE), __CSS__: JSON.stringify(min(trial ? css + autoCss : css)),
+    __VERSION__: JSON.stringify(trial ? `${news.v}-auto${news.auto}` : news.v), __BUILD__: String(news.n), __K__: JSON.stringify(DEFAULT_SPLIT_COUNTS), __ENDS__: JSON.stringify(ENDS), __ZONES_URL__: JSON.stringify(`${DATA}/zones.json`), __LINES_URL__: JSON.stringify(`${DATA}/lines.json`), __NEWS_URL__: JSON.stringify(`${DATA}/bookmark.json`), __WHO_URL__: JSON.stringify(`${DATA}/defaults.json`), __SITE_URL__: JSON.stringify(SITE), __CSS__: JSON.stringify(min(trial ? css + autoCss : css)),
   };
   const body = Object.entries(fill).reduce((s, [k, v]) => s.split(k).join(v), [core, plan, ...(trial ? [side] : []), page].join('\n'));
   // 整行的注释和缩进不算内容：只改注释不用换版本

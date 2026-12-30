@@ -189,7 +189,7 @@ it('装完点一下：认得出是哪个书签、是不是旧的', () => {
   expect(whichBookmark('12-20')).toEqual(as(false, true, false)); expect(whichBookmark('12-24b-auto1')).toEqual(as(true, true, false));
   // NB 12/29 改版，以前的书签圈不了区、认不出派给了谁：都要换。它们自己的面板上也写着「太旧了，先别用」（min）
   for (const v of ['12-27', '12-27b', '12-28', '12-28b', '12-29', '12-29b']) { expect(whichBookmark(v), v).toEqual(as(false, true, false)); expect(otherBookmark(`NB派线\tTHIRD202612241200\t书签 ${v}`), v).toBe(true); }
-  expect(whichBookmark('12-29b-auto6')).toEqual(as(true, true, false)); expect(news.min).toBe(5);
+  expect(whichBookmark('12-29b-auto6')).toEqual(as(true, true, false)); expect(news.min).toBe(8);
   expect(whichBookmark('Claude-1229')).toEqual(as(false, false, false)); expect(otherBookmark('NB派线\tTHIRD202612241200\t书签 Claude-1229')).toBe(false); // 侧边栏的 Claude 搬过来的，不是书签
 });
 
@@ -235,5 +235,5 @@ it('普通书签的内容变了，版本号也要跟着变：员工装的是旧�
   // 这里不对，说明 helper/ 里普通书签也用的部分改过。真要改：src/data/bookmark.json 的 v 换新的、n 加 1、写一句多了什么，再把下面的指纹换成报错里的
   // 指纹里不算「多了什么」那句话；只改注释、空格、版本号本身，也不算
   const body = bookmarkSource().replace(`VER = ${JSON.stringify(news.v)}, BUILD = ${news.n}`, '');
-  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([7, '12-30b', '19ce71a895a6']);
+  expect([news.n, BOOKMARK_VERSION, createHash('sha256').update(body).digest('hex').slice(0, 12)]).toEqual([8, '12-30c', 'f391790a5fb0']);
 });

@@ -1,8 +1,8 @@
 {
-  "n": 7,
-  "min": 5,
-  "v": "12-30b",
-  "zh": "中介的子账号自己从 NB 读过来，不用翻 Excel；填名字就找得到人",
-  "en": "broker driver IDs come from NB by themselves, no more Excel; type a name to find a driver",
-  "auto": 11
+  "n": 8,
+  "min": 8,
+  "v": "12-30c",
+  "zh": "认得 NB 的新线名（YOW-OTT-014 就是 33014），分区和起点终点跟着网站更新",
+  "en": "works with the new line names in NB (YOW-OTT-014 is 33014); zones, start and end follow the site",
+  "auto": 12
 }
