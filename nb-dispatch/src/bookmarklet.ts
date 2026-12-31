@@ -10,7 +10,7 @@ export const BOOKMARK_VERSION: string = news.v, BOOKMARK_NEWS: { zh: string; en:
 /** 试用书签：多一块「自动排线」，还接得上侧边栏的 Claude 排好的线，别的都一样。在「书签和链接」里单独一个按钮 */
 export const TRIAL_VERSION = `${BOOKMARK_VERSION}-auto${news.auto}`;
 /** 这几版旧的还能用：复制出来的表和现在一样，只是少几个功能，网站不催着换。表的写法、核对的办法一变，就从这里拿掉。NB 12/29 改版，以前的都圈不了区、认不出派给了谁，全拿掉了 */
-const STILL_FINE: string[] = ['12-30f', '12-30g', '12-30h', '12-30i'];
+const STILL_FINE: string[] = ['12-30f', '12-30g', '12-30h', '12-30i', '12-31'];
 /** 侧边栏的 Claude 搬过来的表，写的是 Claude-几。不是书签，不催着换 */
 const fromClaude = (version: string) => version.startsWith('Claude-');
 const works = (version: string) => fromClaude(version) || [BOOKMARK_VERSION, ...STILL_FINE].includes(version.replace(/-auto\d*$/, ''));

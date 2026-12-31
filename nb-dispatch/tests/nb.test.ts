@@ -157,8 +157,8 @@ describe('新旧网站互不影响', () => {
   it('本机存储只写 nb_ 开头的', () => {
     const keys = [...src.matchAll(/setItem\(\s*([^,]+),/g)].map(m => m[1].trim());
     expect(keys.length).toBeGreaterThan(5);
-    for (const k of keys) expect(/^'nb_/.test(k) || ['KEY', 'STORAGE_KEY', 'PASSCODE_KEY', 'PROGRESS[i]'].includes(k), k).toBe(true);
-    expect(src).toMatch(/STORAGE_KEY = 'nb_/); expect(src).toMatch(/PASSCODE_KEY = 'nb_/); expect(src).toMatch(/KEY = 'nb_chunk/); expect(src).toMatch(/PROGRESS = \[('nb_\w+'(, )?)+\]/);
+    for (const k of keys) expect(/^'nb_/.test(k) || ['KEY', 'HAVE', 'STORAGE_KEY', 'PASSCODE_KEY', 'PROGRESS[i]'].includes(k), k).toBe(true);
+    expect(src).toMatch(/STORAGE_KEY = 'nb_/); expect(src).toMatch(/PASSCODE_KEY = 'nb_/); expect(src).toMatch(/KEY = 'nb_chunk/); expect(src).toMatch(/HAVE = 'nb_/); expect(src).toMatch(/PROGRESS = \[('nb_\w+'(, )?)+\]/);
   });
   it('云端旧数据只读一行名册，其余全是 nb- 开头', () => {
     expect([...src.matchAll(/['"`]yow-(main|roster|pending|day)[^'"`]*/g)].map(m => m[0])).toEqual(["'yow-roster"]);

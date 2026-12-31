@@ -7,4 +7,7 @@
 .map-flag.go { background: #15803d; }
 .map-flag.stop { background: #b91c1c; }
 .map-flag.depot { background: #0f172a; }
+/* 只打印一张卡：抄一份放在最外面，别的都藏起来 */
+.paper { display: none; }
+@media print { @page { size: letter; margin: 12mm; } body:has(> .paper) > :not(.paper) { display: none; } body:has(> .paper) { min-height: 0; } body > .paper { display: block; zoom: .85; } }
 button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid #0f766e; outline-offset: 2px; }

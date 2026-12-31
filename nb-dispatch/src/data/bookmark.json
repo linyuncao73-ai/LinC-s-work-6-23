@@ -1,8 +1,8 @@
 {
-  "n": 15,
+  "n": 16,
   "min": 8,
-  "v": "12-31",
-  "zh": "跟上 NB 12/31 改版；派过司机的线进了新单也能接着排；存好一条，点一下就排下一条",
-  "en": "works with the 12/31 NB update; lines with drivers can take new orders; one click goes to the next line",
-  "auto": 18
+  "v": "12-31b",
+  "zh": "面板照 1 排线、2 派司机、3 核对排好，更好认；中英文跟着网站换；中介的先留着，等报了司机再派",
+  "en": "the panel is in order: 1 schedule, 2 assign, 3 check; its language follows the site; broker ranges wait for the reply",
+  "auto": 19
 }

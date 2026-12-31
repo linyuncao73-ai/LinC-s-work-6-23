@@ -14,7 +14,7 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
     await ctx.clock.install({ time: new Date('2026-12-28T03:00:00Z') }); // 渥太华 12/27 晚上 10 点
     await ctx.route(/raw\.githubusercontent\.com/, r => (/zones/.test(r.request().url()) ? r.fulfill({ json: zones, headers: { 'access-control-allow-origin': '*' } }) : r.abort())); await ctx.route(/supabase\.co|tile\.openstreetmap/, r => r.abort());
     const site = await ctx.newPage(), nb = await ctx.newPage(); for (const g of [site, nb]) { g.on('pageerror', e => errs.push(`${name}: ${e.message}`)); g.on('dialog', d => { said.push(d.message()); d.accept(); }); }
-    await site.goto('http://localhost:4186/'); const href = await site.locator('a', { hasText: 'NB 排线助手' }).getAttribute('href'); if (english) { await site.getByRole('button', { name: 'English' }).click(); await site.waitForLoadState(); }
+    await site.goto('http://localhost:4186/'); const href = await site.locator('a', { hasText: 'NB 排线助手' }).getAttribute('href'); if (english) { await site.locator('header').getByRole('button', { name: 'English' }).click(); await site.waitForLoadState(); }
     const x = {
       site, nb, said, ctx, close: () => br.close(), text: async () => (await site.innerText('body')).replace(/[ \t]+/g, ' '), shot: (g, n) => (shots ? g.screenshot({ path: path.join(shots, `${name}-${n}.png`), fullPage: g === site }) : null),
       /** 在网站空白处按 Ctrl + V */

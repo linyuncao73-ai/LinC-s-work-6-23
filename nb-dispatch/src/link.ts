@@ -12,7 +12,7 @@ export const NB_URL = 'https://manage.neighbourexpress.com/#/m-basic/planning/in
 const NB_HOME = new URL(NB_URL).origin, BEAT = 2500, ME = 'yow-nb-site', PAGE = String(Date.now()); // PAGE：这一页每次打开都不一样
 
 /** 告诉书签的：这张表是哪个批次、每条线分几段、能派的派单表（没有表就不带）、网站上有没有要人点一下的 */
-export interface Card { batch: string; k: Record<string, number>; jobs?: string; /** NB 里排好了、这里还没有号段的线 */ need?: string[]; /** 一条号段都没有：多半是一张新表 */ bare?: boolean; ask: string }
+export interface Card { batch: string; k: Record<string, number>; jobs?: string; /** NB 里排好了、这里还没有号段的线 */ need?: string[]; /** 一条号段都没有：多半是一张新表 */ bare?: boolean; ask: string; /** 网站用的语言，面板跟着换 */ lang?: string }
 /** 收到一张表怎么回。wait：先放在书签那边，过一会儿再送；say：写在书签面板上的一句话 */
 export interface Reply { wait?: boolean; say: string }
 interface Heard { /** NB 开着的批次和每条线的单量，2.5 秒一次 */ onHello: (batch: string, totals: string, live: Live | null, /** 连着的是另一页，表由那页改，这里只看 */ look: boolean) => void; onTable: (text: string, id: string) => Reply }

@@ -25,7 +25,7 @@ interface Props {
   /** NB 那边正在排哪条、每条线到哪了 */ live: Live | null;
   /** 去 NB，请书签排这条、勾这一段。没连着、书签太旧、两边不是一批，就没有 */ onNb?: (a: Ask) => void;
 }
-interface Item { label: string; text: string; hint: string; setup: boolean; /** 单数、号段或人变了，key 就变，要重做 */ key: string; done: boolean }
+interface Item { label: string; text: string; hint: string; setup: boolean; /** 中介还没报人，这一步是先派到大号 */ big?: boolean; /** 单数、号段或人变了，key 就变，要重做 */ key: string; done: boolean }
 /** 每条线点过复制的步骤 */
 type Progress = Record<string, string[]>;
 
@@ -51,7 +51,7 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
     const nb = s.hold || !s.driverId ? { id: '' } : idOf(s, reg), key = `${rangeText(s)}|${nb.id}`, name = shownInNb(s.row, reg);
     const parked = assignState(s.row, reg) === 'parked';
     if (!nb.id || (nb.team && parked)) continue;
-    out.push({ label: nb.team ? t(`${rangeText(s)} 先派到 ${s.row.driverGroup} 大号`, `${rangeText(s)}: ${s.row.driverGroup} main ID for now`) : t(`${rangeText(s)} 的司机`, `Driver for ${rangeText(s)}`), text: nb.id, setup: false, key, done: assignState(s.row, reg) === 'ok' || clicked.has(key),
+    out.push({ label: nb.team ? t(`${rangeText(s)} 先派到 ${s.row.driverGroup} 大号`, `${rangeText(s)}: ${s.row.driverGroup} main ID for now`) : t(`${rangeText(s)} 的司机`, `Driver for ${rangeText(s)}`), text: nb.id, setup: false, big: nb.team, key, done: assignState(s.row, reg) === 'ok' || clicked.has(key),
       hint: parked ? t(`这段现在在 ${s.row.nbAssigned} 名下。NB 右边「司机」里点开 ${s.row.nbAssigned}，找到 ${line.base} 这 ${s.count} 单的规划号，点「全选」→「转单」，搜这个号，核对名字再确认。`, `These orders are under ${s.row.nbAssigned} now. In the 「司机」 (drivers) tab open ${s.row.nbAssigned}, find the plan with ${s.count} orders on ${line.base}, press 「全选」 → 「转单」 (transfer), search this ID and check the name before confirming.`) : t(`在 NB 勾好 ${rangeText(s)}，看清是 ${s.count} 单，再点「分配司机」，搜这个号，${nb.team ? '号对上了' : name ? `名字是 ${name} ` : '名字和中介报的一样'}才点「确认派单」。`, `In NB tick ${rangeText(s)}. Make sure it says ${s.count} orders. Press 「分配司机」 (assign), search this ID, and only confirm if ${nb.team ? 'the ID matches' : name ? `the name is ${name}` : 'the name matches what the broker sent'}.`) });
   }
   return out;
@@ -123,7 +123,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
       </div>
       <div>
         <p className="font-bold text-slate-900">{t('派司机：把派单表带去 NB', 'Assign drivers: take the list to NB')}</p>
-        <p className="mt-0.5 text-sm text-slate-600">{t('复制后去 NB，贴进书签的「派司机」，一段一段点「选中」。中介没报司机的，先派到他家大号；报了以后再复制一次，就是转单。', 'Copy it, paste it into "Assign drivers" in the bookmark panel, then press "Tick" one by one. Ranges without a driver go to the broker main ID first. Copy again after they reply to get the transfers.')}</p>
+        <p className="mt-0.5 text-sm text-slate-600">{t('复制后去 NB，贴进书签的「派司机」，一段一段点「选中」。写着「大号」的是中介还没报司机，先留着，等回了再复制一次。太晚了才先派到大号，回了再转单。', 'Copy it, paste it into "Assign drivers" in the bookmark panel, then press "Tick" one by one. "Main ID" means the broker has not named a driver yet: leave those, and copy again after the reply. Only when it gets late, assign to the main ID and transfer later.')}</p>
         <button onClick={() => copy(list.text, 'list')} disabled={!list.count} className="mt-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-700 disabled:opacity-40">{copied === 'list' ? t('已复制 ✓', 'Copied ✓') : list.count ? t(`复制派单表（${list.count} 段能派）`, `Copy assign list (${list.count} ready)`) : t('现在没有能派的', 'Nothing ready to assign')}</button>
       </div>
       {oldBookmark && <OldBookmark className="rounded-xl border px-4 py-3 text-sm font-bold md:col-span-2" />}
@@ -239,13 +239,13 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
             )}
             {cur.checked && cur.waiting.length > 0 && (
               <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                <span className="flex-1">{t(`等 ${cur.waiting.join('、')} 报司机。先照派单表派到他家大号上。回复来了贴进来，派单表里就会变成「转单」。`, `Waiting for ${cur.waiting.join(', ')} to send drivers. Assign to their main ID first. When you paste the reply, the assign list turns into transfers.`)}</span><button onClick={onReply} className="font-black underline underline-offset-4">{t('粘贴中介回复', 'Paste broker reply')}</button>
+                <span className="flex-1">{t(`等 ${cur.waiting.join('、')} 报司机，先派别的线。回复来了贴进来，直接派给他报的人。太晚了才先派到他家大号，回了再转单。`, `Waiting for ${cur.waiting.join(', ')} to name drivers. Assign other lines first. When the reply comes, paste it and assign their driver directly. Only when it gets late, assign to the main ID and transfer after the reply.`)}</span><button onClick={onReply} className="font-black underline underline-offset-4">{t('粘贴中介回复', 'Paste broker reply')}</button>
               </div>
             )}
             {segs.length > 1 && !cur.checked && segs[0].driverId && segs.every(s => s.driverId === segs[0].driverId) && !idOf(segs[0], registry).team && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t(`这 ${segs.length} 段都是 ${segs[0].row.driverName} 跑。上面改成分 1 段，号从头连到尾，中间不会断开跳一大截。`, `${segs[0].row.driverName} runs all ${segs.length} zones. Change it to 1 zone above so the numbers run on without a big jump.`)}</p>}
             {cur.stale && <p className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">{t('这条线在 NB 做过之后，单数、号段或司机又改了，从下面这一步起重做。', 'The orders, ranges or driver changed after you did this line in NB. Redo it from the step below.')}</p>}
 
-            {linked && <p className="rounded-2xl bg-slate-50 px-5 py-4 leading-relaxed text-slate-800"><b className="text-slate-900">{cur.done ? t(`${line.base} 做完了。`, `${line.base} is done.`) : isConfirmed(line) ? t('号段到了。', 'The ranges are in.') : live?.no === line.base ? t('NB 里正在排这条，照圈着的按钮点。', 'NB is on this line now. Follow the ring on the buttons.') : t(`在书签面板上点 ${line.base}。`, `Press ${line.base} in the bookmark panel.`)}</b>{cur.done ? '' : isConfirmed(line) ? t('要派的在面板的「派司机」里，一段一段点「选中」。', ' Assign them under "Assign drivers" in the panel, pressing "Tick" one by one.')
+            {linked && <p className="rounded-2xl bg-slate-50 px-5 py-4 leading-relaxed text-slate-800"><b className="text-slate-900">{cur.done ? t(`${line.base} 做完了。`, `${line.base} is done.`) : isConfirmed(line) ? t('号段到了。', 'The ranges are in.') : live?.no === line.base ? t('NB 里正在排这条，照圈着的按钮点。', 'NB is on this line now. Follow the ring on the buttons.') : t(`在书签面板上点 ${line.base}。`, `Press ${line.base} in the bookmark panel.`)}</b>{cur.done ? '' : isConfirmed(line) ? (cur.waiting.length > 0 && cur.items.every(i => i.done || i.setup || i.big) ? t('自己的司机都派完了，等中介的回复。', ' Our own drivers are all assigned. Waiting for the brokers.') : t('要派的在面板的「派司机」里，一段一段点「选中」。', ' Assign them under "Assign drivers" in the panel, pressing "Tick" one by one.'))
               : t(`整条线勾好，起点终点填好，分区图也描在 NB 的地图上。${zoneList.length > 1 ? '照着圈区、改好名字，点「确认并入库」' : '排好单点「应用路径」'}，号段自己过来。`, ` It ticks the line, sets start and end${zoneList.length > 1 ? ' and draws the zones on the NB map. Draw them, name them and press 「确认并入库」' : '. Schedule it and press 「应用路径」'}. The ranges come here by themselves.`)}</p>}
             {onNb && !cur.done && !isConfirmed(line) && live?.no !== line.base && <button onClick={() => onNb({ act: 'line', no: line.base })} className={`${big} bg-teal-700 text-white hover:bg-teal-800`}>{t(`去 NB 排 ${line.base}`, `Schedule ${line.base} in NB`)}<span className="block text-sm font-normal">{t('书签替你勾好整条线、填好起点终点', 'The bookmark ticks the line and sets start and end')}</span></button>}
             {linked ? <details><summary className="cursor-pointer text-sm font-bold text-slate-600">{t('书签点不动？从这里一个一个复制', 'Bookmark not working? Copy one by one here')}</summary><div className="mt-3 space-y-5">{stepBox}</div></details> : stepBox}

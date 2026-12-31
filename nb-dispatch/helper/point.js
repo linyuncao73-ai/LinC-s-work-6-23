@@ -29,7 +29,7 @@
     if (st.bare && !(st.bare.isConnected && vis(st.bare))) st.bare = null; if (st.busy || mini) return null; const g = goal(); if (!g) return (st.bare && see('取消', st.bare)) || to || (!orderPanel() && !batchNo() ? see('选择批次') : null);
     const q = st.job, win = wins(), more = g.move ? twice() : win.find(d => /已有规划号/.test(d.innerText)), d = win.find(d => (g.move ? isTo(d) : /确认派单/.test(d.innerText))); if (more) return see(g.move && q.put === 'bad' ? '取消' : '确定', more);
     if (d) return q.put === 'bad' ? see('取消', d) : q.put === 'ok' && !q.tag && !(q.odd && g.id.length > 5) ? see(g.move ? '确定' : '确认派单', d) : null;
-    if (win.length) return null; if (!g.move) return assignBar(); const h = heads().find(x => vis(x) && x.innerText.includes(q.plan)); return h ? see('转单', h.closest('.el-collapse-item')) : null;
+    if (win.length) return null; if (!g.move) return Date.now() - (q.sent || 0) > 8000 && same(g) ? assignBar() : null; /* 刚点过「确认派单」、勾着的变过了，都不指：一单没勾时点「分配司机」，NB 会全选上 */ const h = heads().find(x => vis(x) && x.innerText.includes(q.plan)); return h ? see('转单', h.closest('.el-collapse-item')) : null;
   };
 
   const ring = el('div', { className: 'ring', hidden: true, ariaHidden: 'true' }, el('b')); root.prepend(ring); let aim = null, shown = null, words = '';

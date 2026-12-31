@@ -44,7 +44,13 @@
     if (popup()) { st.note = say + T('。NB 的窗口里还是原来的人，点「取消」，再点它的「选中」', '. The NB window still has the old driver. Cancel it, then press "Tick" again'); return foot(); }
     act(say + T('，正在收掉刚才勾的', '. Clearing the old ticks'), async () => { await release(); st.note = say + T('，刚才勾的收掉了', '. The old ticks are cleared'); });
   };
+  /** 网站换了语言，面板跟着换。在面板上自己点过「EN」「中文」的，照他点的，等网站再换才跟 */
+  const speak = l => {
+    const s = store(); if ((l !== 'zh' && l !== 'en') || s.site_lang === l) return; const to = s.lang && !s.site_lang ? en : l === 'en';
+    try { localStorage.setItem(KEY, JSON.stringify({ ...s, lang: to ? 'en' : 'zh', site_lang: l })); } catch { /* 存不了就只在本页有效 */ } if (to !== en) { en = to; draw(); }
+  };
   const fromSite = m => {
+    speak(m.lang);
     const was = JSON.stringify([link.batch, link.ask]), had = link.batch === st.batch; link.batch = String(m.batch || ''); link.need = (Array.isArray(m.need) ? m.need : []).map(String).filter(no => /^33\d{3}$/.test(no)); const page = m.bare ? String(m.page || '') : link.page; if (link.batch === st.batch && (!had || page !== link.page)) { link.sync = true; link.same = 0; link.age = {}; } link.page = page; /* 网站刚换成这一批，或者重新打开以后表是空的 */ link.ask = String(m.ask || '').slice(0, 200);
     // 分几段听网站的。已经读出号段的线，照 NB 里真的
     if (m.k && link.batch === st.batch) for (const no of Object.keys(m.k)) { const k = +m.k[no]; if (/^33\d{3}$/.test(no) && k >= 1 && k <= 6 && !st.lines[no]?.items.length) st.k[no] = k; }

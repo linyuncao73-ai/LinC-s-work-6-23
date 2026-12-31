@@ -4,11 +4,11 @@ import ImportModal, { type Prefill } from './views/ImportModal';
 import NbView from './views/NbView';
 import MessagesView from './views/MessagesView';
 import SopCard from './views/SopCard';
-import InstallCard, { DaySteps, NightSteps } from './views/InstallCard';
-import BookmarkCheck from './views/BookmarkCheck';
+import InstallCard, { DaySteps, NightSteps, TrialCard, wantsTrial } from './views/InstallCard';
+import BookmarkCheck, { gotBookmark, hasBookmark } from './views/BookmarkCheck';
 import LinkStrip, { type Notice } from './views/LinkStrip';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
-import { lang, setLang, t } from './i18n';
+import { askLang, keepZh, lang, setLang, t } from './i18n';
 import { baseOf, buildFromTotals, buildLines, defaultK, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, segments, teamOfNbId, tidyRows, totalsOnly, usualOf, zonesOf, type Totals } from './core/nb';
 import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, assignState, boardDiffs, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, markMove, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
 import { arrived, linkStep, liveSay, readNow, sameBatch, seenAfter, type Live, type NbNow, type Seen } from './core/nbLink';
@@ -412,7 +412,8 @@ const AvailabilityPanel: React.FC<{
   onManualToggle: (driverId: string, setOff: boolean) => void;
   onClose: () => void;
 }> = ({ offDriverIds, registry, batchDate, onManualToggle, onClose }) => {
-  const removed = new Set(REMOVED_DRIVER_IDS), ids = companyDrivers(registry).filter(id => !removed.has(id));
+  // 没有 NB 号的在 NB 里派不了，不算「能上」，单独写一行
+  const removed = new Set(REMOVED_DRIVER_IDS), all = companyDrivers(registry).filter(id => !removed.has(id)), hasNb = (id: string) => !!nbDriver(id, 'Company', registry).id, ids = all.filter(hasNb), noNb = all.filter(id => !hasNb(id));
   const offCount = ids.filter(id => offDriverIds.has(id)).length;
   return (
     <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-6 mb-6">
@@ -429,11 +430,12 @@ const AvailabilityPanel: React.FC<{
             <button key={id} onClick={() => onManualToggle(id, !isOff)} aria-pressed={isOff}
               className={`px-3 py-1.5 rounded-xl border text-left transition-all ${isOff ? 'bg-amber-50 border-amber-300' : 'bg-emerald-50 border-emerald-200 hover:border-emerald-500'}`}>
               <span className={`block text-xs font-black ${isOff ? 'text-amber-800 line-through' : 'text-emerald-900'}`}>{registry[id].name}</span>
-              <span className={`block text-[11px] ${isOff ? 'text-amber-800' : nb ? 'text-emerald-800' : 'text-red-700'}`}>{isOff ? t('休息', 'off') : `${nb || t('没有 NB 号', 'no NB ID')}${cap ? t(`，最多 ${cap}`, `, max ${cap}`) : ''}`}</span>
+              <span className={`block text-[11px] ${isOff ? 'text-amber-800' : 'text-emerald-800'}`}>{isOff ? t('休息', 'off') : `${nb}${cap ? t(`，最多 ${cap}`, `, max ${cap}`) : ''}`}</span>
             </button>
           );
         })}
       </div>
+      {noNb.length > 0 && <p className="mt-3 text-xs text-slate-600">{t(`没有 NB 号，在 NB 里派不了：${noNb.map(id => registry[id].name).join('、')}。要用就问 Lin 要号，填在「名册」里。`, `No NB ID, so they cannot be assigned in NB: ${noNb.map(id => registry[id].name).join(', ')}. To use one, ask Lin for the ID and enter it under "Roster".`)}</p>}
     </div>
   );
 };
@@ -935,10 +937,10 @@ const BookmarksView: React.FC = () => {
   ];
   return (
     <div className="space-y-6">
+    <NightSteps open />
     <SopCard />
-    <NightSteps />
-    <DaySteps />
     <InstallCard open />
+    <DaySteps />
     <div className="bg-white rounded-3xl shadow-sm border border-slate-100 p-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-6">
       {bookmarks.map((b, i) => (
         <a key={i} href={b.url} onClick={e => { if (b.url === NB_URL) { e.preventDefault(); showNb(); } }} target="_blank" rel="noopener noreferrer" className="p-6 rounded-2xl bg-slate-50 border border-slate-100 hover:border-orange-200 hover:bg-orange-50 transition-all group">
@@ -948,6 +950,7 @@ const BookmarksView: React.FC = () => {
         </a>
       ))}
     </div>
+    <TrialCard />
     </div>
   );
 };
@@ -1503,7 +1506,7 @@ const App: React.FC = () => {
     const saved = localStorage.getItem('nb_dispatch_routes');
     return saved ? tidyRows(JSON.parse(saved), INITIAL_DRIVER_REGISTRY) : [];
   });
-  const [view, setView] = useState<'main' | 'reports' | 'allocations' | 'print' | 'bookmarks' | 'drivers'>('main');
+  const [view, setView] = useState<'main' | 'reports' | 'allocations' | 'print' | 'bookmarks' | 'drivers'>(wantsTrial() ? 'bookmarks' : 'main'); // 网址后面带 ?auto，直接到试用书签
   const [deletedDriverIds, setDeletedDriverIds] = useState<string[]>(() => {
     try { return liveTombstones(JSON.parse(localStorage.getItem('nb_dispatch_deleted') || '[]')); } catch { return []; }
   });
@@ -1795,7 +1798,7 @@ const App: React.FC = () => {
       setShowHistoryModal(false);
       setCloudStatus({ type: 'success', message: t(`这是 ${entry.dateLabel} 的排线`, `Showing the board from ${entry.dateLabel}`) });
     } catch (err: any) {
-      setCloudStatus({ type: 'error', message: err.message || t('没打开，再试一次', 'Could not open it. Try again') });
+      cloudError(err, t('没打开，再试一次', 'Could not open it. Try again'));
     }
   };
 
@@ -1864,7 +1867,22 @@ const App: React.FC = () => {
     try { localStorage.setItem('nb_cloud_seen', iso); } catch { /* non-fatal */ }
   };
 
+  /** 新电脑没填团队口令：存之前问一次，点「取消」就去填。答应过先这样存的，不再问 */
+  const mayStorePlain = () => {
+    if (getTeamPasscode() || localStorage.getItem('nb_plain_ok')) return true;
+    const ok = window.confirm(t('这台电脑还没填团队口令。这样存上去不加密，也不带司机名字。\n有口令的点「取消」，填好再存。口令问 Lin。\n没有口令，点「确定」先这样存。', 'No team passcode on this computer. The copy will not be locked, and driver names are left out.\nIf you have the passcode, press Cancel and enter it first. Ask Lin for it.\nPress OK to save without it.'));
+    if (!ok) { setShowApiKeyModal(true); return false; }
+    try { localStorage.setItem('nb_plain_ok', '1'); } catch { /* 下次再问 */ } return true;
+  };
+  /** 云端那份加了密，这台没口令或者填错了：说清楚，把填口令的窗口打开 */
+  const cloudError = (err: any, other: string) => {
+    if (!/口令/.test(err?.message ?? '')) return setCloudStatus({ type: 'error', message: err?.message || other });
+    setCloudStatus({ type: 'error', message: getTeamPasscode() ? t('团队口令不对，打不开云端那份。口令问 Lin。', 'The team passcode is wrong, so the cloud copy cannot be opened. Ask Lin for it.') : t('云端那份加了密。填上团队口令，再点一次。口令问 Lin。', 'The cloud copy is locked. Enter the team passcode, then try again. Ask Lin for it.') });
+    setShowApiKeyModal(true);
+  };
+
   const handleCloudSave = async () => {
+    if (!mayStorePlain()) return;
     setCloudStatus({ type: 'loading', message: t('正在存到云端…', 'Saving to the cloud…') });
     try {
       // Don't blindly clobber a colleague's newer snapshot
@@ -1908,7 +1926,7 @@ const App: React.FC = () => {
       markCloudSeen(result.updatedAt);
       setCloudStatus({ type: 'success', message: t(`这是云端 ${formatSavedTime(result.updatedAt)} 存的`, `Showing the cloud copy saved at ${formatSavedTime(result.updatedAt)}`) });
     } catch (err: any) {
-      setCloudStatus({ type: 'error', message: err.message || t('没打开，再试一次', 'Could not open it. Try again') });
+      cloudError(err, t('没打开，再试一次', 'Could not open it. Try again'));
     }
   };
 
@@ -2191,7 +2209,7 @@ const App: React.FC = () => {
   const card = useMemo<Card>(() => ({
     batch: routes.length ? cardBatch : '', k: Object.fromEntries(buildLines(routes).filter(l => l.total > 0).map(l => [l.base, zonesOf(l).length])), jobs: routes.length ? assignList(routes, registry, offDriverIdsFinal, cardBatch, true).text : undefined, need: here?.miss ?? [], bare: !!here && !here.ranged, ask: '',
   }), [routes, registry, offDriverIdsFinal, cardBatch, here]);
-  const [link, nbBookmark, askNb] = useNbLink({ ...card, ask: notices.find(n => n.ask)?.text ?? '' }, { onHello: onNbHello, onTable: onNbTable }), linked = link === 'on' || link === 'other';
+  const [link, nbBookmark, askNb] = useNbLink({ ...card, lang, ask: notices.find(n => n.ask)?.text ?? '' }, { onHello: onNbHello, onTable: onNbTable }), linked = link === 'on' || link === 'other';
   /** 切到 NB，让书签接着做。只在两边是同一批、书签听得懂的时候有 */
   const toNb = () => { if (link === 'on') showNb(); else setNbLast(t('已经告诉 NB 了，切到 NB 那一页看。', 'NB has been told. Switch to the NB tab.')); }; // 另一页打开的 NB，浏览器不让从这一页切过去
   const goNb = linked && twin && nbLive ? (a: Ask) => { toNb(); askNb(a); } : undefined;
@@ -2410,6 +2428,9 @@ const App: React.FC = () => {
 
   const availableCompanyDrivers = useMemo(() => companyDrivers(registry).filter(id => !offDriverIdsFinal.has(id)), [registry, offDriverIdsFinal]);
   const showLanding = !hasStarted && routes.length === 0 && !loading;
+  // 这台电脑还没装过书签：首页先教装书签，装好了自己收起来
+  const [ready, setReady] = useState(hasBookmark), nowReady = useCallback(() => { gotBookmark(); setReady(true); }, []);
+  const [asking, setAsking] = useState(askLang);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] font-sans">
@@ -2469,7 +2490,7 @@ const App: React.FC = () => {
               <button onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} className="h-10 px-3 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 transition-all">{lang === 'zh' ? 'English' : '中文'}</button>
             </div>
         </header>
-        <BookmarkCheck linked={linked} onInstall={trial => { if (trial) window.history.replaceState(null, '', '?auto'); setView('bookmarks'); window.scrollTo(0, 0); }} />
+        <BookmarkCheck linked={linked} onReady={nowReady} onInstall={trial => { if (trial) window.history.replaceState(null, '', '?auto'); setView('bookmarks'); window.scrollTo(0, 0); }} />
         {cloudStatus && (
           <div className={`fixed top-20 left-1/2 -translate-x-1/2 z-[1090] px-5 py-2.5 rounded-2xl text-xs flex items-center gap-2 shadow-lg border ${
             cloudStatus.type === 'loading' ? 'bg-blue-50 text-blue-700 border-blue-100'
@@ -2489,6 +2510,14 @@ const App: React.FC = () => {
         )}
 
         <main className="max-w-7xl mx-auto px-4 md:px-8 mt-8">
+            {asking && (
+              <div role="group" aria-label="Language" className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm">
+                <b className="mr-auto text-slate-900">Read this site in English? 用中文还是英文？</b>
+                <button onClick={() => setLang('en')} className="rounded-lg bg-teal-700 px-5 py-2 font-bold text-white hover:bg-teal-800">English</button>
+                <button onClick={() => { keepZh(); setAsking(false); }} className="rounded-lg border border-slate-300 px-5 py-2 font-bold text-slate-800 hover:bg-slate-50">中文</button>
+              </div>
+            )}
+            {view === 'main' && showLanding && !ready && <InstallCard onHave={nowReady} />}
             {view !== 'drivers' && view !== 'bookmarks' && !loading && <LinkStrip state={link} version={nbBookmark} line={nbLast} live={liveSay(nbLive)} here={linked && nbNow && twin ? here : null} noBatch={linked && !nbNow} onRead={goNb && (nos => goNb({ act: 'read', nos }))} notices={link === 'on' ? notices : notices.filter(n => /^(odd|plan|cloud|undo)$/.test(n.id))} onInstall={() => { setView('bookmarks'); window.scrollTo(0, 0); }} />}
             {otherDay && view !== 'drivers' && view !== 'bookmarks' && !loading && !(link === 'on' && step.go === 'ask') && (
               <div role="alert" className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-amber-950">
@@ -2539,23 +2568,19 @@ const App: React.FC = () => {
                       <div className="py-10 max-w-2xl mx-auto space-y-6">
                           <div>
                             <h2 className="text-3xl font-black text-slate-900 tracking-tight">{t(`排 ${dispatchDate} 的班`, `Plan the ${dispatchDate} shift`)}</h2>
-                            <ol className="mt-4 list-decimal pl-5 space-y-1.5 text-slate-700">
-                              <li>{t('点上面的「打开 NB」，选好批次，点书签「NB 排线助手」。单量自己过来，默认司机也派好了。', 'Press "Open NB" above, pick the batch and click the "NB helper" bookmark. The volumes come over and the default drivers are filled in.')}</li>
-                              <li>{t('在这里看看谁休息、谁跑哪条线。', 'Check here who is off and who runs what.')}</li>
-                              <li>{t('在 NB 的书签面板上点线号，一条一条排线、圈区。存好一条，号段自己过来。', 'Press the line numbers in the bookmark panel in NB and schedule line by line. The ranges come over as each line is saved.')}</li>
-                              <li>{t('要派的单自己出现在面板里，一段一段派。再照「3 发群」发消息，中介回了司机号就贴回来。', 'What to assign shows up in the panel by itself. Then send the messages from "3 Messages", and paste the broker replies when they come.')}</li>
-                            </ol>
+                            <p className="mt-2 text-slate-700">{t('点上面的「打开 NB」开始。单量自己过来，默认司机也派好了，不用抄。', 'Press "Open NB" above to start. The volumes come over by themselves and the default drivers are filled in.')}</p>
                           </div>
-                          <div className="flex flex-wrap gap-3">
-                              <button onClick={() => openImport()} className="flex-1 bg-white border border-slate-300 text-slate-900 py-3 px-6 rounded-2xl font-bold text-sm hover:border-teal-600">{t('粘贴单量', 'Paste volumes')}</button>
-                              <button onClick={handleCloudLoad} className="flex-1 bg-white border border-slate-300 text-slate-900 py-3 px-6 rounded-2xl font-bold text-sm hover:border-teal-600">{t('打开同事存的', "Open a colleague's board")}</button>
-                              <label className="flex-1 bg-white border border-slate-300 text-slate-900 py-3 px-6 rounded-2xl font-bold text-sm text-center cursor-pointer hover:border-teal-600">
+                          <NightSteps open />
+                          <p className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-sm text-slate-600 [&>button]:font-bold [&>button]:text-teal-800 [&>button]:underline [&>button]:underline-offset-4">
+                              {t('不从 NB 开始：', 'Start another way: ')}
+                              <button onClick={() => openImport()}>{t('粘贴单量', 'Paste volumes')}</button>
+                              <button onClick={handleCloudLoad}>{t('打开同事存的', "Open a colleague's board")}</button>
+                              <label className="cursor-pointer font-bold text-teal-800 underline underline-offset-4">
                                   {t('用截图（要 key）', 'Use a screenshot (needs a key)')}
                                   <input type="file" onChange={handleImageUpload} className="hidden" accept="image/*" />
                               </label>
-                          </div>
-                          <InstallCard />
-                          <NightSteps />
+                          </p>
+                          {ready && <InstallCard />}
                       </div>
                     ) : (
                       /* Regular Views with Data */

@@ -203,7 +203,7 @@ const LINES = [
 
   // ---- 名册粘贴、英文界面
   await nav('名册').click(); await paste('#nb-roster', 'NB 司机号\t姓名\t归属\t类型\tUni 号\n90017003\tCarl Test\tParfait\tDSP 司机\t\n90008\tTest Ben\t公司\t公司司机\t5528'); A.match(await text(site), /对好 1 个个人司机，新加 1 个中介司机/); await shot(site, '15-roster');
-  await site.getByRole('button', { name: 'English' }).click(); await site.waitForLoadState(); await nav('2 NB steps').click(); t = await text(site); const zh = t.replace(/「[^」]*」/g, '').match(/[\u4e00-\u9fff]+/g); A.deepEqual(zh?.filter(w => !/^(中文)$/.test(w)) ?? [], []); await shot(site, '16-english', { fullPage: true });
+  await site.getByRole('group', { name: 'Language' }).getByRole('button', { name: 'English' }).click(); await site.waitForLoadState(); A.equal(await site.getByRole('group', { name: 'Language' }).count(), 0); await nav('2 NB steps').click(); t = await text(site); const zh = t.replace(/「[^」]*」/g, '').match(/[\u4e00-\u9fff]+/g); A.deepEqual(zh?.filter(w => !/^(中文)$/.test(w)) ?? [], []); await shot(site, '16-english', { fullPage: true });
   for (const [n, id] of [['1 Drivers', '1'], ['3 Messages', '3'], ['4 Print', '4']]) { await nav(n).click(); const left = (await text(site)).replace(/「[^」]*」/g, '').match(/[\u4e00-\u9fff]+/g)?.filter(w => w !== '中文') ?? []; A.deepEqual(left, [], `英文第 ${id} 页还有中文`); }
 
   // ---- 以前的 NB 不知道司机字段是什么格式，换几种写法，书签都认得；认不出的写 ?

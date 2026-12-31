@@ -5,6 +5,10 @@ import { t } from '../i18n';
 
 declare global { interface Window { __nbHelper?: { version: string } } }
 const KEY = 'nb_bookmark_tried';
+const HAVE = 'nb_bookmark_ok';
+/** 这台电脑装好过书签没有：在网站上点过、连上过 NB、贴过书签复制的表，都算 */
+export const hasBookmark = () => { try { return !!localStorage.getItem(HAVE) || !!localStorage.getItem('nb_link_totals'); } catch { return true; } };
+export const gotBookmark = () => { try { localStorage.setItem(HAVE, '1'); } catch { /* 下次还排在最前面 */ } };
 /** 拖过、复制过书签，记下时间 */
 export const markTried = () => { try { localStorage.setItem(KEY, String(Date.now())); } catch { /* 记不下来就不提醒 */ } };
 const forget = () => { try { localStorage.removeItem(KEY); } catch { /* 同上 */ } };
@@ -14,15 +18,15 @@ const jumpedHere = () => {
 };
 
 /** 装完书签，在网站上点一下就知道装对没有：书签的面板一出现就收掉，换成一句话 */
-export default function BookmarkCheck({ linked, onInstall }: { /** 和 NB 连上过，书签就是好的 */ linked: boolean; onInstall: (trial: boolean) => void }) {
+export default function BookmarkCheck({ linked, onReady, onInstall }: { /** 和 NB 连上过，书签就是好的 */ linked: boolean; /** 书签能用 */ onReady: () => void; onInstall: (trial: boolean) => void }) {
   const [version, setVersion] = useState(''), [jumped, setJumped] = useState(jumpedHere);
   useEffect(() => {
-    const look = () => { const h = window.__nbHelper; if (!h) return; document.querySelector('#nb-helper')?.remove(); delete window.__nbHelper; forget(); setJumped(false); setVersion(h.version); };
+    const look = () => { const h = window.__nbHelper; if (!h) return; document.querySelector('#nb-helper')?.remove(); delete window.__nbHelper; forget(); setJumped(false); setVersion(h.version); if (!whichBookmark(h.version).old) onReady(); };
     // 贴得进书签复制的表，说明书签是好的，不用再问
-    const used = (e: ClipboardEvent) => { if (/^NB(?:单量|号段)\t/.test(e.clipboardData?.getData('text') ?? '')) { forget(); setJumped(false); } };
+    const used = (e: ClipboardEvent) => { if (/^NB(?:单量|号段)\t/.test(e.clipboardData?.getData('text') ?? '')) { forget(); setJumped(false); onReady(); } };
     const o = new MutationObserver(look); o.observe(document.body, { childList: true }); document.addEventListener('paste', used); return () => { o.disconnect(); document.removeEventListener('paste', used); };
   }, []);
-  useEffect(() => { if (linked) { forget(); setJumped(false); } }, [linked]);
+  useEffect(() => { if (linked) { forget(); setJumped(false); setVersion(v => (v && whichBookmark(v).old ? v : '')); onReady(); } }, [linked]);
   if (!version && !jumped) return null;
   const { trial, old, behind } = whichBookmark(version), good = !!version && !old && !behind, latest = trial ? TRIAL_VERSION : BOOKMARK_VERSION, close = () => { forget(); setJumped(false); setVersion(''); };
   const box = `fixed top-20 left-1/2 z-[1095] w-[min(92vw,32rem)] -translate-x-1/2 rounded-2xl border p-5 text-sm shadow-xl ${good ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : behind ? 'border-sky-300 bg-sky-50 text-sky-950' : 'border-amber-300 bg-amber-50 text-amber-950'}`;

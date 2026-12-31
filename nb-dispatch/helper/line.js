@@ -152,7 +152,7 @@
         k > 1 && el('div', { className: 'bar' }, el('span', { className: 'dim' }, T('区名点一下就复制：', 'Press a zone name to copy it:')), Array.from({ length: Math.max(k, rs.length) }, (_, i) => cp(`${no}-${i + 1}NB`, `${no}-${i + 1}NB`)))));
   };
   /** 还没排的线：点线号就开始排。said：读过，NB 说没排的，才给「复制细节」 */
-  const todoBox = (nos, said) => el('section', {}, el('h3', {}, said ? T(`还没排的 ${nos.length} 条`, `${nos.length} not scheduled yet`) : T('排线：点一条开始', 'Schedule: pick a line')), el('div', { className: 'bar' }, nos.map((no, i) => el('button', { className: i || here.no ? 'mini' : 'mini main', disabled: !!st.busy, onclick: () => start(no) }, no))),
+  const todoBox = (nos, said) => el('section', {}, el('h3', {}, said ? T(`1 排线：还没排的 ${nos.length} 条`, `1 Schedule: ${nos.length} to go`) : T('1 排线：点一条开始', '1 Schedule: pick a line')), el('div', { className: 'bar' }, nos.map((no, i) => el('button', { className: i || here.no || atWork() ? 'mini' : 'mini main', disabled: !!st.busy, onclick: () => start(no) }, no))),
     el('p', { className: 'dim' }, T('点线号，替你勾上整条线、填好起点终点。已经排过的，直接读号段。', 'Press a number to tick the line and set its start and end. If it is already scheduled, its ranges are read instead. '), said && el('button', { className: 'link', onclick: e => copy(detail('线排过了，还说没排'), e.currentTarget, SENT()) }, T('排过了还在这里？复制细节发给 Lin', 'Already scheduled? Copy details for Lin'))));
 
   /* ---- 人在 NB 里存好一条线：切点在框选面板上，号在页面里，直接记下来，不用再点「读号段」 ---- */
