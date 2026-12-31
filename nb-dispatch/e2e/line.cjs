@@ -65,8 +65,8 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
       await x.clear(); await x.follow(SAVE); await x.run(500); await x.shot('9-confirm'); await x.follow(SAVE, 0); await x.run(1500); A.deepEqual(await x.lines(), {}); await x.run(3000); A.deepEqual(await x.lines(), { 33014: cut }); A.match(await x.card(), /✓ 33014 存好了，3 段/); p = await x.panel(); A.match(p, /33014\s*349 单，3 段/); A.equal(await x.here(), ''); A.equal((await x.st()).polys, 0); A.equal(await x.ring(), ''); await x.shot('10-saved');
       A.deepEqual(await x.did(), [SAVE]); // 存是人点的，书签一下都没点
       A.deepEqual(await x.nb.evaluate(() => { const l = nb.all.find(a => a.no === '33014'), st = __nbHelper.state; return l.list.filter(o => st.lines['33014'].num.get(o.id) !== o.stop + 1).length; }), 0);
-      // 不用自己收，直接点下一条：上一条替人收掉
-      await x.press('33018'); s = await x.st(); A.deepEqual([s.n, s.session, s.draw], [302, false, null]); near(s.from, '33018', 2); A.match(await x.here(), /正在排 33018/); await x.shot('11-next'); await x.nb.close(); log('照着圈点，一条接一条');
+      // 不用自己收，也不用回面板找：卡片上就有下一条
+      A.match(await x.card(), /接着排 33018/); await x.ui('.card button:text-is("接着排 33018")').click(); await x.idle(); s = await x.st(); A.deepEqual([s.n, s.session, s.draw], [302, false, null]); near(s.from, '33018', 2); A.match(await x.here(), /正在排 33018/); await x.shot('11-next'); await x.nb.close(); log('照着圈点，一条接一条');
     },
     // ---- 人自己圈：提示跟着走，名字点一下改好。圈好刚点完存，马上点下一条，号段照样记得住
     async ctx => {
@@ -150,6 +150,18 @@ const LINES = [{ no: '33014', counts: [116, 117, 116], unscheduled: 999 }, { no:
       const x = await night(ctx, 'en', { english: true }), zh = async () => ((await x.panel()) + (await x.card()) + (await x.nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.ring').innerText))).replace(/「[^」]*」/g, '').match(/[\u4e00-\u9fff]+/g)?.filter(w => w !== '中文') ?? []; A.deepEqual(await zh(), []); await x.press('33019'); A.deepEqual(await zh(), []); await x.run(500); A.deepEqual(await zh(), []); await x.shot('1');
       await x.solve(); await x.ui('button:text-is("Draw the 2 zones")').click(); await x.run(9000); A.deepEqual(await zh(), []); await x.shot('2'); await x.idle(); A.deepEqual(await zh(), []); await x.shot('3'); A.match(await x.card(), /✓ 2 zones drawn and named for 33019/); await x.store(); await x.run(5000); A.match(await x.card(), /✓ 33019 is saved, 2 ranges/); A.deepEqual(await zh(), []);
       await x.press('33014'); await x.solve(); await x.zone('33014'); A.deepEqual(await zh(), []); await x.follow('自动分配未分组'); await x.run(2600); A.deepEqual(await zh(), []); await x.press('Name the 3 zones'); A.deepEqual(await zh(), []); await x.nb.close(); log('英文');
+    },
+    // ---- 最后一条存好了：说都排好了，不再指下一条
+    async ctx => {
+      const x = await night(ctx, 'last', { lines: LINES.slice(1, 2) }); await x.press('33018'); await x.solve(); await x.ui('button:text-is("圈好 2 个区")').click(); await x.idle(); await x.store(); await x.run(5000); A.match(await x.card(), /✓ 33018 存好了，2 段[^]*这批都排好了，可以派司机了/); A.doesNotMatch(await x.card(), /接着排/); await x.shot('1'); await x.nb.close(); log('排完最后一条');
+    },
+    // ---- 派过一段、又进来 40 单：NB 勾整条线会带上派掉的（12/31 起），书签只留新单。读过一遍，马上再读，不会又刷新一次 NB
+    async ctx => {
+      const x = await night(ctx, 'more', { lines: [{ no: '33014', counts: [116, 117, 116], far: true }, { no: '33026', counts: [60, 72, 71] }], set: () => { nb.assign('33014', 1, 349, '90008'); nb.grow('33014', 40); nb.assign('33026', 1, 60, '90001'); nb.reopen(); } });
+      const count = t => x.nb.evaluate(t => clicks.filter(c => c === t).length, t), press = async no => { await x.nb.evaluate(no => { __nbHelper.read(no); }, no); await x.idle(); };
+      await press('33026'); const n = await count('刷新'); await press('33026'); await press('33026'); A.equal(await count('刷新'), n, '刚读过又去刷新'); let p = await x.panel(); await x.shot('0'); A.match(p, /33026\s*203 单，已派 60 单[^]*1-60 90001\s*61-132\s*133-203/); A.doesNotMatch(p, /地址可疑/); // 派掉的单不再说地址可疑
+      await x.press('33014'); let s = await x.st(); await x.shot('1'); A.equal(s.n, 40, await x.panel()); A.ok(await x.nb.evaluate(() => nb.s.checked.every(i => !nb.real.has(i)))); A.match(await x.here(), /勾了 40 单/);
+      await x.follow('排单'); await x.follow('开始排单', 1700); await x.follow('应用此结果', 1700); A.equal(await x.nb.evaluate(() => nb.s.ids.length), 40); await x.ui('button:text-is("圈好 3 个区")').click(); await x.idle(); await x.store(); await x.run(9000); await x.shot('2'); A.match(await x.card(), /✓ 33014 新排的 40 单存好了[^]*直接在 NB 里派/); for (const i of [0, 1]) { if (i) await press('33014'); p = await x.panel(); await x.shot(`3-${i}`); A.match(p, /33014[^]*派掉一部分以后又重排过/); } log('派过以后又进来新单');
     },
   ];
   const only = process.env.ONLY; if (only) all.splice(0, all.length, ...only.split(',').map(i => all[+i]));

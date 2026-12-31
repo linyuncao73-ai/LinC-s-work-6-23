@@ -77,8 +77,8 @@
   const fsa = o => (o.postalCode || '').replace(/\s/g, '').slice(0, 3).toUpperCase();
   /** NB 按邮编分线。邮编写错的单，进的线和位置对不上：说出位置在哪条线那边 */
   const elsewhere = (no, o) => { const at = o.coord && Object.keys(lineMap || {}).find(k => k !== no && lineMap[k].some(r => C.inRing(o.coord.x, o.coord.y, r))); return at ? T(`位置在 ${at} 那边，多半是邮编写错了`, `the pin is in ${at}, so the postal code is probably wrong`) : ''; };
-  /** 地址可疑的单，why 是为什么（zone.js 的 oddOf） */
-  const suspects = (no, os) => { const w = oddOf(no, os); return os.flatMap((o, i) => (w[i] ? [{ id: o.id, why: w[i], text: [o.id, o.address, o.postalCode, w[i] === 'far' && elsewhere(no, o)].filter(Boolean).join(' | ') }] : [])); };
+  /** 地址可疑的单，why 是为什么（zone.js 的 oddOf）。派过人的不用再管 */
+  const suspects = (no, os) => { const w = oddOf(no, os), d = orderPanel()?.props.orderDriverMap; return os.flatMap((o, i) => (w[i] && !has(d, o.id) ? [{ id: o.id, why: w[i], text: [o.id, o.address, o.postalCode, w[i] === 'far' && elsewhere(no, o)].filter(Boolean).join(' | ') }] : [])); };
   /** 这单派给了谁。NB 记的是内部编号，不是 900 开头的司机号；「司机」名单里两个都有，对得上就换成司机号。以前的版本格式不一定：数字、文字、对象里找得到 YOW 的号也算，找不到写 ? */
   const driverId = v => {
     if (v === null || v === undefined || v === '') return '';
@@ -118,17 +118,17 @@
     if (picked()) { btn('清空')?.click(); await until(() => !picked(), 3000); await S(200); }
   };
 
-  /* ---- 派过司机以后：派掉的单不在「区域」里了，只有「司机」面板看得到 ---- */
+  /* ---- 派过司机以后。12/30 以前，刷新一下派掉的单就不在「区域」里了，只有「司机」面板看得到；12/31 起 NB 又把它们放回来，带着号和司机，可是没有地址、邮编。两种都认 ---- */
   const started = () => st.jobs.length > 0 || sub().routes.some(r => r.routedOrderCount > 0) || heads().some(h => lineAt(h) && (/已全部规划/.test(h.innerText) || counts(h).slice(1).filter(Boolean).length === 2)) || sub().routes.some(r => (r.orders || []).some(o => get(props().orderDriverMap, o.id)));
   /** 页面上的单子、号是不是三分钟里刚加载的 */
   const recent = () => { const t = Date.now() - st.fresh; return t >= 0 && t < 180000; };
-  /** 页面上谁拿了哪单还新不新。派过、转过以后没刷新，或者刷新过去三分钟了，就算旧的。刚刷过的不再等一遍 */
-  const aged = () => !recent() || st.given > st.fresh || sub().routes.some(r => (r.orders || []).some(o => get(props().orderDriverMap, o.id)));
+  /** 页面上谁拿了哪单还新不新。派过、转过以后没刷新，或者刷新过去三分钟了，就算旧的。刚刷过的不再等一遍。NB 自己放回来的（没有地址）、上次刷新完就有司机的（known），是新的；别的有司机的单，是刷新以后才派的 */
+  let known = new Set(); const taken = () => { const d = props().orderDriverMap; return sub().routes.flatMap(r => (r.orders || []).filter(o => get(d, o.id))); }, aged = () => !recent() || st.given > st.fresh || taken().some(o => (o.address || o.postalCode) && !known.has(o.id));
   /** 点 NB 的「刷新」，等它加载完：单子、存过的号、「司机」面板一起换成新的。用了结果还没存的，刷新就没了，所以先看一眼。NB 说得出在不在加载，加载完马上接着做；说不出的旧版本，等单数从 0 回来 */
   const freshen = async () => {
     if (applied()) guard(); const nos = st.totals.map(l => l.no); need(btn('刷新'), T('没看到 NB 的「刷新」', 'Cannot find 「刷新」 (refresh) in NB')).click();
     if (await until(loading, 1500)) need(await until(() => !loading(), 40000), T('NB 刷新了很久还没好。等它好了再点一次', 'NB is taking very long to refresh. Try again when it is done')); else { await S(5000); await until(() => !orderPanel() || heads().some(h => /^\s*YOWSBT/.test(h.innerText)), 10000); }
-    await showArea(); await until(() => nos.every(no => partOf(no)?.orderCount > 0), loading() === false ? 1500 : 15000); await S(300);
+    await showArea(); await until(() => nos.every(no => partOf(no)?.orderCount > 0), loading() === false ? 1500 : 15000); await S(300); known = new Set(part(taken, []).map(o => o.id));
   };
   /** 「司机」面板里的人。它藏着的时候名单也在，不用切过去；还没有，才点开等一等 */
   const driversIn = async () => { if (!panelList().length) sideTab(/^司\s*机$/)?.click(); return until(() => panelList().length || (loading() === false && findPart('DriverPanel')), 15000); };
@@ -177,6 +177,8 @@
 
   /** 存过号的单有几单 */
   const storedIn = no => (route(no).orders || []).filter(o => has(props().storedOrders, o.id)).length;
+  /** 还没派的单，和这些单是不是大半存过了 */
+  const undone = no => (route(no).orders || []).filter(o => !get(props().orderDriverMap, o.id)), saved = no => { const os = undone(no); return os.filter(o => has(props().storedOrders, o.id)).length * 2 >= os.length; };
   /** 单子都加载出来没有：NB 知道还有几单没派。加载过的线 NB 会留着，不用展开 */
   const loaded = no => { const r = route(no), n = (r.orders || []).length; return n > 0 && n >= (r.unRoutedOrderCount ?? counts(head(no))[1] ?? r.orderCount); };
   /** 展开一条线，等它的单子加载出来 */
@@ -213,14 +215,19 @@
     const q = route(L.no); L.suspects = suspects(L.no, os);
     if ((q.virtualRoutes || []).length) L.warn.push(T(`有 ${q.virtualRoutes.length} 条虚拟路线，先在 NB 撤掉`, `${q.virtualRoutes.length} virtual routes. Revoke them in NB first`));
     if (os.length > L.total) L.warn.push(T(`总数 ${L.total}，却看到 ${os.length} 单`, `Total ${L.total}, but ${os.length} orders are visible`));
-    // 派掉的单刷新后不在列表里，少的就是它们
+    // 12/30 以前，派掉的单刷新后不在列表里，少的就是它们
     const mine = os.filter(o => has(props().storedOrders, o.id) && !fly.ids.has(o.id)), rest = os.length - mine.length; L.gone = Math.max(0, L.total - os.length); L.scheduled = mine.length + L.gone; L.todo = rest > L.scheduled; // 大半还没排，就算没排
     if (rest) L.warn.push(L.scheduled ? unsorted(rest) : T('还没排', 'Not scheduled yet'));
     return mine;
   };
+  /** 这几单的号连不连得上。派掉一部分以后又排过一次，后排的也从 1 起，和派掉的重号：那就只看没派的，派掉的当作不在 */
+  const tryNumbers = (L, mine, stops) => {
+    const d = props().orderDriverMap, test = (os, gone) => ({ os, gone, ...C.checkNumbers(os.map(o => stops.get(o.id)), L.scheduled, gone) }), a = test(mine, L.gone); if (a.ok || !a.dup.length) return a;
+    const os = mine.filter(o => !get(d, o.id)), b = os.length < mine.length && test(os, L.gone + mine.length - os.length); return b && b.ok ? b : a;
+  };
   /** 有了排单号，从 1 往下排好，断了、重了都写上 */
   const number = (L, mine, stops) => {
-    const d = props().orderDriverMap, list = mine.map(o => ({ n: stops.get(o.id), driver: driverId(get(d, o.id)), fsa: fsa(o), coord: o.coord })).sort((a, b) => a.n - b.n), c = C.checkNumbers(list.map(i => i.n), L.scheduled, L.gone); L.num = stops;
+    const d = props().orderDriverMap, c = tryNumbers(L, mine, stops), list = c.os.map(o => ({ n: stops.get(o.id), driver: driverId(get(d, o.id)), fsa: fsa(o), coord: o.coord })).sort((a, b) => a.n - b.n); L.gone = c.gone; L.num = stops;
     if (c.ok) return keep(L, C.withGone(list, L.scheduled, jobsOf(L.no)));
     L.bad = true; L.warn.push([L.gone && c.miss.length !== L.gone ? T(`号码对不上，派掉 ${L.gone} 单，却空了 ${c.miss.length} 个号`, `Numbers do not add up. ${L.gone} orders are assigned but ${c.miss.length} numbers are missing`) : T('号码不连续', 'Numbers are not continuous'),
       !L.gone && c.miss.length && T('缺 ', 'missing ') + c.miss.slice(0, 8).join(', '), c.dup.length && T('重复 ', 'repeated ') + c.dup.slice(0, 8).join(', ')].filter(Boolean).join(T('，', ', ')));
@@ -234,7 +241,7 @@
     let os = loaded(no) ? route(no).orders : (await openLine(no)).os;
     if (!os) { L.warn.push(T('单子没加载出来，再读一次这条线', 'Orders did not load. Read this line again')); return L; }
     const mine = weigh(L, os); if (!mine.length) return L.gone ? keep(L, C.withGone([], L.gone, jobsOf(no))) : L;
-    if (known && C.checkNumbers(mine.map(o => known.get(o.id)).sort((a, b) => a - b), L.scheduled, L.gone).ok) return number(L, mine, known);
+    if (known && tryNumbers(L, mine, known).ok) return number(L, mine, known);
     const o = await openLine(no); os = o.os || os; const stops = await stopsOf(no, o.h, mine, mine.length);
     if (!stops) { L.warn.push(T('排单号没读出来，再读一次这条线', 'Could not read the stop numbers. Read this line again')); return L; }
     return number(L, mine, stops);
@@ -248,10 +255,10 @@
     else {
       if (!loaded(no)) return null; const mine = weigh(L, route(no).orders); if (L.todo || !L.scheduled) return null;
       if (!mine.length) keep(L, C.withGone([], L.gone, jobsOf(no)));
-      else { const m = [hand, had].find(m => m && mine.every(o => m.has(o.id)) && C.checkNumbers(mine.map(o => m.get(o.id)).sort((a, b) => a - b), L.scheduled, L.gone).ok); if (!m) return null; number(L, mine, m); }
+      else { const m = [hand, had].find(m => m && mine.every(o => m.has(o.id)) && tryNumbers(L, mine, m).ok); if (!m) return null; number(L, mine, m); }
     }
     if (!L.items.some(i => i.gone || i.driver)) return null; // 一单都没派：没有司机可带，切点也多半要猜，等人点「读号段」
-    return !L.bad && L.items.some(i => i.gone || i.driver.startsWith('?')) && !byNumber(L, real.find(b => b.no === no)) ? null : L;
+    const sure = byNumber(L, real.find(b => b.no === no)); return !L.bad && !sure && L.items.some(i => i.gone || i.driver.startsWith('?')) ? null : L;
   };
   /** NB 手里的东西换过才看。正在排的那条不看，有结果用了没存、有窗口开着，也先不看 */
   let eyed = []; const lineText = L => C.rangesText('', [lineView(L)], '');
@@ -276,8 +283,9 @@
     if (k === 1) return { cuts: [[1, n]], how: 'nb' };
     const runs = []; L.items.forEach((x, i) => { if (!i || x.driver !== L.items[i - 1].driver) runs.push([i + 1, i + 1]); else runs[runs.length - 1][1] = i + 1; });
     if (runs.length === k && L.items.every(x => x.driver)) return { cuts: runs, how: 'driver' };
-    const lab = labelsOf(L.no, k, L.xy), g = lab && C.inferCuts(lab, k);
-    return g && g.match >= 0.8 ? { cuts: g.cuts, how: 'map' } : { cuts: null, how: '' };
+    const lab = labelsOf(L.no, k, L.xy), g = lab && C.inferCuts(lab, k), map = g && g.match >= 0.8 && C.snapCuts(g.cuts, n, [...runs.map(r => r[0]), ...(L.plan || []).map(r => r.from)].filter(a => a > 1));
+    if (L.plan?.some(r => r.id)) { const c = C.planCuts(L.plan, k, lab) || map; return { cuts: c || null, how: c ? 'plan' : '' }; } // 派了一部分，单子都还在
+    return map ? { cuts: map, how: 'map' } : { cuts: null, how: '' };
   };
   /** 圈区的次序和分区图对不上：第 1 段其实落在 2 区，照着派会派错人 */
   const wrongPlace = (L, cuts) => {
@@ -291,10 +299,10 @@
   };
   /** how 是 plan 的，切点是推的，网站自己照 NB 核对过的更准，所以只当参考带过去（rowsOf 的 soft） */
   const lineView = L => {
-    const { cuts, how } = cutsOf(L), soft = how === 'plan', rows = cuts || (L.gone && L.items.length && !L.bad) ? C.rowsOf(L.no, L.items, cuts || [], cuts && !soft ? [] : (L.plan || []).map(r => r.from), soft) : [], notes = [...L.warn], guess = T('切点是按位置推的，看一眼 NB 地图', 'Cut points are worked out from the map. Check them in NB');
-    if (how === 'map' || (soft && cuts.length > L.plan.length)) notes.push(guess);
+    const { cuts, how } = cutsOf(L), soft = how === 'plan', rows = cuts || ((L.gone || L.plan?.some(r => r.id)) && L.items.length && !L.bad) ? C.rowsOf(L.no, L.items, cuts || [], cuts && !soft ? [] : (L.plan || []).map(r => r.from), soft) : [], notes = [...L.warn], guess = T('切点是按位置推的，看一眼 NB 地图', 'Cut points are worked out from the map. Check them in NB');
+    if (how === 'map' || (soft && cuts.some(c => !L.plan.some(r => r.from === c[0])))) notes.push(guess);
     if (how === 'even') notes.push(T('切点是均分的，不是 NB 里圈的。对着 NB 地图改成真的', 'Cut points are an even split, not the zones drawn in NB. Check the NB map and fix them'));
-    if (!cuts && L.items.length && !L.bad && !L.gone) notes.push(T('不知道从哪切，在下面填切点', 'Cut points unknown. Type them below'));
+    if (!rows.length && L.items.length && !L.bad && !L.gone) notes.push(T('不知道从哪切，在下面填切点', 'Cut points unknown. Type them below'));
     const w = wrongPlace(L, cuts); if (w) notes.push(w);
     return { ...L, rows, how, notes, note: notes.filter(x => !soft || x !== guess).join(T('；', '; ')) };
   };
@@ -366,7 +374,7 @@
       need(!lineGone(job.no), T(`${job.no} 整条都派完了。点「读号段」核对一遍`, `All of ${job.no} is assigned. Press "Read ranges" to check`));
       opening = true; const { h, os } = await openLine(job.no); need(os, T('单子没加载出来，再点一次', 'Orders did not load. Try again'));
       const count = os.filter(o => has(props().storedOrders, o.id)).length, stops = need(await stopsOf(job.no, h, os, count), T('排单号没读出来，再点一次', 'Could not read the stop numbers. Try again'));
-      const want = os.filter(o => stops.get(o.id) >= job.from && stops.get(o.id) <= job.to), ids = new Set(want.map(o => o.id)), d = props().orderDriverMap;
+      const d = props().orderDriverMap, mineNo = new Set(os.filter(o => !get(d, o.id)).map(o => stops.get(o.id))), want = os.filter(o => stops.get(o.id) >= job.from && stops.get(o.id) <= job.to && !(get(d, o.id) && mineNo.has(stops.get(o.id)))), ids = new Set(want.map(o => o.id)); // 先派掉的飞单号也从 1 起，和这一段撞着的不算
       need(ids.size === job.to - job.from + 1, T(`NB 里 ${job.from}-${job.to} 只剩 ${ids.size} 单，派掉了或者号段变过。`, `NB has only ${ids.size} orders left in ${job.from}-${job.to}. They were assigned, or the ranges changed. `) + reread());
       // 单数一样，号也可能换过：有人重排过这条线，照旧号段勾会勾到别的区
       const was = st.lines[job.no]?.num, moved = was ? want.filter(o => was.has(o.id) && was.get(o.id) !== stops.get(o.id)).length : 0;
@@ -445,7 +453,7 @@
       if (!st.stop && list.some(no => st.lines[no]?.todo) && (await until(() => late().length, only ? 1200 : 500))) for (const no of late()) await one(no);
       st.step = null;
       // 有单派掉了：谁拿了几单，去「司机」面板看
-      const out = list.map(no => st.lines[no]).filter(L => L && L.items.some(i => i.gone || i.driver.startsWith('?'))), due = L => L.items.filter(i => i.driver).length;
+      const out = list.map(no => st.lines[no]).filter(L => L && L.items.some(i => i.gone || i.driver)), due = L => L.items.filter(i => i.driver).length;
       if (st.stop) for (const L of out) L.warn.push(T('停了，没看「司机」面板，不知道派给了谁。点「重读」', 'Stopped before reading the 「司机」 (drivers) panel, so it is not known who has these orders. Press "Read again"'));
       else if (out.length) {
         st.busy = T('正在看「司机」面板，先别动 NB', 'Reading the 「司机」 (drivers) panel. Do not touch NB'); draw(); if (touched) await settle();
@@ -478,11 +486,14 @@
   /** 写着「已全部规划」的线 */
   const goneLines = () => new Map(st.totals.filter(l => lineGone(l.no)).map(l => [l.no, l.total]));
   /** NB 给每单都留着整条线的号，所以派掉的是谁、从哪号到哪号，能直接写上，不用按单数猜。对不上就返回 false，走老办法 */
+  const AGAIN = () => T('派掉一部分以后又重排过，剩下的号从 1 另起，和派掉的撞了，号段不能用。这条线直接在 NB 里派，派完点「读派单结果」', 'This line was scheduled again after part of it was assigned, so the numbers start from 1 again and overlap. Do not use the ranges. Assign it in NB, then press "Read assignments"');
   const byNumber = (L, b) => {
     if (!b || b.loose || L.bad) return false;
+    // 单子都还在、谁的也都看得到，「司机」面板的号却对不上（那边每人从 1 起）：信单子自己的
+    if (!L.items.some(i => i.gone || i.driver.startsWith('?')) && b.rows.some(r => r.id && L.items.some(i => i.n >= r.from && i.n <= r.to && i.driver !== r.id))) return false;
     // 号还在「区域」里没派的，不会又在谁名下：那是先单独派掉的几单飞单，号自己从 1 起。整条线只排到总数减去它们
     const free = L.items.filter(i => !i.gone && !i.driver), off = b.rows.filter(r => r.id && free.some(i => i.n >= r.from && i.n <= r.to)), extra = [...b.extra, ...off], stray = extra.reduce((a, r) => a + r.n, 0);
-    if (off.some(r => r.n > 40)) { L.bad = true; L.warn.push(T('派掉一部分以后又重排过，剩下的号从 1 另起，和派掉的撞了，号段不能用。这条线直接在 NB 里派，派完点「读派单结果」', 'This line was scheduled again after part of it was assigned, so the numbers start from 1 again and overlap. Do not use the ranges. Assign it in NB, then press "Read assignments"')); return true; }
+    if (off.some(r => r.n > 40)) { L.bad = true; L.warn.push(AGAIN()); return true; }
     const rows = b.rows.filter(r => r.id && !off.includes(r)), last = rows[rows.length - 1]?.to || 0, n = L.gone === L.total ? last : L.items.length - stray;
     if (n < 1 || last > n || L.items.slice(n).some(i => !i.gone)) return false;
     const items = L.items.slice(0, n).map(i => (i.gone || i.driver.startsWith('?') ? { ...i, driver: rows.find(r => i.n >= r.from && i.n <= r.to)?.id || '?' } : i));
@@ -550,10 +561,10 @@
   const views = () => Object.values(st.lines).sort((a, b) => a.no - b.no).map(lineView);
   const setCuts = (no, cuts, even = false) => { (st.cuts[st.sub] ??= {})[no] = cuts; st.even[no] = even; st.note = ''; save(); sendLines([no]); draw(); };
   const lineBox = L => {
-    const n = L.items.length, done = L.rows.filter(r => r.driver && !r.driver.startsWith('?')).length, out = L.items.filter(i => i.gone).length;
+    const n = L.items.length, out = L.items.filter(i => i.gone || i.driver).length;
     const cut = n && !L.bad && !L.gone ? el('input', { value: L.rows.length ? (cutsOf(L).cuts || []).map(c => c.join('-')).join(', ') : '', placeholder: T(`例如 1-${Math.ceil(n / 2)}, ${Math.ceil(n / 2) + 1}-${n}`, `e.g. 1-${Math.ceil(n / 2)}, ${Math.ceil(n / 2) + 1}-${n}`), 'aria-label': `${L.no} ${T('切点', 'cut points')}`,
       onchange: e => { const c = C.parseCuts(e.target.value, n); if (c) setCuts(L.no, c); else { e.target.classList.add('bad'); st.note = T(`${L.no} 的切点要从 1 接到 ${n}，中间不能断`, `${L.no}: ranges must run from 1 to ${n} with no gap`); foot(); } } }) : null;
-    return el('section', {}, el('h3', {}, L.no, el('span', { className: 'dim' }, T(`${L.total} 单`, `${L.total} orders`) + (out ? T(`，已派 ${out} 单`, `, ${out} assigned`) : n ? T(`，${L.rows.length} 段，已派 ${done}`, `, ${L.rows.length} ranges, ${done} assigned`) : '')), el('button', { className: 'link', onclick: () => read(L.no) }, T('重读', 'Read again'))),
+    return el('section', {}, el('h3', {}, L.no, el('span', { className: 'dim' }, T(`${L.total} 单`, `${L.total} orders`) + (out ? T(`，已派 ${out} 单`, `, ${out} assigned`) : n && L.rows.length ? T(`，${L.rows.length} 段`, `, ${L.rows.length} range${L.rows.length === 1 ? '' : 's'}`) : '')), el('button', { className: 'link', onclick: () => read(L.no) }, T('重读', 'Read again'))),
       L.notes.map(w => el('p', { className: 'warn' }, w)),
       L.rows.length > 0 && el('p', { className: 'rows' }, L.rows.map(r => el('span', { title: r.fsa.join(' ') }, el('b', {}, `${r.from}-${r.to}`), r.driver === '?' ? T(' 已派', ' assigned') : r.driver ? ` ${r.driver}` : ''))),
       L.drivers.length > 0 && el('p', { className: 'rows' }, T('已派给', 'Assigned to'), L.drivers.map(d => el('span', {}, el('b', {}, d.id), ` ${d.n}`))),
@@ -662,12 +673,14 @@
   let torn = false; const part = (f, or = null) => { try { return f(); } catch { torn = true; return or; } };
   /** 面板重画。画不出来也要走到 foot：盖着 NB 的那层是它收的。2026-12-30 前这里一出错，那层就一直盖着，要刷新整页 */
   function draw(show) { try { torn = false; paint(show); st.key = torn ? '' : keyNow(); } catch { st.key = ''; try { foot(); } catch { /* 下一次再画 */ } } }
+  /** 还没读出号段、也没派完的线 */
+  const waiting = v => st.totals.map(l => l.no).filter(no => no !== here.no && !lineGone(no) && !v.some(l => l.no === no && !l.todo) && !part(() => strays(no)));
   /** show：刚勾好、刚要人挑，把那一块滚到看得见的地方 */
   function paint(show) {
     const old = root.activeElement, at = old?.matches('input:not([type=checkbox])') && [old.getAttribute('aria-label'), old.value, old.selectionStart, old.selectionEnd];
     const y = box.querySelector('.body')?.scrollTop || 0, v = views(), sum = st.totals.reduce((a, l) => a + l.total, 0), wait = v.filter(l => l.todo), good = v.filter(l => !l.todo && l.rows.length).length, plain = wait.filter(l => !l.scheduled && l.notes.length < 2 && !l.suspects.length), over = st.totals.length > 0 && !st.busy && (orderPanel() ? (st.gone = goneLines().size === st.totals.length) : st.gone || (!!st.board && st.board.lines.length > 0 && st.board.done === st.board.all));
     // 正在排一条线：只留这一条的，面板小一点，少挡 NB。别的点一下再展开
-    const on = link.shown = linked(), solo = !!here.no && here.more !== here.no, rest = (suggest(v), over) || !orderPanel() ? [] : st.totals.map(l => l.no).filter(no => no !== here.no && !lineGone(no) && !v.some(l => l.no === no && !l.todo) && !part(() => strays(no)));
+    const on = link.shown = linked(), solo = !!here.no && here.more !== here.no, rest = (suggest(v), over) || !orderPanel() ? [] : waiting(v);
     box.classList.toggle('mini-box', mini);
     box.replaceChildren(el('header', { title: T('按住能拖开', 'Drag to move'), onpointerdown: drag }, el('b', {}, T('NB 排线助手', 'NB helper')), el('span', { className: 'dim' }, VER),
       el('button', { onclick: () => { en = !en; save(); draw(); } }, en ? '中文' : 'EN'), el('button', { onclick: () => { mini = !mini; draw(); } }, mini ? T('展开', 'Open') : T('收起', 'Hide'))),

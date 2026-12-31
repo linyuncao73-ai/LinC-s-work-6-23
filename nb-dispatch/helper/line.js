@@ -85,13 +85,13 @@
       await ready();
       need(!lineGone(no), T(`${no} 整条都派完了`, `All of ${no} is assigned`));
       need((await openLine(no)).os, T('单子没加载出来，再点一次', 'Orders did not load. Try again')); await until(() => loaded(no), 4000);
-      const os = route(no).orders; if ((old = storedIn(no) * 2 >= os.length)) return;
+      const os = route(no).orders; if ((old = saved(no))) return;
       need(head(no).querySelector('.el-checkbox'), strange('线路前面没有勾选框，自己勾', 'No tick box on the line. Tick it yourself')).click();
-      const n = os.filter(o => !has(props().orderDriverMap, o.id)).length; await until(() => picked() >= n, 8000); need(picked(), strange('没勾上整条线，自己勾', 'Could not tick the whole line. Tick it yourself')); // 有司机的，NB 不勾
-      Object.assign(here, { no, ids: new Set(os.map(o => o.id)), saved: '', step: 0, hush: 0, own: '', sure: '' }); fly.no = ''; endsAt = ['', null]; await loadZones();
+      const n = undone(no).length; await until(() => picked() >= n, 8000); need(picked(), strange('没勾上整条线，自己勾', 'Could not tick the whole line. Tick it yourself')); // 有司机的，12/30 以前 NB 不勾，现在会一起勾上，下面去掉
+      Object.assign(here, { no, ids: new Set(undone(no).map(o => o.id)), saved: '', step: 0, hush: 0, own: '', sure: '' }); fly.no = ''; endsAt = ['', null]; await loadZones();
       // 测试单、没有坐标的、定位到外省外国的、位置像是错的，先去掉勾，不然会把整条线拉歪。面板上写着，点「照排」能勾回来。一下子挑出好几单位置不对，多半是范围没下载到、或者分区改过，就只列出来
-      const on = new Set(props().checkedOrderIds), odd = oddNow(no), pull = !!lineMap?.[no] && odd.filter(o => o.why === 'far').length <= 8, out = odd.filter(o => (o.why !== 'far' || pull) && on.has(o.id)), good = os.filter(o => !odd.some(x => x.id === o.id)); for (const o of out) orderPanel().vnode.props.onToggleOrder?.(o.id, os.find(x => x.id === o.id).coord);
-      if (out.length) await until(() => picked() === on.size - out.length, 3000); try { if (good.length) fit(good.map(o => o.coord)); } catch { /* 地图没移过去，不要紧 */ }
+      const on = new Set(props().checkedOrderIds), odd = oddNow(no), pull = !!lineMap?.[no] && odd.filter(o => o.why === 'far').length <= 8, out = odd.filter(o => (o.why !== 'far' || pull) && on.has(o.id)), given = os.filter(o => on.has(o.id) && !here.ids.has(o.id)), good = undone(no).filter(o => !odd.some(x => x.id === o.id)); for (const o of [...given, ...out]) orderPanel().vnode.props.onToggleOrder?.(o.id, os.find(x => x.id === o.id).coord);
+      const left = on.size - out.length - given.length; if (out.length + given.length) await until(() => picked() === left, 3000); if (given.length) need(picked() === left, strange(`有 ${given.length} 单已经派过人，没去掉勾。点 NB 的「清空」再来`, `${given.length} assigned orders could not be unticked. Press 「清空」 in NB and try again`)); try { if (good.length) fit(good.map(o => o.coord)); } catch { /* 地图没移过去，不要紧 */ }
       await S(600); await spots(need(endsOf(no), T('这条线没有现成的起点终点，自己定', 'No saved start and end for this line. Set them yourself')));
       done(T(`✓ ${no} 勾好了，起点终点也填好了`, `✓ ${no} is ticked, start and end are set`), T('接着点 NB 的「排单」，就是画了圈的那个。', 'Now press 「排单」 in NB, the button with the ring around it.') + (out.length ? T(`有 ${out.length} 单先没勾，写在面板上。`, ` ${out.length} ${out.length === 1 ? 'order was' : 'orders were'} left out. See the panel.`) : ''));
     });
@@ -102,7 +102,7 @@
 
   /* ---- 正在排哪条，下一步做什么 ---- */
   /** 这条线还要不要弄：框选面板开着、还没存，或者大半没存过 */
-  const lineDue = no => { if (flying(no)) return unsaved().length > 0; if (zoneText()) return !locked() && !kept(); const r = orderPanel() && st.totals.some(l => l.no === no) && route(no); return !!r && !!r.orders?.length && !lineGone(no) && storedIn(no) * 2 < r.orders.length; };
+  const lineDue = no => { if (flying(no)) return unsaved().length > 0; if (zoneText()) return !locked() && !kept(); const r = orderPanel() && st.totals.some(l => l.no === no) && route(no); return !!r && !!r.orders?.length && !lineGone(no) && !saved(no); };
   /** 分区图描在 NB 的地图上，照着圈。只是画上去的线，鼠标点得穿，圈区不受影响。no 空着就收掉 */
   const outline = no => {
     const k = no && here.map ? `${no}-${kOf(no)}` : '', t = zoneMap?.[k], key = t ? k : ''; if (key === here.key) return;
@@ -156,13 +156,15 @@
     el('p', { className: 'dim' }, T('点线号，替你勾上整条线、填好起点终点。已经排过的，直接读号段。', 'Press a number to tick the line and set its start and end. If it is already scheduled, its ranges are read instead. '), said && el('button', { className: 'link', onclick: e => copy(detail('线排过了，还说没排'), e.currentTarget, SENT()) }, T('排过了还在这里？复制细节发给 Lin', 'Already scheduled? Copy details for Lin'))));
 
   /* ---- 人在 NB 里存好一条线：切点在框选面板上，号在页面里，直接记下来，不用再点「读号段」 ---- */
-  /** 人刚点过存的那条线。n 勾着几单；cuts 点的时候面板上的号段；old 点之前存过几单；first 点之前的号；ok 看到 NB 说「已入库」了 */
+  /** 接着该排哪条：照面板上的次序，头一条没存过的。单子还没加载的，看 NB 写的排了几单 */
+  const nextUp = () => waiting(views()).find(no => { const r = partOf(no); return r?.orders?.length ? !saved(no) : !(r?.routedOrderCount >= r?.orderCount); });
+  /** 人刚点过存的那条线。n 勾着几单；cuts 点的时候面板上的号段；old 点之前存过几单；skip 点之前已经派掉的，它们的号是上一次的，不算；first 点之前的号；ok 看到 NB 说「已入库」了 */
   let saving = null;
   const numbersOf = os => { const m = props().sortedCoordsMap; return os.length && os.every(o => has(m, o.id)) ? JSON.stringify(os.map(o => get(m, o.id))) : ''; };
   const onSave = () => {
-    if (st.busy) return; const no = lineNow(), z = zonesOnScreen(); if (!no || flying(no)) return; part(() => noteLeft(no)); /* 飞单不算号段 */ const os = route(no).orders || [], now = Date.now();
+    if (st.busy) return; const no = lineNow(), z = zonesOnScreen(); if (!no || flying(no)) return; part(() => noteLeft(no)); /* 飞单不算号段 */ const skip = new Set(part(taken, []).map(o => o.id)), os = (route(no).orders || []).filter(o => !skip.has(o.id)), now = Date.now();
     const on = new Set(props().checkedOrderIds), plan = planned(no), mine = plan.length ? plan : os.filter(o => on.has(o.id));
-    saving = { no, n: mine.length, cuts: z?.no === no ? z.cuts : null, old: storedIn(no), first: numbersOf(mine), ok: false, key: '', at: now, from: now }; here.saved = '';
+    saving = { no, n: mine.length, cuts: z?.no === no ? z.cuts : null, old: os.filter(o => has(props().storedOrders, o.id)).length, skip, first: numbersOf(mine), ok: false, key: '', at: now, from: now }; here.saved = '';
     for (let t = 500; t <= 15000; t += 500) setTimeout(savedLine, t);
   };
   /**
@@ -174,16 +176,19 @@
     try {
       if (Date.now() - w.from > 40000) { saving = null; return; }
       if (locked() || /已入库/.test(says())) w.ok = true; if (popup() || !orderPanel() || (zoneText() && !locked())) return;
-      const { no } = w, os = route(no).orders || [], L = blank(no), mine = weigh(L, os), own = !w.cuts && kOf(no) > 1 ? ownCuts(no) : null, cuts = w.cuts || own || (kOf(no) === 1 && (mine.length || w.n) ? [[1, mine.length || w.n]] : null), end = cuts ? cuts[cuts.length - 1][1] : 0, now = Date.now(), late = closing === true || now - w.from > 15000 || (w.ok && !locked() && !picked());
+      const { no } = w, os = (route(no).orders || []).filter(o => !w.skip.has(o.id)), L = blank(no), mine = weigh(L, os), given = L.gone, own = !w.cuts && kOf(no) > 1 ? ownCuts(no) : null, cuts = w.cuts || own || (kOf(no) === 1 && (mine.length || w.n) ? [[1, mine.length || w.n]] : null), end = cuts ? cuts[cuts.length - 1][1] : 0, now = Date.now(), late = closing === true || now - w.from > 15000 || (w.ok && !locked() && !picked());
       if (w.ok && !cuts && swapped?.no === no && now - w.from < 5000) return; if (w.ok && !cuts) { saving = null; st.note = T(`${no} 存好了，可是没圈区。一个人跑整条线，先把它改成分 1 段，再点它的号读一遍`, `${no} is saved without zones. If one driver runs the whole line, change it to 1 zone, then press its number to read it`); return draw(); }
-      const stored = !!end && mine.length === end && !L.gone; if (!(stored ? w.ok || w.old < end : w.ok && late && os.length >= end)) return;
+      const stored = !!end && mine.length === end; if (!(stored ? w.ok || w.old < end : w.ok && late && os.length >= end)) return;
       const key = stored ? numbersOf(mine) : ''; if (key !== w.key) { w.key = key; w.at = now; }
       const still = now - w.at, settled = !!key && still >= (cuts.length > 1 && key === w.first ? (swapped?.no === no ? 3000 : 6000) : 1400); if (!settled && !late) return;
-      if (settled) { const m = props().sortedCoordsMap; number(L, mine, new Map(mine.map(o => [o.id, get(m, o.id) + 1]))); if (!late && (L.bad || wrongPlace(L, cuts))) return; } // 可能还是照区编号之前的，再等等
+      if (settled) { const m = props().sortedCoordsMap; L.gone = 0; L.scheduled = end; number(L, mine, new Map(mine.map(o => [o.id, get(m, o.id) + 1]))); if (!late && (L.bad || wrongPlace(L, cuts))) return; } // 可能还是照区编号之前的，再等等
       else { Object.assign(L, { scheduled: end, todo: false, warn: os.length > end ? [unsorted(os.length - end)] : [] }); keep(L, Array.from({ length: end }, (_, i) => ({ n: i + 1, driver: '', fsa: '' }))); }
+      if (given > 40) { // 大半派掉以后又排了一次：号和派掉的撞着，不能送去网站，也不照着派
+        saving = null; here.saved = no; here.no = ''; st.lines[no] = { ...blank(no, [AGAIN()]), scheduled: end, bad: true }; st.fine = st.note = T(`✓ ${no} 新排的 ${end} 单存好了`, `✓ The ${end} new orders of ${no} are saved`); if (!closing) done(st.note, AGAIN()); try { outline(''); } catch { here.on = []; here.key = ''; } return draw();
+      }
       saving = null; here.saved = st.tip = no; here.no = ''; (st.cuts[st.sub] ??= {})[no] = cuts; st.even[no] = false; save(); st.lines[no] = L; sendLines([no]); const v = lineView(L), n = v.rows.length;
       st.fine = st.note = T(`✓ ${no} 存好了，${n} 段${linked() ? '，送去网站了' : ''}`, `✓ ${no} is saved, ${n} range${n === 1 ? '' : 's'}${linked() ? ', sent to the site' : ''}`);
-      if (!closing) done(st.note, v.notes.length ? T('有要看的，写在面板上。', 'There is something to check in the panel.') : () => [tipLines(no), T('点下一条线的号，接着排。这一条不用自己收。', 'Press the next line number to go on. No need to clear this one.')], 12000);
+      if (!closing) done(st.note, v.notes.length ? T('有要看的，写在面板上。', 'There is something to check in the panel.') : () => { const next = nextUp(); return [tipLines(no), el('div', { className: 'bar' }, next ? el('button', { className: 'main', onclick: () => start(next) }, T(`接着排 ${next}`, `Go on with ${next}`)) : [T('这批都排好了，可以派司机了。', 'Every line is scheduled. Now assign the drivers.'), linked() && el('button', { onclick: showSite }, T('看网站', 'Show the site'))])]; }, 20000);
       try { outline(''); } catch { here.on = []; here.key = ''; } draw();
     } catch { /* NB 正在换页面，下一次再看 */ }
   };

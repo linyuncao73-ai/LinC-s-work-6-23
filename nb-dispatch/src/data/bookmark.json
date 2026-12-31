@@ -1,8 +1,8 @@
 {
-  "n": 14,
+  "n": 15,
   "min": 8,
-  "v": "12-30i",
-  "zh": "点一下就自己连网站、自己把缺的号段送过去；缺哪条直接写出来",
-  "en": "one click links the site and sends any missing ranges; it also says which line is missing",
-  "auto": 17
+  "v": "12-31",
+  "zh": "跟上 NB 12/31 改版；派过司机的线进了新单也能接着排；存好一条，点一下就排下一条",
+  "en": "works with the 12/31 NB update; lines with drivers can take new orders; one click goes to the next line",
+  "auto": 18
 }

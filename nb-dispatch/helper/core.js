@@ -116,6 +116,13 @@ const NBCore = (() => {
     return { cuts, match: known ? best[n] / known : 0 };
   };
 
+  /** 按位置推的切点，边上会差几单。旁边正好换了司机（at 是换人的那几个号），就挪过去，不然一个人的一段会多碎出几单 */
+  const snapCuts = (cuts, n, at) => {
+    const near = Math.max(5, (n / cuts.length) * 0.15);
+    const from = cuts.map(([a], i) => { const b = i ? at.filter(x => Math.abs(x - a) <= near).sort((p, q) => Math.abs(p - a) - Math.abs(q - a))[0] : 0; return b || a; });
+    return from.every((a, i) => !i || a > from[i - 1]) ? from.map((a, i) => [a, (from[i + 1] || n + 1) - 1]) : cuts;
+  };
+
   /**
    * 派过司机、又没记下切点的线，推每个区的号段：一个规划号当一个区，没派的那截按位置分。
    * rows 是从 1 接到底的几段（没派的 id 是空的），labels 是每个号在分区图的哪一区，0 是不知道。
@@ -229,5 +236,5 @@ const NBCore = (() => {
     const gone = old.find(j => j.state === 'picked' && !next.includes(j));
     return { jobs: [...next, ...old.filter(j => /ok|bad/.test(j.state) && !next.includes(j) && !next.some(q => over(q, j)))].sort((a, b) => a.no - b.no || a.from - b.from), gone, now: gone && next.find(q => over(q, gone)) };
   };
-  return { lineNo, cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, planCuts, rowsOf, withGaps, boardOf, cutsClash, plansOf, runs, parseWant, parseMove, spanOf, chooseMove, holders, under, totalsText, rangesText, boardText, parseJobs, givenText, mergeJobs, peopleOf, peopleText };
+  return { lineNo, cutsFit, parseCuts, evenCuts, checkNumbers, withGone, dropStale, tallyDrivers, inRing, inferCuts, snapCuts, planCuts, rowsOf, withGaps, boardOf, cutsClash, plansOf, runs, parseWant, parseMove, spanOf, chooseMove, holders, under, totalsText, rangesText, boardText, parseJobs, givenText, mergeJobs, peopleOf, peopleText };
 })();

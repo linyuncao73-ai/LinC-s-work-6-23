@@ -64,8 +64,8 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
       const x = await night('first', { off: ONLY14, set: () => { nb.assign('33014', 1, 116, '90026'); nb.reopen(); } }), t = await x.table(); let p = await x.panel(); A.match(p, /33014\s*349 单，已派 116 单[^]*切点是按位置推的[^]*1-116 90026/); await x.shot(x.nb, 'panel');
       const cut = +t.match(/33014\t-\t117-(\d+)\t\d+\t\tK2G\t2/)[1]; A.ok(Math.abs(cut - 233) <= 3, String(cut)); await x.drop(t); A.match(await x.report(), /^1 条线的号段填好了。[^]*33014 没派的几段，切点是书签按位置推的，看一眼 NB 地图/); await x.shot(x.site, 'site');
       A.deepEqual((await x.bases()).slice(0, 3), [['33014-3-1', 116, '90026', '1-116'], ['33014-3-2', cut - 116, '', `117-${cut}`], ['33014-3-3', 349 - cut, '', `${cut + 1}-349`]]);
-      // 单子多派了一半：分不出来，不猜，写明怎么办
-      await x.nb.evaluate(() => { nb.assign('33014', 117, 160, '90020'); nb.reopen(); }); const half = await x.table(); A.match(half, /33014\t-\t161-349\t189\t\t\S+ \S+\n/); await x.close(); log('只派了一段');
+      // 第二区只派了一半：派掉的单还看得到位置，剩下的照样分得出第二、第三区
+      await x.nb.evaluate(() => { nb.assign('33014', 117, 160, '90020'); nb.reopen(); }); const half = await x.table(); A.match(half, /33014\t-\t117-160\t44\t90020\t\t2\n33014\t-\t161-23\d\t\d+\t\tK2G\t2\n33014\t-\t23\d-349\t|33014\t-\t161-349\t189\t\t/); await x.close(); log('只派了一段');
     },
     // ---- 先把 2 单飞单派给 Lin，再排整条线、圈区：整条线只到 347，圈的区照样读得出
     async () => {
@@ -73,6 +73,7 @@ const N = { 33014: [116, 117, 116], 33017: [98, 101], 33018: [143, 159], 33019: 
       let t = await x.table(); A.match(await x.panel(), /另有 2 单飞单，在 90005 名下，不算在号段里[^]*切点是按位置推的/); A.match(t, /33014\t33014-3NB\t\d+-347\t/); // 圈的时候面板没开着：按位置推
       await x.nb.evaluate(() => { nb.s.on = { 33014: true }; nb.draw('33014'); }); await x.ctx.clock.runFor(2600); await x.nb.getByRole('button', { name: '确认并入库' }).click(); t = await x.table(); await x.shot(x.nb, 'panel');
       A.match(t, /33014\t33014-1NB\t1-116\t116\t[^]*33014\t33014-2NB\t117-233\t117\t[^]*33014\t33014-3NB\t234-347\t114\t/); A.match(t, /33014\t!\t另有 2 单飞单，在 90005 名下，不算在号段里\n/); await x.drop(t); A.match(await x.report(), /^1 条线的号段填好了/);
+      await x.nb.bringToFront(); await x.nb.evaluate(() => navigator.clipboard.writeText('NB派单\tTHIRD202612271200\n33014\t1-116\t90026\tDev')); await x.ui('[aria-label="粘贴派单表"]').click(); await x.nb.keyboard.press('Control+V'); await x.ctx.clock.runFor(500); await x.ui('.job button:text-is("选中")').first().click(); await x.idle(); A.equal(await x.nb.evaluate(() => nb.s.checked.length), 116, await x.panel()); await x.nb.evaluate(() => { nb.s.checked = []; });
       // 再派掉第一段，飞单和它的号撞着，一样分得清
       await x.nb.evaluate(() => { nb.all.find(l => l.no === '33014').list.filter(o => nb.real.get(o.id) === '90005').forEach(o => { o.stop += 5000; }); nb.assign('33014', 1, 116, '90026'); nb.all.find(l => l.no === '33014').list.filter(o => o.stop >= 5000).forEach(o => { o.stop -= 5000; }); nb.reopen(); }); t = await x.table(); A.match(t, /33014-1NB\t1-116\t116\t90026[^]*33014-3NB\t234-347\t114\t\t/); await x.close(); log('先派飞单');
     },
