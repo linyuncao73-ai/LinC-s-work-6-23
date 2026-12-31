@@ -422,14 +422,16 @@
     await until(() => !popup(), 20000); await S(1000); if ((st.flow || st.run) && !st.busy && !popup() && st.jobs.includes(n) && !st.jobs.some(x => x.state === 'picked')) pick(n);
   };
 
-  const read = async only => {
+  /** some：只读这几条，网站上缺的 */
+  const read = async (only, some) => {
     if (st.busy) return; st.note = st.diag = ''; st.stop = false; st.step = null; st.busy = T('准备…', 'Starting…'); draw();
     let touched = false, err = false; const t0 = Date.now();
     try {
       await ready();
-      if (started() && aged()) { st.busy = T('派过司机了，先让 NB 刷新一下，别动 NB', 'Drivers were assigned, so NB refreshes first. Do not touch NB'); draw(); await freshen(); if (!look()) throw new Error(st.note); }
-      if (!only && st.totals.length && goneLines().size === st.totals.length) { st.lines = {}; await board(); st.busy = ''; finish(t0, '', true); draw(); return; } // 整批都派完了，切点没用了，直接看谁拿了哪段
-      const [list] = await Promise.all([only ? [only] : st.totals.map(l => l.no), loadZones()]), from = Date.now(), known = only ? new Map() : inHand(list); // 重读一条线，就是要新的
+      if (started() && aged() && !(some && some.every(no => !part(progress, {})[no]?.[0]))) { // 只补几条、这几条又没派过人的，不用刷新
+        st.busy = T('派过司机了，先让 NB 刷新一下，别动 NB', 'Drivers were assigned, so NB refreshes first. Do not touch NB'); draw(); await freshen(); if (!look()) throw new Error(st.note); }
+      if (!only && !some && st.totals.length && goneLines().size === st.totals.length) { st.lines = {}; await board(); st.busy = ''; finish(t0, '', true); draw(); return; } // 整批都派完了，切点没用了，直接看谁拿了哪段
+      const [list] = await Promise.all([only ? [only] : some || st.totals.map(l => l.no), loadZones()]), from = Date.now(), known = only ? new Map() : inHand(list); // 重读一条线，就是要新的
       const one = async no => {
         if (touched) await settle(); touched = true;
         try { st.lines[no] = await readLine(no, known.get(no));/*SIDE_LINE*/ } catch (e) {/*SIDE_STOP*/ st.lines[no] = blank(no, [e.message]); }
@@ -457,7 +459,7 @@
         }
         await showArea();
       }
-      recount(list); if (!st.stop) sendLines(list, !only);
+      recount(list); if (!st.stop) sendLines(list, !only && !some);
       if (list.length && list.every(no => st.lines[no]?.todo)) st.fine = st.note = T(`${only ? only + ' ' : '这个批次'}在 NB 里还没排，没有号段可读。圈好区、点「确认并入库」，看到「已入库」再读。已经排过的，看看批次选对没有`, `${only || 'This batch'} is not scheduled in NB yet, so there is nothing to read. Draw the zones, press 「确认并入库」 (save) and wait for 「已入库」 (saved). If you did schedule it, check the batch`);
     } catch (e) { st.note = e.message; err = true; }
     st.step = null; if (touched/*SIDE_LEFT*/) { await settle().catch(() => {}); if (picked()) st.note = T(`NB 里还勾着 ${picked()} 单，派单前先点 NB 的「清空」`, `${picked()} orders are still ticked in NB. Press 「清空」 in NB before assigning`); }
@@ -678,7 +680,7 @@
         part(hereBox, el('p', { className: 'dim' }, T('等 NB 加载完…', 'Waiting for NB to load…'))), solo ? null : [part(tipBox), part(moveJobs), rest.length > 0 && todoBox(rest, rest.every(no => wait.some(l => l.no === no))),
         el('div', { className: 'bar' }, st.busy ? stopBtn() : el('button', { onclick: () => read() }, T('读号段', 'Read ranges')),
           !on && good > 0 && !st.busy && copyRanges(),
-          el('span', { className: 'dim' }, v.length ? tally(v) : over ? T('都派完了，用下面的「读派单结果」', 'Everything is assigned. Use "Read assignments" below') : T('存好的线会自己记下。NB 刷新过，才要点它重读', 'Saved lines are read by themselves. Press this only after NB was reloaded'))),
+          el('span', { className: 'dim' }, v.length ? tally(v) : over ? T('都派完了，用下面的「读派单结果」', 'Everything is assigned. Use "Read assignments" below') : T('存好的线会自己记下。NB 刷新过，再点一次书签就补上', 'Saved lines are read by themselves. After a reload of NB, click the bookmark again'))),
         el('div', { className: 'bar' }, !on && st.board && !st.busy ? copyBoard() : null,
           el('button', { className: over && !st.board ? 'main' : '', disabled: !!st.busy || !st.totals.length, onclick: () => readBoard() }, st.board ? T('重读', 'Read again') : T('读派单结果', 'Read assignments')),
           el('span', { className: 'dim' }, st.board ? T(`${st.board.lines.length} 条线，已派 ${st.board.done} / ${st.board.all} 单${st.board.sent ? `，其中 ${st.board.sent} 单已经不在司机名下，多半送掉了` : ''}`, `${st.board.lines.length} lines, ${st.board.done} of ${st.board.all} orders assigned${st.board.sent ? `. ${st.board.sent} are no longer on any driver, probably delivered` : ''}`) : T('派完再读，谁跑哪段、多少单一次带走', 'After assigning. Takes every driver, range and count'))),
@@ -693,10 +695,10 @@
   /*POINT*/
   /*AUTO*/
   // 又点了新版书签，这一份就不再管事，画在地图上的也收掉
-  const tick = setInterval(() => {
-    if (!host.isConnected) { clearInterval(tick); try { outline(''); } catch { /* 地图没了 */ } return; }
+  const turn = () => {
+    if (!host.isConnected) { clearInterval(tick); try { outline(''); } catch { /* 地图没了 */ } return; } link.at = Date.now();
     try { follow(); } catch { /* NB 正在换页面 */ } try { capture(); watch(); fillWho(); savedLine(); seeLine(); } catch { /* 页面还在加载 */ } part(glance); beat();
-  }, 2500);
+  }, tick = setInterval(turn, 2500);
   document.addEventListener('click', e => {
     if (!host.isConnected) return; if (!e.composedPath().includes(host)) { if (/^\s*分配司机\s*$/.test(e.target.closest?.('button,[class*=assign-btn]')?.textContent || e.target.textContent)) part(adopt); soon(); }
     const b = e.target.closest?.('button'), t = b?.innerText.trim(); if (!b) return;
@@ -711,7 +713,7 @@
   // 看看有没有新版。只读两个数和一句话，不拿代码
   fetch(NEWS_URL).then(r => r.json()).then(j => { if (j.n > BUILD) { st.news = { old: j.min > BUILD, v: String(j.v).slice(0, 12), zh: String(j.zh).slice(0, 60), en: String(j.en).slice(0, 120) }; draw(); } }).catch(() => { /* 看不到就算了 */ });
   fetch(WHO_URL).then(r => r.json()).then(j => { if (j.lines && j.who && Array.isArray(j.team)) { usual = j; draw(); } }).catch(() => { /* 没有默认的，就等网站的派单表 */ });
-  look(); st.note = st.totals.length ? '' : st.note; draw(); beat(); setTimeout(() => { part(glance); beat(); }, 600);
+  look(); st.note = st.totals.length ? '' : st.note; draw(); beat(); setTimeout(() => { part(glance); beat(); }, 600); setTimeout(reach, 3500);
   watchOrder();
-  window.__nbHelper = { version: VER, toggle: () => { mini = !mini; look(); draw(); }, state: st, read, readBoard, views };
+  window.__nbHelper = { version: VER, toggle: () => { mini = false; look(); part(again); draw(); }, state: st, read, readBoard, views };
 })();

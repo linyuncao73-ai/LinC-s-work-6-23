@@ -60,3 +60,12 @@ export function linkStep(now: NbNow | null, routes: RouteData[], info: BatchInfo
 export const seenAfter = (now: NbNow, seen: Seen | null, risky: string[] = []): Seen => ({
   batch: now.batchId, totals: { ...(seen?.batch === now.batchId ? seen.totals : {}), ...Object.fromEntries(Object.entries(now.totals).filter(([b]) => !risky.includes(b))) },
 });
+
+/** 连着的时候，哪样到了、哪样没到。miss：NB 里排好了、这里却没有号段的线；todo：NB 里也还没排 */
+export interface Arrived { orders: number; lines: number; ranged: number; todo: number; miss: string[]; given: number; rows: number }
+export function arrived(routes: RouteData[], live: Live | null): Arrived {
+  const board = buildLines(routes).filter(l => l.total > 0), bare = board.filter(l => !hasRanges(l)), state = (b: string) => live?.lines[b] ?? [0, 0, 0];
+  // 大半排好了才算排好，和书签一样
+  const miss = bare.map(l => l.base).filter(b => { const [given, ready, all] = state(b); return all > 0 && (given + ready) * 2 >= all; }), rows = board.flatMap(l => l.rows);
+  return { orders: board.reduce((a, l) => a + l.total, 0), lines: board.length, ranged: board.length - bare.length, todo: bare.length - miss.length, miss, given: rows.filter(r => r.row.nbAssigned).length, rows: rows.length };
+}

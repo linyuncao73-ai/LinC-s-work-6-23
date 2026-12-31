@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkStep, readNow, sameBatch, seenAfter, type NbNow } from '../src/core/nbLink';
+import { arrived, linkStep, readLive, readNow, sameBatch, seenAfter, type NbNow } from '../src/core/nbLink';
 import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, assignState, boardDiffs, doneOnly, isNbGiven, parseNbBoard, parseNbTable, sayTable } from '../src/core/nbTable';
 import { buildFromTotals, buildLines, driverFields, nbDriver, refreshTotals } from '../src/core/nb';
 import { INITIAL_DRIVER_REGISTRY as reg, PLACEHOLDER_MAPPING, type BatchInfo, type RouteData } from '../src/types';
@@ -139,4 +139,11 @@ describe('自己送来的表', () => {
     const a = sayTable(one.results, here, () => true); expect(a.all.map(r => r.base)).toEqual(['33014']);
     expect(sayTable([...a.all, ...two.results], here, () => true).good).toBe(2);
   });
+});
+
+it('哪样到了、哪样没到：NB 里排好了、这里没有号段的才算缺；没排的不算', () => {
+  const rows = buildFromTotals({ '33014': { total: 349, k: 3 }, '33018': { total: 302, k: 2 }, '33019': { total: 173, k: 2 } }, '12/24/2026');
+  const put = rows.map(r => (r.routeNum.startsWith('33014') ? { ...r, nbRange: '1-116' } : r)), live = readLive({ lines: { '33014': [0, 349, 349], '33018': [143, 159, 302], '33019': [0, 3, 173] } });
+  expect(arrived(put, live)).toMatchObject({ lines: 3, ranged: 1, todo: 1, miss: ['33018'], given: 0, rows: 7, orders: 824 });
+  expect(arrived(put, null)).toMatchObject({ miss: [], todo: 2 }); // 书签太旧，不知道 NB 排到哪：不乱说缺
 });

@@ -11,7 +11,7 @@ import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect'
 import { lang, setLang, t } from './i18n';
 import { baseOf, buildFromTotals, buildLines, defaultK, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, segments, teamOfNbId, tidyRows, totalsOnly, usualOf, zonesOf, type Totals } from './core/nb';
 import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, assignState, boardDiffs, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, markMove, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
-import { linkStep, liveSay, readNow, sameBatch, seenAfter, type Live, type NbNow, type Seen } from './core/nbLink';
+import { arrived, linkStep, liveSay, readNow, sameBatch, seenAfter, type Live, type NbNow, type Seen } from './core/nbLink';
 import { NB_URL, showNb, useNbLink, useSameBoard, type Ask, type Card, type Reply } from './link';
 import { isNbPeople, nameRows, parseNbRoster, takePeople } from './core/roster';
 import { parseExcelFile } from './services/excelParser';
@@ -1821,7 +1821,7 @@ const App: React.FC = () => {
     setRoutes(told.map(r => (r.driverId ? { ...r, ...evalCapacity(r.driverId, r.orderVolume) } : r)));
     setReply(null);
     const at = go && moves ? buildLines(told).filter(isConfirmed).flatMap(l => segments(l).map(s => ({ base: l.base, s }))).find(x => moving.some(m => m.row.id === x.s.row.id)) : undefined;
-    if (at) { showNb(); setAskNext({ act: 'tick', no: at.base, from: at.s.start, to: at.s.end, run: true }); }
+    if (at) { toNb(); setAskNext({ act: 'tick', no: at.base, from: at.s.start, to: at.s.end, run: true }); }
     setCloudStatus({
       type: 'success',
       message: [t(`${ops.length} 条已填到表上`, `${ops.length} filled in`), moves ? t(`${moves} 段要转给子账号，已经在书签面板最上面，也可以在「3 发群」点「去 NB 转单」`, `${moves} to transfer to sub-accounts. They are at the top of the bookmark panel, or press "Transfer in NB" on "3 Messages"`) : '', fresh1 ? t('没派过的去「2 NB 排单」派', 'Assign the rest on "2 NB steps"') : '', fresh.length ? t(`${fresh.length} 个新号记进名册`, `${fresh.length} new IDs added to the roster`) : '', ...notes].filter(Boolean).join(t('。', '. ')),
@@ -2124,12 +2124,12 @@ const App: React.FC = () => {
     setNbLast(t(`单量变了：${bases.join('、')}`, `Volumes changed: ${bases.join(', ')}`)); putVolumes(rowsFor(now, bases, Object.fromEntries(buildLines(routes).map(l => [l.base, zonesOf(l).length]))), batchInfo.batchId || now.batchId);
   };
   const [nbLive, setNbLive] = useState<Live | null>(null);
-  const onNbHello = (batch: string, totals: string, live: Live | null) => {
+  const onNbHello = (batch: string, totals: string, live: Live | null, look: boolean) => {
     setNbLive(was => (JSON.stringify(was) === JSON.stringify(live) ? was : live));
     const now = readNow(batch, totals), step = linkStep(now, routes, batchInfo, dispatchDate, nbSeen);
     // NB 正在忙的时候只报批次，单量先用上一次的
     setNbNow(was => (JSON.stringify(was) === JSON.stringify(now) || (now && was?.batchId === now.batchId && !Object.keys(now.totals).length) ? was : now));
-    if (!now) return;
+    if (!now || look) return;
     if (step.go === 'start') return startFromNb(now);
     if (step.go !== 'same') return;
     if (step.lines.length) takeVolumes(now, step.lines); else if (!batchInfo.batchId) setBatchInfo(prev => ({ ...prev, batchId: now.batchId }));
@@ -2158,7 +2158,7 @@ const App: React.FC = () => {
     return { say: [good, ...look].filter(Boolean).join(t('；', '; ')) };
   };
 
-  const step = linkStep(nbNow, routes, batchInfo, dispatchDate, nbSeen), twin = !!nbNow && routes.length > 0 && sameBatch(batchInfo, nbNow), cardBatch = twin ? nbNow.batchId : batchInfo.batchId;
+  const step = linkStep(nbNow, routes, batchInfo, dispatchDate, nbSeen), twin = !!nbNow && routes.length > 0 && sameBatch(batchInfo, nbNow), cardBatch = twin ? nbNow.batchId : batchInfo.batchId, here = useMemo(() => (twin ? arrived(routes, nbLive) : null), [twin, routes, nbLive]);
   const notices: Notice[] = [], nameOf = (b: { batchId: string; date: string }) => (b.date === batchInfo.date ? b.batchId : t(`${b.date} 的班`, `the ${b.date} shift`));
   const heldNow = !!nbHeld && nbHeld.batchId === nbNow?.batchId, start = nbNow && { label: nbNow.date === dispatchDate ? t(`开始排 ${nbNow.date}`, `Start ${nbNow.date}`) : t(`就用 ${nbNow.date} 的`, `Use ${nbNow.date}`), go: () => startFromNb(nbNow) };
   if (nbNow && start && step.go === 'ask') notices.push({ id: 'ask', ask: true, acts: [start], text: nbNow.date !== dispatchDate ? t(`NB 开着的是 ${nbNow.date} 的班，现在该排 ${dispatchDate} 的。在 NB 选对批次，单量自己过来。`, `NB is on the ${nbNow.date} shift, but the shift to plan is ${dispatchDate}. Pick the right batch in NB and the volumes come over.`)
@@ -2178,11 +2178,12 @@ const App: React.FC = () => {
   if (undo && undo.after === routes) notices.push({ id: 'undo', text: undo.text, acts: [{ label: undo.label, go: () => takeBack(undo) }] });
 
   const card = useMemo<Card>(() => ({
-    batch: routes.length ? cardBatch : '', k: Object.fromEntries(buildLines(routes).filter(l => l.total > 0).map(l => [l.base, zonesOf(l).length])), jobs: routes.length ? assignList(routes, registry, offDriverIdsFinal, cardBatch, true).text : undefined, ask: '',
-  }), [routes, registry, offDriverIdsFinal, cardBatch]);
+    batch: routes.length ? cardBatch : '', k: Object.fromEntries(buildLines(routes).filter(l => l.total > 0).map(l => [l.base, zonesOf(l).length])), jobs: routes.length ? assignList(routes, registry, offDriverIdsFinal, cardBatch, true).text : undefined, need: here?.miss ?? [], bare: !!here && !here.ranged, ask: '',
+  }), [routes, registry, offDriverIdsFinal, cardBatch, here]);
   const [link, nbBookmark, askNb] = useNbLink({ ...card, ask: notices.find(n => n.ask)?.text ?? '' }, { onHello: onNbHello, onTable: onNbTable }), linked = link === 'on' || link === 'other';
   /** 切到 NB，让书签接着做。只在两边是同一批、书签听得懂的时候有 */
-  const goNb = link === 'on' && twin && nbLive ? (a: Ask) => { showNb(); askNb(a); } : undefined;
+  const toNb = () => { if (link === 'on') showNb(); else setNbLast(t('已经告诉 NB 了，切到 NB 那一页看。', 'NB has been told. Switch to the NB tab.')); }; // 另一页打开的 NB，浏览器不让从这一页切过去
+  const goNb = linked && twin && nbLive ? (a: Ask) => { toNb(); askNb(a); } : undefined;
   // 排在 useNbLink 后面：新的派单表先送到书签，再请它勾
   useEffect(() => { if (askNext) { askNb(askNext); setAskNext(null); } }, [askNext, askNb]);
   useSameBoard({
@@ -2477,7 +2478,7 @@ const App: React.FC = () => {
         )}
 
         <main className="max-w-7xl mx-auto px-4 md:px-8 mt-8">
-            {view !== 'drivers' && view !== 'bookmarks' && !loading && <LinkStrip state={link} version={nbBookmark} line={nbLast} live={liveSay(nbLive)} notices={link === 'on' ? notices : notices.filter(n => /^(odd|plan|cloud|undo)$/.test(n.id))} onInstall={() => { setView('bookmarks'); window.scrollTo(0, 0); }} />}
+            {view !== 'drivers' && view !== 'bookmarks' && !loading && <LinkStrip state={link} version={nbBookmark} line={nbLast} live={liveSay(nbLive)} here={linked && nbNow && twin ? here : null} noBatch={linked && !nbNow} onRead={goNb && (nos => goNb({ act: 'read', nos }))} notices={link === 'on' ? notices : notices.filter(n => /^(odd|plan|cloud|undo)$/.test(n.id))} onInstall={() => { setView('bookmarks'); window.scrollTo(0, 0); }} />}
             {otherDay && view !== 'drivers' && view !== 'bookmarks' && !loading && !(link === 'on' && step.go === 'ask') && (
               <div role="alert" className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-amber-950">
                 <b>{t(`这张表是 ${batchInfo.date} 的班，现在该排 ${dispatchDate} 的了。`, `This board is for ${batchInfo.date}. The next shift to plan is ${dispatchDate}.`)}{linked && t('在 NB 换到新批次，就自己开始。', ' Pick the new batch in NB and it starts by itself.')}</b>

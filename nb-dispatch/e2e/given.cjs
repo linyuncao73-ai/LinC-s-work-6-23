@@ -32,7 +32,7 @@ const LINES = [{ no: '33014', counts: [116, 117, 116] }, { no: '33018', counts: 
     async () => {
       const x = await desk('link', `nb.assign('33014', 1, 116, '90011'); nb.assign('33014', 117, 233, '90004'); nb.assign('33014', 234, 349, '90020'); nb.assign('33018', 1, 143, '90002')`); await x.go(true); await x.run(9000);
       A.deepEqual(await x.clicks(), []); A.deepEqual((await x.board()).filter(r => !/^33019|^33026/.test(r)), ['33014-3-1 2566 1-116 90011', '33014-3-2 90004 117-233 90004', '33014-3-3 13952 234-349 90020', '33018-2-1 90002 1-143 90002', '33018-2-2 90017 144-302 ']);
-      A.match(await x.say(), /2 条线的号段填好了，1 段的司机照 NB 里派的/); let t = await x.site.innerText('body'); A.equal(t.match(/✓ NB 已派/g).length, 2); A.match(t, /NB 里等转单/); A.doesNotMatch(t, /NB 派了/); await x.shot(x.site, '1');
+      A.match(await x.say(), /33026 的号段填好了[^]*号段 3 \/ 4 条[^]*派司机 4 \/ 10 段/); let t = await x.site.innerText('body'); A.equal(t.match(/✓ NB 已派/g).length, 2); A.match(t, /NB 里等转单/); A.doesNotMatch(t, /NB 派了/); await x.shot(x.site, '1');
       // 读过一次以后，再派别人就是派错，要说
       await x.nb.evaluate(() => { nb.assign('33018', 144, 302, '90011'); }); await x.run(9000); A.match((await x.board())[4] + (await x.say()), /33018-2-2 90017 144-302 90011/); await nav(x.site, '2 NB 排单'); A.match(await x.site.innerText('body'), /派错/);
       // 在网站上点「去 NB 排」：NB 那边勾好整条线；网站写着排到哪一步，自己翻到那条
