@@ -518,8 +518,8 @@ const FeedbackModal: React.FC<{
       const read = parseReply(text, candidates, registry);
       let found = read.ops;
       if (!found.length && getStoredApiKey()) found = await (await import('./services/feedbackAi')).parseBrokerFeedback(text, candidates);
-      if (!found.length) {
-        setError([t('没读出「哪条线派给谁」。每行要有线号和 NB 司机号，例如 18-1 90002001 Adam。', 'Could not find any route with a driver. Each line needs a route and an NB driver ID, e.g. 18-1 90002001 Adam.'), ...read.skipped.map(x => `${x.line}: ${x.why}`)].join('\n'));
+      if (!found.length && !read.skipped.some(x => x.pick)) {
+        setError([t('没读出「哪条线派给谁」。要有线号（写地名、号段也行）和司机的号或名字，例如 18-1 90002001 Adam。', 'Could not find any route with a driver. It needs a route (a place or a range also works) and a driver ID or name, e.g. 18-1 90002001 Adam.'), ...read.skipped.map(x => `${x.line}: ${x.why}`)].join('\n'));
         setPhase('input');
         return;
       }
@@ -536,6 +536,12 @@ const FeedbackModal: React.FC<{
   };
   useEffect(() => { if (first.trim()) void parse(first); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const change = (i: number, op: FeedbackOp) => { setOps(prev => prev.map((o, idx) => (idx === i ? op : o))); setChecked(prev => ({ ...prev, [i]: true })); };
+  /** 他报了人、没写线：人点一下是哪一段 */
+  const give = (x: SkippedLine, at: { routeNum: string; idx: number }) => {
+    const op: FeedbackOp = { routeNum: at.routeNum, segments: [{ driverId: x.who!.id, volume: null, partIdx: at.idx, ...(x.who!.name ? { name: x.who!.name } : {}), ...(x.who!.found ? { found: true } : {}) }], how: t('他没写线号，你点的这一段', 'No route number in the reply. You picked this one') };
+    setChecked(prev => ({ ...prev, [ops.length]: !replyProblems(op, routes, registry, linked).length })); setOps(prev => [...prev, op]); setSkipped(prev => prev.filter(y => y !== x));
+  };
+  const free = (at: { routeNum: string; idx: number }) => !ops.some(o => o.routeNum === at.routeNum && o.segments.some(s => s.partIdx === at.idx));
   const picked = ops.filter((_, i) => checked[i]), selectedCount = picked.length, moveCount = applyReply(routes, picked, registry).touched.filter(x => x.todo === 'move').length;
 
   return (
@@ -557,7 +563,7 @@ const FeedbackModal: React.FC<{
                 onChange={e => setText(e.target.value)}
                 onPaste={e => { const v = e.clipboardData.getData('text'); if (text.trim() || !v.trim()) return; e.preventDefault(); setText(v); void parse(v); }}
                 aria-label={t('中介回复', 'Broker reply')}
-                placeholder={'18-1  90002001  Adam\n20-1  Bilal\n18-2  90017003 (1-80), 90017004 (81-159)\nAdam -> Bilal'}
+                placeholder={'18-1  90002001  Adam\n20-1  Bilal\nOrleans E  Adam\n18-2  90017003 (1-80), 90017004 (81-159)\nAdam -> Bilal'}
                 className="w-full h-56 px-4 py-3 border-2 border-slate-200 rounded-2xl text-sm font-mono focus:border-teal-600 focus:outline-none resize-none"
                 autoFocus
               />
@@ -575,7 +581,11 @@ const FeedbackModal: React.FC<{
               {skipped.length > 0 && (
                 <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                   <b>{t('这几行没用上，看一眼：', 'These lines were not used. Check them:')}</b>
-                  {skipped.map((x, i) => <p key={i} className="mt-1"><span className="font-mono">{x.line}</span> <b>{x.why}</b></p>)}
+                  {skipped.map((x, i) => (
+                    <div key={i} className="mt-1"><span className="font-mono">{x.line}</span> <b>{x.why}</b>
+                      {x.pick?.some(free) && <span className="flex items-center gap-2 flex-wrap mt-1 mb-2">{t('问清楚了，点他跑的那一段：', 'Once you know, press the route:')}{x.pick.filter(free).map(at => { const num = at.routeNum + (at.idx ? `.${at.idx}` : ''); return <button key={num} type="button" onClick={() => give(x, at)} className="px-3 py-1 rounded-lg bg-white border border-amber-400 text-xs font-bold text-amber-900 hover:bg-amber-100">{zoneName(num)} {routes.find(r => r.routeNum === num)?.routeLocation}</button>; })}</span>}
+                    </div>
+                  ))}
                 </div>
               )}
               {ops.map((op, i) => {
@@ -605,6 +615,7 @@ const FeedbackModal: React.FC<{
                           )}
                         </div>
                       )}
+                      {op.how && <p className="mt-1 text-xs font-bold text-amber-900">{op.how}</p>}
                       {ask.map(x => <p key={x} className="mt-2 text-sm font-bold text-red-800">{x}</p>)}
                       {ask.length > 0 && several && (
                         <button type="button" onClick={e => { e.preventDefault(); const last = op.segments[op.segments.length - 1]; change(i, { ...op, segments: [{ ...last, partIdx: 0 }] }); }} className="mt-2 px-3 py-1.5 rounded-lg bg-red-700 text-white text-xs font-bold hover:bg-red-800">
@@ -2200,7 +2211,7 @@ const App: React.FC = () => {
   const pasteAny = (text: string): boolean => {
     if (isNbTotals(text) || isNbTable(text) || isNbBoard(text)) { pasteTable(text); return true; }
     if (!routes.length || text.length > 20000) return false;
-    const read = parseReply(text, candidatesOf(routes), registry); if (!read.ops.length && !(view === 'reports' && read.skipped.length)) return false;
+    const read = parseReply(text, candidatesOf(routes), registry); if (!read.ops.length && !read.skipped.some(x => x.pick) && !(view === 'reports' && read.skipped.length)) return false;
     setReply(text); return true;
   };
   const pasteRef = useRef(pasteAny); pasteRef.current = pasteAny;
