@@ -89,5 +89,19 @@ const LINES = [{ no: '33018', counts: [143, 159] }, { no: '33020', counts: [90, 
     await card('CHRIS').getByLabel(w('33020-1NB 的子账号', '33020-1NB driver')).selectOption('90003001'); await run(3000); await nb.evaluate(() => nb.assign('33020', 1, 90, '90003')); await run(1500); await ui('.job:has-text("33020 1-90") button').click(); await idle(); await give('90003001'); A.equal((await rows())['33020-2-1'], '90003001 Gina Test 90003001');
     await br.close(); log(label);
   };
-  await Promise.all([night(false), night(true), many(false), many(true)]); A.deepEqual(errs, []); console.log('和中介配合从头到尾跑通');
+  /** 最省事的走法：在网站上按一下 Ctrl + V，几家一起，一个按钮去 NB 转；后来又说换人，不写线号 */
+  const quick = async english => {
+    const { label, br, w, run, site, nb, ui, panel, idle, rows, nav, shot, give } = await open(english, '-quick'), press = t => ui(`button:text-is("${t}")`).click(), box = site.getByRole('dialog');
+    const paste = async t => { await site.bringToFront(); await site.evaluate(t => navigator.clipboard.writeText(t), t); await site.keyboard.press('Control+V'); await run(500); };
+    await press(w('读号段', 'Read ranges')); await idle(); await run(3000); await nb.evaluate(() => { nb.assign('33018', 1, 143, '90002'); nb.assign('33018', 144, 302, '90017'); }); await press(w('读派单结果', 'Read assignments')); await idle(); await run(3000);
+    await paste('see you tomorrow'); A.equal(await box.count(), 0);
+    await paste('[9:33 p.m., 2026-12-23] Alawi: 18-1 90002001 Adam\n20-2 90002009 Hugo\n[9:40 p.m., 2026-12-23] Parfait: 18-2 Carl'); const said = await box.innerText();
+    A.match(said, new RegExp(w('90002 Alawi[^]*90002001\\s*Adam Test[^]*NB 里在 90002 名下，要转单', '90002 Alawi[^]*90002001\\s*Adam Test[^]*Under 90002 in NB. Needs a transfer'))); A.match(said, new RegExp(w('NB 的名单里没有 90002009，多半打错了', '90002009 is not on the NB driver list'))); await shot(site, '1-paste');
+    await box.getByRole('button', { name: w('用这 2 条，去 NB 转 2 段', 'Use these 2, transfer 2 in NB') }).click(); await run(3000); await idle(); A.equal(await nb.evaluate(() => nb.s.picks.length), 143); await give('90002001'); await run(3000); await idle(); A.equal(await nb.evaluate(() => nb.s.picks.length), 159); await give('90017003');
+    A.deepEqual([(await rows())['33018-2-1'], (await rows())['33018-2-2']], ['90002001 Adam Test 90002001', '90017003 Carl Test 90017003']);
+    await nav(w('3 发群', '3 Messages')); await paste("Adam can't come tomorrow"); A.match(await box.innerText(), new RegExp(w('Adam 跑 33018-1，像是要换人，没说清换成谁', 'Adam runs 33018-1. This looks like a change'))); await box.getByRole('button', { name: w('取消', 'Cancel') }).click();
+    await paste('Adam -> 90002002'); A.match(await box.innerText(), new RegExp(w('90002001 Adam Test[^]*90002002\\s*Bilal Test[^]*NB 里在 90002001 名下，要转单', '90002001 Adam Test[^]*90002002\\s*Bilal Test[^]*Under 90002001 in NB'))); await shot(site, '2-swap');
+    await box.getByRole('button', { name: w('用这 1 条，去 NB 转 1 段', 'Use these 1, transfer 1 in NB') }).click(); await run(3000); await idle(); await give('90002002'); A.equal((await rows())['33018-2-1'], '90002002 Bilal Test 90002002'); await br.close(); log(label);
+  };
+  await Promise.all([night(false), night(true), many(false), many(true), quick(false), quick(true)]); A.deepEqual(errs, []); console.log('和中介配合从头到尾跑通');
 })().catch(e => { console.error(e); process.exit(1); });

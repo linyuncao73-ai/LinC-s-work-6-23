@@ -1,10 +1,11 @@
 import { RouteData, DriverRegistry } from "../types";
 import { t as tr } from "../i18n";
-import { driverKey, isTeamMain, looksNb, NB_TEAMS, teamOfNbId } from "../core/nb";
+import { driverKey, isTeamMain, looksNb, nbDriver, NB_TEAMS, parseRouteNum, teamOfNbId } from "../core/nb";
+import { assignState, markMove } from "../core/nbTable";
 
 /** partIdx 0 = the base row; n = the ".n" cut row of that base. */
 export interface FeedbackSegment { driverId: string; volume: number | null; partIdx: number; /** 回复里写的司机名字 */ name?: string; /** 他没写号，照名字在他家名单里找到的 */ found?: boolean }
-export interface FeedbackOp { routeNum: string; segments: FeedbackSegment[] }
+export interface FeedbackOp { routeNum: string; segments: FeedbackSegment[]; /** 读得出来，可是要人看一眼再用的地方 */ ask?: string }
 
 export interface CandidateRoute {
   routeNum: string;
@@ -13,7 +14,16 @@ export interface CandidateRoute {
   driverGroup: string;
   /** 这一段剪开给了几家时，都是哪几家 */
   teams?: string[];
+  /** 这一段每一截现在是谁：表上写的，和 NB 里派的。只说「某某换成某某」时靠它找到是哪一段 */
+  parts?: { idx: number; driverId: string; group: string; nb: string }[];
 }
+
+/** 表上每一段，给 parseReply 对线号、对人用 */
+export const candidatesOf = (routes: RouteData[]): CandidateRoute[] => routes.filter(r => !r.routeNum.includes('.')).map(r => {
+  const rows = routes.filter(x => x.routeNum === r.routeNum || x.routeNum.startsWith(`${r.routeNum}.`));
+  return { routeNum: r.routeNum, orderVolume: r.orderVolume, driverId: r.driverId || '', driverGroup: r.driverGroup || '', teams: rows.map(x => x.driverGroup || ''),
+    parts: rows.map(x => ({ idx: +x.routeNum.slice(r.routeNum.length + 1) || 0, driverId: x.driverId || '', group: x.driverGroup || '', nb: x.nbAssigned || '' })) };
+});
 
 // ---------------------------------------------------------------------------
 // Local (deterministic) parser — instant, offline, no AI quota. Handles the
@@ -112,7 +122,7 @@ function parseLine(line: string): RawEntry[] {
 const NB_ID = /(?<!\d)(900\d{2}(?:\d{3})?|30880)(?!\d)/g;
 /** 18-1、33018-1NB、33018-2-1、18-1.1 */
 const TAG = /(?<![\d-])(?:(33\d{3}-\d-\d)|(?:330)?(\d{2}\s?-\s?\d))(?:\s?\.\s?(\d{1,2}))?\s*(?:NB)?(?![\d-])/gi;
-const NOT_A_NAME = new Set('nb id ids am pm tbd no route routes line lines driver drivers name names number order orders item items parcel parcels pkg pkgs pcs sum total the for and is on to will do take takes with new please thanks thank ok okay yes hi hello good morning evening tomorrow today'.split(' '));
+const NOT_A_NAME = new Set('nb id ids am pm tbd no route routes line lines driver drivers name names number order orders item items parcel parcels pkg pkgs pcs sum total the for and is on to will do take takes with new please thanks thank ok okay yes hi hello good morning evening tomorrow today tonight now instead change changed changes switch swap replace give assign update updated correction sorry also cover covers covering run runs going team guys'.split(' '));
 
 interface NbLine { tags: string[]; people: { id: string; volume: number | null; name: string; found?: boolean }[]; weak?: number }
 
@@ -137,6 +147,35 @@ function readNbLine(raw: string): NbLine {
   return { tags: [...new Set(tags)], people, ...(boxes.length ? { weak: +boxes[boxes.length - 1][1] } : {}) };
 }
 
+/** 「A 换成 B」的几种说法。old 在前的和 new 在前的分开 */
+const SWAP: [RegExp, boolean][] = [
+  [/^(.+?)\s+(?:(?:is\s+|will\s+be\s+)?(?:replaced\s+(?:by|with)|changed\s+(?:to|with)))\s+(.+)$/i, false],
+  [/^.*?(?:\b(?:change|switch|swap|replace)\b|把)\s*(.+?)\s*(?:\b(?:to|with|by|for)\b|换成|改成|改为|换为|→|[-=]?>)\s*(.+)$/i, false],
+  [/^(.+?)\s*(?:\binstead\s+of\b|\bin\s+place\s+of\b|\b(?:will\s+|is\s+)?replac(?:es|e|ing)\b|\b(?:will\s+)?takes?\s+over\s+(?:for|from)\b|\b(?:will\s+|is\s+)?cover(?:s|ing)?\s+for\b|代替|顶替|替)\s*(.+)$/i, true],
+  [/^(.+?)\s*(?:换成|改成|改为|换为|→|[-=]?>|\bto\b)\s*(.+)$/i, false],
+];
+/** 来不了、请假、对调：要换人的信号，可是没说清换成谁 */
+const AWAY = /\b(?:can'?t|cannot|can\s?not|won'?t|not\s+(?:available|coming|working|able)|unavailable|sick|day\s+off|is\s+off|cancel(?:led|ed|s)?|no\s+show|change|switch|swap|replace(?:d|ment)?)\b|来不了|不来|请假|生病|不上班|不能来|跑不了|换/i;
+
+interface Side { id: string; name: string }
+/** 一头只能是一个人：一个 NB 号，或者一个名字。带了单数的是拆开送，不是换人 */
+const sideOf = (s: string): Side | null => { const ids = [...s.matchAll(NB_ID)].map(m => m[1]), name = nameIn(s.replace(NB_ID, ' ')); return ids.length > 1 || volumeIn(s.replace(NB_ID, ' ')) !== null || !(ids.length || name) ? null : { id: ids[0] ?? '', name }; };
+function readSwap(text: string): { old: Side; next: Side } | null {
+  const clean = text.replace(/[’‘]/g, "'").replace(TAG, ' ').replace(/\s+/g, ' ').replace(/^[\s:：,，.\-•*]+|[\s.!。！]+$/g, '');
+  for (const [re, newFirst] of SWAP) { const m = clean.match(re); if (!m) continue; const a = sideOf(m[1]), b = sideOf(m[2]); if (a && b && !(a.id && a.id === b.id)) return newFirst ? { old: b, next: a } : { old: a, next: b }; }
+  return null;
+}
+/** 表上在跑的中介司机里，谁是这个人。按号找，没号按名字找；表上已经换掉、NB 里还是他的也算 */
+function heldBy(who: Side, cands: CandidateRoute[], reg: DriverRegistry) {
+  const all = cands.flatMap(c => (c.parts ?? []).filter(p => NB_TEAMS[p.group]).map(p => ({ routeNum: c.routeNum, idx: p.idx, group: p.group, now: nbDriver(p.driverId, p.group, reg).id, nb: p.nb })));
+  const named = (id: string) => { const d = reg[driverKey(id, reg)], w: string[] = words(`${d?.nbName ?? ''} ${d?.name ?? ''}`), want = words(who.name); return !!id && !isTeamMain(id) && want.length > 0 && want.every(x => w.includes(x)); };
+  const is = (id: string) => (who.id ? id === who.id : named(id)), now = all.filter(p => is(p.now)), hit = now.length ? now : all.filter(p => is(p.nb));
+  return { hit, ids: [...new Set(hit.map(p => (is(p.now) ? p.now : p.nb)))] };
+}
+/** Adam -> 90002001、90002001 -> Adam：是同一个人，在报他的号，不是换人 */
+const callsHim = ({ old, next }: { old: Side; next: Side }, reg: DriverRegistry) => { const [a, b] = old.id ? [old, next] : [next, old], d = reg[a.id], w: string[] = words(`${d?.nbName ?? ''} ${d?.name ?? ''}`), want = words(b.name); return !!a.id && !b.id && !a.name && want.length > 0 && want.every(x => w.includes(x)); };
+const zoneSay = (routeNum: string, idx = 0) => { const p = parseRouteNum(routeNum); return p ? `${p.base}-${p.zone}${idx ? `.${idx}` : ''}` : routeNum; };
+
 export interface SkippedLine { line: string; why: string }
 export interface ParsedReply { ops: FeedbackOp[]; /** 像是在说派工但没用上的行，要人看一眼 */ skipped: SkippedLine[] }
 
@@ -155,7 +194,7 @@ function byName(said: string, teams: string[], reg: DriverRegistry): { id: strin
 
 /** 整段回复逐行读。规则解析，不联网；读不懂的行不丢，放进 skipped。给了名册，只写名字的也找得到号 */
 export function parseReply(text: string, candidates: CandidateRoute[], reg?: DriverRegistry): ParsedReply {
-  const entries: (RawEntry & { line: string })[] = [], skipped: SkippedLine[] = [];
+  const entries: (RawEntry & { line: string })[] = [], skipped: SkippedLine[] = [], swaps: FeedbackOp[] = [];
   // 线和号分两行写时先存着：先写线的，等下一行的号；先写号的，后面几行线都归它
   const held: { tags?: { list: string[]; line: string }; person?: { who: NbLine['people'][number]; line: string; used: boolean } } = {};
   const dropTags = () => { if (held.tags) skipped.push({ line: held.tags.line, why: tr('没报司机号', 'No driver ID given') }); held.tags = undefined; };
@@ -168,6 +207,26 @@ export function parseReply(text: string, candidates: CandidateRoute[], reg?: Dri
     const line = cleanLine(raw);
     if (!line) continue;
     const x = readNbLine(line);
+    // 换人：Adam 换成 Bilal、90002001 -> 90002002。没写线号就看他现在跑哪一段
+    const swap = reg && !held.person ? readSwap(line) : null;
+    if (reg && swap && !callsHim(swap, reg)) {
+      const from = heldBy(swap.old, candidates, reg), who = swap.old.name || swap.old.id, tagged = x.tags.map(splitSegSuffix).map(g => ({ routeNum: resolveRoute(g.base, candidates), idx: g.segIdx }));
+      const rows = tagged.length ? from.hit.filter(h => tagged.some(g => g.routeNum === h.routeNum && (g.idx === h.idx || !g.idx))) : from.hit;
+      if (from.ids.length > 1) { dropTags(); skipped.push({ line, why: tr(`叫 ${who} 的有 ${from.ids.length} 个：${from.ids.join('、')}。问清楚是哪个`, `${from.ids.length} drivers are called ${who}: ${from.ids.join(', ')}. Ask which one`) }); continue; }
+      if (rows.length) {
+        const to = swap.next.id ? { id: swap.next.id } : byName(swap.next.name, [...new Set(rows.map(r => r.group))], reg);
+        dropTags(); if (!('id' in to)) { skipped.push({ line, why: to.why || tr(`没找到 ${swap.next.name} 的司机号`, `No ID found for ${swap.next.name}`) }); continue; }
+        const many = !tagged.length && rows.length > 1 ? tr(`${who} 现在跑 ${rows.map(r => zoneSay(r.routeNum, r.idx)).join('、')}，没说换哪一段。问清楚，要换的再勾`, `${who} runs ${rows.map(r => zoneSay(r.routeNum, r.idx)).join(', ')} and the reply does not say which. Ask, then tick the right ones`) : '';
+        for (const r of rows) swaps.push({ routeNum: r.routeNum, segments: [{ driverId: to.id, volume: null, partIdx: r.idx, ...(swap.next.name ? { name: swap.next.name } : {}), ...(swap.next.id ? {} : { found: true }) }], ...(many ? { ask: many } : {}) });
+        continue;
+      }
+      // 是在说换人，可是表上没有前面那个人。写了线号的照平常那样读，下面会让人看一眼
+      if (!tagged.length && (swap.old.id ? swap.next.id : 'id' in byName(swap.old.name, Object.keys(NB_TEAMS), reg))) { dropTags(); skipped.push({ line, why: tr(`表上没有派给 ${who} 的线。问清楚是哪条`, `No route on the board is with ${who}. Ask which one`) }); continue; }
+    }
+    if (reg && !x.people.length && AWAY.test(line.replace(/[’‘]/g, "'"))) {
+      const from = [...new Set(line.match(/[A-Za-zÀ-ÿ]{3,}/g) ?? [])].map(name => ({ name, ...heldBy({ id: '', name }, candidates, reg) })).find(f => f.hit.length);
+      if (from) { dropTags(); const at = from.hit.map(h => zoneSay(h.routeNum, h.idx)); skipped.push({ line, why: tr(`${from.name} 跑 ${at.join('、')}，像是要换人，没说清换成谁。问清楚`, `${from.name} runs ${at.join(', ')}. This looks like a change, but not who takes over. Ask`) }); continue; }
+    }
     if (x.people.length) {
       if (x.tags.length) { dropTags(); dropPerson(); add(x.tags, x.people, line, x.weak); }
       else if (held.tags) { add(held.tags.list, x.people, line, x.weak); held.tags = undefined; }
@@ -220,6 +279,8 @@ export function parseReply(text: string, candidates: CandidateRoute[], reg?: Dri
       })),
     });
   }
+  // 同一段前面报过人、后面又说换：听后面的
+  for (const s of swaps) { const old = ops.findIndex(o => o.routeNum === s.routeNum && o.segments.length === 1 && o.segments[0].partIdx === s.segments[0].partIdx); if (old < 0) ops.push(s); else ops[old] = s; }
   return { ops, skipped };
 }
 
@@ -230,9 +291,9 @@ const words = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').
 /** 名字有一个词对得上就算同一个人，拼写差一两个字母（前四个字母一样）也算 */
 export const sameName = (a: string, b: string) => { const x = words(a), y = words(b); return !x.length || !y.length || x.some(p => y.some(q => p === q || (p.length > 3 && q.length > 3 && p.slice(0, 4) === q.slice(0, 4)))); };
 
-/** 这条回复能不能直接用。返回要问清楚的地方，空的就是没问题 */
-export function replyProblems(op: FeedbackOp, routes: RouteData[], registry: DriverRegistry): string[] {
-  const out: string[] = [], base = routes.find(r => r.routeNum === op.routeNum);
+/** 这条回复能不能直接用。返回要问清楚的地方，空的就是没问题。listed：手里的名单是刚从 NB 读来的，名单上没有的号就派不了 */
+export function replyProblems(op: FeedbackOp, routes: RouteData[], registry: DriverRegistry, listed = false): string[] {
+  const out: string[] = op.ask ? [op.ask] : [], base = routes.find(r => r.routeNum === op.routeNum);
   for (const seg of op.segments) {
     const key = driverKey(seg.driverId, registry), d = registry[key], team = teamOfNbId(seg.driverId);
     const row = (seg.partIdx > 0 && routes.find(r => r.routeNum === `${op.routeNum}.${seg.partIdx}`)) || base, owner = row?.driverGroup || '';
@@ -240,6 +301,7 @@ export function replyProblems(op: FeedbackOp, routes: RouteData[], registry: Dri
     else if (team && owner && owner !== 'Unassigned' && owner !== team) out.push(tr(`${seg.driverId} 是 ${team} 的司机，这段是分给 ${owner === 'Company' ? row?.driverName : owner} 的`, `${seg.driverId} is a ${team} driver, but this route belongs to ${owner === 'Company' ? row?.driverName : owner}`));
     else if (!looksNb(seg.driverId) && d && d.group !== 'Company') out.push(tr(`${seg.driverId} 是 UniUni 的号，问中介要 NB 号`, `${seg.driverId} is a UniUni ID. Ask for the NB ID`));
     else if (!looksNb(seg.driverId) && !d) out.push(tr(`${seg.driverId} 不像 NB 司机号`, `${seg.driverId} does not look like an NB driver ID`));
+    else if (listed && team && !d?.nbName && Object.entries(registry).some(([id, p]) => p.nbName && teamOfNbId(id) === team)) out.push(tr(`NB 的名单里没有 ${seg.driverId}，多半打错了`, `${seg.driverId} is not on the NB driver list. It is probably a typo`));
     const known = d?.nbName || (d && !/ Team$|^Driver \d/.test(d.name) && !isTeamMain(key) ? d.name : '');
     if (seg.name && known && !sameName(seg.name, known) && !(d && sameName(seg.name, d.name))) out.push(tr(`${seg.driverId} 名册里是 ${known}，回复写的是 ${seg.name}`, `${seg.driverId} is ${known} on the roster, the reply says ${seg.name}`));
   }
@@ -395,6 +457,14 @@ export function applyFeedbackOps(
   return { routes: result, notes };
 }
 
+/** 回复填到表上，顺便看清楚每一段在 NB 里要做什么：move 要转单，give 直接派，done 已经是他了 */
+export function applyReply(routes: RouteData[], ops: FeedbackOp[], reg: DriverRegistry): { routes: RouteData[]; notes: string[]; touched: { row: RouteData; todo: 'move' | 'give' | 'done' | '' }[] } {
+  const had = new Map(routes.map(r => [r.id, r.driverId])), { routes: next, notes } = applyFeedbackOps(routes, ops, reg);
+  const told = next.map(r => (had.has(r.id) && had.get(r.id) !== r.driverId ? markMove(r, reg) : r)), hit = new Set(ops.flatMap(o => o.segments.map(s => (s.partIdx ? `${o.routeNum}.${s.partIdx}` : o.routeNum))));
+  const todo = (r: RouteData) => { const s = assignState(r, reg), nb = nbDriver(r.driverId || '', r.driverGroup, reg); return !nb.id || nb.team ? '' : s === 'parked' ? 'move' : s === 'none' ? 'give' : s === 'ok' ? 'done' : ''; };
+  return { routes: told, notes, touched: told.filter(r => hit.has(r.routeNum)).map(row => ({ row, todo: todo(row) })) };
+}
+
 // ---------------------------------------------------------------------------
 // Typo guard: a broker only ever re-assigns its OWN routes. When a reply's
 // shorthand resolves to the main segment of somebody else's route (a company
@@ -437,14 +507,16 @@ export function findTeamMismatches(
   routes: MismatchRoute[],
   registry: DriverRegistry
 ): TeamMismatch[] {
-  const team = inferFeedbackTeam(ops, registry);
-  if (!team) return [];
+  // 几家的回复一起贴进来也行：每条看自己报的是哪家的司机，看不出来才照整段猜
+  const all = inferFeedbackTeam(ops, registry);
+  if (!all) return [];
 
   const targeted = new Set(ops.map(o => o.routeNum));
   const out: TeamMismatch[] = [];
 
   ops.forEach((op, opIndex) => {
     if (!op.segments.some(s => s.partIdx === 0)) return;
+    const team = inferFeedbackTeam([op], registry) || all;
     const route = routes.find(r => r.routeNum === op.routeNum);
     const currentTeam = route?.driverGroup || '';
     if (!route || !currentTeam || currentTeam === 'Unassigned' || currentTeam === team) return;

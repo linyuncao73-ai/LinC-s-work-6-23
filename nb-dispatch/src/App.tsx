@@ -9,7 +9,7 @@ import BookmarkCheck from './views/BookmarkCheck';
 import LinkStrip, { type Notice } from './views/LinkStrip';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
-import { baseOf, buildFromTotals, buildLines, defaultK, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, usualOf, zonesOf, type Totals } from './core/nb';
+import { baseOf, buildFromTotals, buildLines, defaultK, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, segments, teamOfNbId, tidyRows, totalsOnly, usualOf, zonesOf, type Totals } from './core/nb';
 import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, assignState, boardDiffs, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, markMove, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
 import { linkStep, liveSay, readNow, sameBatch, seenAfter, type Live, type NbNow, type Seen } from './core/nbLink';
 import { NB_URL, showNb, useNbLink, useSameBoard, type Ask, type Card, type Reply } from './link';
@@ -18,7 +18,7 @@ import { parseExcelFile } from './services/excelParser';
 import { RouteData, AGENCIES, REMOVED_DRIVER_IDS, REVIVED_DRIVER_IDS, BatchInfo, INITIAL_DRIVER_REGISTRY, DriverRegistry, partitionRegistry, keepNames, PLACEHOLDER_MAPPING, ZONE_NAMES, SCAN_ID_MAP, ALLOWED_TIME_SLOTS, getDefaultTimeSlot, getDispatchDateString, findBatch, boardDay, boardCovers, EbinderData, DRIVER_MAX_CAPACITIES, BROKER_MIN_CUT, getOffDriverIds } from './types';
 import { getStoredApiKey, setStoredApiKey } from './services/apiKey';
 import { saveSnapshot, loadSnapshot, fetchCloudUpdatedAt, saveRoster, loadRoster, savePending, loadPending, saveArchive, listArchives, loadArchive, ArchiveEntry, getTeamPasscode, setTeamPasscode, DispatchSnapshot } from './services/cloudSync';
-import { applyFeedbackOps, collectUnknownDrivers, findTeamMismatches, parseReply, replyProblems, type FeedbackOp, type SkippedLine } from './services/feedbackParser';
+import { applyReply, candidatesOf, collectUnknownDrivers, findTeamMismatches, parseReply, replyProblems, type FeedbackOp, type SkippedLine } from './services/feedbackParser';
 import { getHoldSuggestions } from './services/holdSuggestions';
 
 /** 页面上一段的叫法和 NB 一致：33014-3-1 → 33014-1NB，剪出去的写成 33014-1NB ✂1 */
@@ -485,9 +485,15 @@ const FeedbackModal: React.FC<{
   routes: RouteData[];
   registry: DriverRegistry;
   onClose: () => void;
-  onApply: (ops: FeedbackOp[], addUnknownDrivers: boolean) => void;
-}> = ({ routes, registry, onClose, onApply }) => {
-  const [text, setText] = useState('');
+  /** go：填好表，接着去 NB 转单 */
+  onApply: (ops: FeedbackOp[], addUnknownDrivers: boolean, go?: boolean) => void;
+  /** 已经复制好的回复，打开就读 */
+  first: string;
+  /** 和 NB 连着：名单是新的，也能直接去转单 */
+  linked: boolean;
+  canGo: boolean;
+}> = ({ routes, registry, onClose, onApply, first, linked, canGo }) => {
+  const [text, setText] = useState(first);
   const [phase, setPhase] = useState<'input' | 'parsing' | 'preview'>('input');
   const [ops, setOps] = useState<FeedbackOp[]>([]);
   const [skipped, setSkipped] = useState<SkippedLine[]>([]);
@@ -495,20 +501,19 @@ const FeedbackModal: React.FC<{
   const [addUnknown, setAddUnknown] = useState(true);
   const [error, setError] = useState('');
 
-  const problems = useMemo(() => ops.map(op => replyProblems(op, routes, registry)), [ops, routes, registry]);
+  const problems = useMemo(() => ops.map(op => replyProblems(op, routes, registry, linked)), [ops, routes, registry, linked]);
   // 中介只改自己的线。落到别人线上的，多半是子线号打错了
   const mismatches = useMemo(() => findTeamMismatches(ops, routes, registry), [ops, routes, registry]);
   const unknownDrivers = useMemo(() => collectUnknownDrivers(ops.filter((_, i) => checked[i]), routes, registry), [ops, checked, routes, registry]);
 
-  const parse = async () => {
+  /** 用了这几条，每一段在 NB 里要做什么 */
+  const todo = useMemo(() => new Map(ops.flatMap(op => applyReply(routes, [op], registry).touched.map(x => [x.row.routeNum, x] as const))), [ops, routes, registry]);
+
+  const parse = async (text: string) => {
     setPhase('parsing');
     setError('');
     try {
-      // All base routes qualify: a company-owned base can have a broker ".1"
-      // cut that the reply re-assigns (e.g. "5003303 15-1.1").
-      const candidates = routes
-        .filter(r => !r.routeNum.includes('.'))
-        .map(r => ({ routeNum: r.routeNum, orderVolume: r.orderVolume, driverId: r.driverId || '', driverGroup: r.driverGroup || '', teams: routes.filter(x => x.routeNum === r.routeNum || x.routeNum.startsWith(`${r.routeNum}.`)).map(x => x.driverGroup || '') }));
+      const candidates = candidatesOf(routes);
       // 规则读：马上出结果，不联网。一条都没读出来、又填过 key 时才用 AI
       const read = parseReply(text, candidates, registry);
       let found = read.ops;
@@ -522,15 +527,16 @@ const FeedbackModal: React.FC<{
       setOps(found);
       setSkipped(read.skipped);
       // 有疑问的默认不勾，问清楚了再勾
-      setChecked(Object.fromEntries(found.map((op, i) => [i, !bad.has(i) && !replyProblems(op, routes, registry).length])));
+      setChecked(Object.fromEntries(found.map((op, i) => [i, !bad.has(i) && !replyProblems(op, routes, registry, linked).length])));
       setPhase('preview');
     } catch (err: any) {
       setError(err.message || t('没读出来，再试一次', 'Could not read it. Try again'));
       setPhase('input');
     }
   };
+  useEffect(() => { if (first.trim()) void parse(first); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const change = (i: number, op: FeedbackOp) => { setOps(prev => prev.map((o, idx) => (idx === i ? op : o))); setChecked(prev => ({ ...prev, [i]: true })); };
-  const selectedCount = ops.filter((_, i) => checked[i]).length;
+  const picked = ops.filter((_, i) => checked[i]), selectedCount = picked.length, moveCount = applyReply(routes, picked, registry).touched.filter(x => x.todo === 'move').length;
 
   return (
     <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4">
@@ -539,7 +545,7 @@ const FeedbackModal: React.FC<{
         <div className="p-6 border-b border-slate-100 flex-shrink-0">
           <h3 className="text-xl font-black text-slate-800">{t('粘贴中介回复', 'Paste a broker reply')}</h3>
           <p className="text-slate-600 text-sm mt-1">
-            {phase === 'preview' ? t('红字的先问清楚再勾。勾好了点下面的绿按钮。', 'Ask about anything in red before ticking it. Then press the green button.') : t('把一家中介在 WhatsApp 里的回复整段粘进来，一家一家来。', 'Paste the whole WhatsApp reply from one broker. Do one broker at a time.')}
+            {phase === 'preview' ? t('红字的先问清楚再勾。勾好了点下面的绿按钮。', 'Ask about anything in red before ticking it. Then press the green button.') : t('把 WhatsApp 里的回复按 Ctrl + V 粘进来，粘上就读。几家一起粘也行。', 'Press Ctrl + V to paste the WhatsApp replies. They are read right away. Several brokers at once is fine.')}
           </p>
         </div>
 
@@ -549,8 +555,9 @@ const FeedbackModal: React.FC<{
               <textarea
                 value={text}
                 onChange={e => setText(e.target.value)}
+                onPaste={e => { const v = e.clipboardData.getData('text'); if (text.trim() || !v.trim()) return; e.preventDefault(); setText(v); void parse(v); }}
                 aria-label={t('中介回复', 'Broker reply')}
-                placeholder={'18-1  90002001  Adam\n20-1  90002007  Bilal\n18-2  90017003 (1-80), 90017004 (81-159)'}
+                placeholder={'18-1  90002001  Adam\n20-1  Bilal\n18-2  90017003 (1-80), 90017004 (81-159)\nAdam -> Bilal'}
                 className="w-full h-56 px-4 py-3 border-2 border-slate-200 rounded-2xl text-sm font-mono focus:border-teal-600 focus:outline-none resize-none"
                 autoFocus
               />
@@ -559,7 +566,7 @@ const FeedbackModal: React.FC<{
             </div>
             <div className="p-5 bg-slate-50 rounded-b-3xl grid grid-cols-2 gap-4 flex-shrink-0">
               <button onClick={onClose} className="px-6 py-3 rounded-2xl font-black text-sm text-slate-600 hover:text-slate-800">{t('取消', 'Cancel')}</button>
-              <button onClick={parse} disabled={!text.trim() || phase === 'parsing'} className="px-6 py-3 rounded-2xl bg-slate-900 text-white font-black text-sm hover:bg-slate-800 disabled:opacity-40">{t('读一下', 'Read it')}</button>
+              <button onClick={() => parse(text)} disabled={!text.trim() || phase === 'parsing'} className="px-6 py-3 rounded-2xl bg-slate-900 text-white font-black text-sm hover:bg-slate-800 disabled:opacity-40">{t('读一下', 'Read it')}</button>
             </div>
           </>
         ) : (
@@ -607,7 +614,8 @@ const FeedbackModal: React.FC<{
                       <div className="space-y-1.5 mt-2">
                         {op.segments.map((seg, si) => {
                           const target = seg.partIdx === 0 ? route : parts.find(x => x.routeNum === `${op.routeNum}.${seg.partIdx}`);
-                          const next = driverFields(seg.driverId, registry), known = registry[next.driverId!], was = target?.driverId && target.driverId !== next.driverId ? target.driverName : '';
+                          const next = driverFields(seg.driverId, registry), known = registry[next.driverId!], was = target?.driverId && target.driverId !== next.driverId ? `${nbDriver(target.driverId, target.driverGroup, registry).id} ${target.driverName ?? ''}`.trim() : '';
+                          const does = todo.get(seg.partIdx ? `${op.routeNum}.${seg.partIdx}` : op.routeNum);
                           return (
                             <div key={si} className="flex items-center gap-2 flex-wrap bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm">
                               {was && <span className="text-slate-500"><s>{was}</s> →</span>}
@@ -616,6 +624,7 @@ const FeedbackModal: React.FC<{
                               {seg.found && <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">{t(`回复只写了「${seg.name}」，照名字找到的`, `Reply only said "${seg.name}". Found by name`)}</span>}
                               <span className={`px-2 py-0.5 rounded-full text-[11px] font-black border ${known ? getAgencyColor(known.group) : 'bg-amber-100 text-amber-900 border-amber-300'}`}>{known ? known.group : t('新司机', 'new driver')}</span>
                               <span className="text-xs font-bold text-slate-600 ml-auto">{seg.volume !== null ? t(`${seg.volume} 单`, `${seg.volume} orders`) : op.segments.length > 1 ? t('剩下的', 'the rest') : t('整段', 'whole route')}</span>
+                              {!wrong && does?.todo && <span className={`w-full text-xs ${does.todo === 'move' ? 'font-bold text-amber-900' : 'text-slate-600'}`}>{does.todo === 'move' ? t(`NB 里在 ${does.row.nbAssigned} 名下，要转单`, `Under ${does.row.nbAssigned} in NB. Needs a transfer`) : does.todo === 'give' ? t('NB 里还没派，直接派给他，不用转单', 'Not assigned in NB yet. Assign directly, no transfer') : t('NB 里已经是他了', 'Already theirs in NB')}</span>}
                             </div>
                           );
                         })}
@@ -634,10 +643,12 @@ const FeedbackModal: React.FC<{
               )}
               <div className="grid grid-cols-2 gap-4">
                 <button onClick={() => setPhase('input')} className="px-6 py-3 rounded-2xl font-black text-sm text-slate-600 hover:text-slate-800">{t('← 改文字', '← Edit the text')}</button>
-                <button onClick={() => onApply(ops.filter((_, i) => checked[i]), addUnknown)} disabled={selectedCount === 0} className="px-6 py-3 rounded-2xl bg-emerald-700 text-white font-black text-sm hover:bg-emerald-800 disabled:opacity-40">
-                  {t(`用这 ${selectedCount} 条`, `Use these ${selectedCount}`)}
+                <button onClick={() => onApply(picked, addUnknown, canGo && moveCount > 0)} disabled={selectedCount === 0} className="px-6 py-3 rounded-2xl bg-emerald-700 text-white font-black text-sm hover:bg-emerald-800 disabled:opacity-40">
+                  {canGo && moveCount > 0 ? t(`用这 ${selectedCount} 条，去 NB 转 ${moveCount} 段`, `Use these ${selectedCount}, transfer ${moveCount} in NB`) : t(`用这 ${selectedCount} 条`, `Use these ${selectedCount}`)}
                 </button>
               </div>
+              {canGo && moveCount > 0 && <p className="text-right text-xs text-slate-600"><button onClick={() => onApply(picked, addUnknown)} className="font-bold underline hover:text-slate-900">{t('先填到表上，晚点再转', 'Fill the board only, transfer later')}</button></p>}
+              {!canGo && moveCount > 0 && <p className="text-right text-xs text-slate-600">{t(`有 ${moveCount} 段要转单。NB 没连上：打开 NB，点书签，再到「3 发群」点「去 NB 转单」。`, `${moveCount} to transfer. NB is not linked: open NB, click the bookmark, then press "Transfer in NB" on "3 Messages".`)}</p>}
             </div>
           </>
         )}
@@ -1555,7 +1566,10 @@ const App: React.FC = () => {
   const [showAvailabilityPanel, setShowAvailabilityPanel] = useState(true);
   const [reassigningRoute, setReassigningRoute] = useState<RouteData | null>(null);
   const [showBatchSplitModal, setShowBatchSplitModal] = useState(false);
-  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  /** 开着中介回复的窗口。字符串是已经复制好、打开就读的那段 */
+  const [reply, setReply] = useState<string | null>(null);
+  /** 表填好以后接着请书签做的事 */
+  const [askNext, setAskNext] = useState<Ask | null>(null);
   const [showPasteTableModal, setShowPasteTableModal] = useState(false);
   const [pasteTableError, setPasteTableError] = useState('');
   const [prefill, setPrefill] = useState<Prefill | null>(null);
@@ -1793,7 +1807,7 @@ const App: React.FC = () => {
     }
   };
 
-  const handleApplyFeedback = (ops: FeedbackOp[], addUnknownDrivers: boolean) => {
+  const handleApplyFeedback = (ops: FeedbackOp[], addUnknownDrivers: boolean, go = false) => {
     const fresh = addUnknownDrivers ? collectUnknownDrivers(ops, routes, registry) : [];
     const additions: DriverRegistry = Object.fromEntries(fresh.map(u => [u.id, { name: u.name, group: u.group, temp: true }]));
     const all = { ...registry, ...additions };
@@ -1803,10 +1817,11 @@ const App: React.FC = () => {
       setDeletedDriverIds(prev => prev.filter(x => !additions[x]));
       setRegistry(all);
     }
-    const { routes: next, notes } = applyFeedbackOps(routes, ops, all);
-    const had = new Map(routes.map(r => [r.id, r.driverId])), told = next.map(r => (had.has(r.id) && had.get(r.id) !== r.driverId ? markMove(r, all) : r)), moves = told.filter(r => r.nbAssigned && had.get(r.id) !== r.driverId && assignState(r, all) === 'parked' && !nbDriver(r.driverId || '', r.driverGroup, all).team).length, fresh1 = ops.length > moves;
+    const { routes: told, notes, touched } = applyReply(routes, ops, all), moving = touched.filter(x => x.todo === 'move'), moves = moving.length, fresh1 = touched.some(x => x.todo !== 'move' && x.todo !== 'done');
     setRoutes(told.map(r => (r.driverId ? { ...r, ...evalCapacity(r.driverId, r.orderVolume) } : r)));
-    setShowFeedbackModal(false);
+    setReply(null);
+    const at = go && moves ? buildLines(told).filter(isConfirmed).flatMap(l => segments(l).map(s => ({ base: l.base, s }))).find(x => moving.some(m => m.row.id === x.s.row.id)) : undefined;
+    if (at) { showNb(); setAskNext({ act: 'tick', no: at.base, from: at.s.start, to: at.s.end, run: true }); }
     setCloudStatus({
       type: 'success',
       message: [t(`${ops.length} 条已填到表上`, `${ops.length} filled in`), moves ? t(`${moves} 段要转给子账号，已经在书签面板最上面，也可以在「3 发群」点「去 NB 转单」`, `${moves} to transfer to sub-accounts. They are at the top of the bookmark panel, or press "Transfer in NB" on "3 Messages"`) : '', fresh1 ? t('没派过的去「2 NB 排单」派', 'Assign the rest on "2 NB steps"') : '', fresh.length ? t(`${fresh.length} 个新号记进名册`, `${fresh.length} new IDs added to the roster`) : '', ...notes].filter(Boolean).join(t('。', '. ')),
@@ -2168,6 +2183,8 @@ const App: React.FC = () => {
   const [link, nbBookmark, askNb] = useNbLink({ ...card, ask: notices.find(n => n.ask)?.text ?? '' }, { onHello: onNbHello, onTable: onNbTable }), linked = link === 'on' || link === 'other';
   /** 切到 NB，让书签接着做。只在两边是同一批、书签听得懂的时候有 */
   const goNb = link === 'on' && twin && nbLive ? (a: Ask) => { showNb(); askNb(a); } : undefined;
+  // 排在 useNbLink 后面：新的派单表先送到书签，再请它勾
+  useEffect(() => { if (askNext) { askNb(askNext); setAskNext(null); } }, [askNext, askNb]);
   useSameBoard({
     nb_dispatch_routes: v => setRoutes(JSON.parse(v)), nb_dispatch_batch: v => setBatchInfo(JSON.parse(v)), nb_dispatch_registry: v => setRegistry(JSON.parse(v)), nb_dispatch_deleted: v => setDeletedDriverIds(JSON.parse(v)), nb_temp_deleted: v => setTempTombstones(JSON.parse(v)),
     nb_dispatch_overrides: v => setEbinderManualOverrides(JSON.parse(v)), nb_off_date: setOffDate, nb_dispatch_ebinder: v => setEbinderData(JSON.parse(v)), nb_team_contacts: v => setTeamContacts(JSON.parse(v)), nb_shares: v => setLearned(JSON.parse(v)), nb_link_totals: v => setNbSeen(JSON.parse(v)),
@@ -2178,12 +2195,19 @@ const App: React.FC = () => {
     const say = handleNbTable(text), bad = say && say !== true ? say.notes.filter(x => x.kind === 'bad').map(x => x.base) : [];
     if (say && say !== true) setCloudStatus({ type: bad.length ? 'error' : say.good ? 'success' : say.calm ? 'info' : 'error', message: [say.title, say.filled ? t(`${say.filled} 段的司机照侧边栏 Claude 分的填了。`, `${say.filled} ranges use the drivers Claude in the side panel planned.`) : '', bad.length ? t(`${bad.join('、')} 要看一下。`, `Check ${bad.join(', ')}.`) : '', say.good || routes.length ? '' : say.next].filter(Boolean).join(t('', ' ')) });
   };
-  const pasteRef = useRef(pasteTable); pasteRef.current = pasteTable;
+  /** 不是书签的表，就看是不是中介的回复：读得出哪条线给谁，才打开窗口 */
+  const pasteAny = (text: string): boolean => {
+    if (isNbTotals(text) || isNbTable(text) || isNbBoard(text)) { pasteTable(text); return true; }
+    if (!routes.length || text.length > 20000) return false;
+    const read = parseReply(text, candidatesOf(routes), registry); if (!read.ops.length && !(view === 'reports' && read.skipped.length)) return false;
+    setReply(text); return true;
+  };
+  const pasteRef = useRef(pasteAny); pasteRef.current = pasteAny;
   useEffect(() => {
     const on = (e: ClipboardEvent) => {
       const to = e.target as HTMLElement | null, text = e.clipboardData?.getData('text') ?? '';
-      if (e.defaultPrevented || to?.closest?.('input,textarea,select,[contenteditable],[role=dialog]') || !(isNbTotals(text) || isNbTable(text) || isNbBoard(text))) return;
-      e.preventDefault(); pasteRef.current(text);
+      if (e.defaultPrevented || to?.closest?.('input,textarea,select,[contenteditable],[role=dialog]') || document.querySelector('[role=dialog]')) return;
+      if (pasteRef.current(text)) e.preventDefault();
     };
     document.addEventListener('paste', on); return () => document.removeEventListener('paste', on);
   }, []);
@@ -2524,9 +2548,9 @@ const App: React.FC = () => {
                     ) : (
                       /* Regular Views with Data */
                       <>
-                        {view === 'main' && <MainEditor routes={routes} registry={registry} offDriverIds={offDriverIdsFinal} onUpdate={onUpdateRoute} onAssign={handleAssign} onDeleteRow={onDeleteRoute} onAddRow={addEmptyRow} onOpenSplit={setSplittingRoute} onOpenReassign={setReassigningRoute} onOpenFeedback={() => setShowFeedbackModal(true)} />}
-                        {view === 'reports' && <MessagesView routes={routes} registry={registry} batchInfo={batchInfo} off={offDriverIdsFinal} contacts={teamContacts} color={getAgencyColor} onAssign={handleAssign} onReply={() => setShowFeedbackModal(true)} onNb={goNb} onBatch={b => setBatchInfo(prev => ({ ...(b.date === undefined ? {} : { day: boardDay(prev) }), ...prev, ...b }))} />}
-                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setShowFeedbackModal(true)} onTable={handleNbTable} report={nbReport} planDiff={planDiff} onPlan={answerPlan} onSetK={handleSetK} linked={linked} live={twin && link === 'on' ? nbLive : null} onNb={goNb} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
+                        {view === 'main' && <MainEditor routes={routes} registry={registry} offDriverIds={offDriverIdsFinal} onUpdate={onUpdateRoute} onAssign={handleAssign} onDeleteRow={onDeleteRoute} onAddRow={addEmptyRow} onOpenSplit={setSplittingRoute} onOpenReassign={setReassigningRoute} onOpenFeedback={() => setReply('')} />}
+                        {view === 'reports' && <MessagesView routes={routes} registry={registry} batchInfo={batchInfo} off={offDriverIdsFinal} contacts={teamContacts} color={getAgencyColor} onAssign={handleAssign} onReply={() => setReply('')} onNb={goNb} onBatch={b => setBatchInfo(prev => ({ ...(b.date === undefined ? {} : { day: boardDay(prev) }), ...prev, ...b }))} />}
+                        {view === 'allocations' && <NbView routes={routes} registry={registry} off={offDriverIdsFinal} batchId={batchInfo.batchId} onOpenEditor={() => setView('main')} onReply={() => setReply('')} onTable={handleNbTable} report={nbReport} planDiff={planDiff} onPlan={answerPlan} onSetK={handleSetK} linked={linked} live={twin && link === 'on' ? nbLive : null} onNb={goNb} onPatch={v => Object.entries(v).forEach(([id, x]) => onUpdateRoute(id, x))} />}
                         {view === 'print' && <PrintView routes={routes} registry={registry} batchInfo={batchInfo} />}
                       </>
                     )}
@@ -2567,11 +2591,12 @@ const App: React.FC = () => {
             onCreate={handleCreateFromTotals} onFile={handleImportFileOrders}
             onTable={pasteTable} />
         )}
-        {showFeedbackModal && (
+        {reply !== null && (
           <FeedbackModal
             routes={routes}
             registry={registry}
-            onClose={() => setShowFeedbackModal(false)}
+            first={reply} linked={linked} canGo={!!goNb}
+            onClose={() => setReply(null)}
             onApply={handleApplyFeedback}
           />
         )}
