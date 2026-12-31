@@ -52,7 +52,7 @@ function itemsOf(line: Line, reg: DriverRegistry, clicked: Set<string>): Item[] 
     const parked = assignState(s.row, reg) === 'parked';
     if (!nb.id || (nb.team && parked)) continue;
     out.push({ label: nb.team ? t(`${rangeText(s)} 先派到 ${s.row.driverGroup} 大号`, `${rangeText(s)}: ${s.row.driverGroup} main ID for now`) : t(`${rangeText(s)} 的司机`, `Driver for ${rangeText(s)}`), text: nb.id, setup: false, key, done: assignState(s.row, reg) === 'ok' || clicked.has(key),
-      hint: parked ? t(`这段挂在大号 ${s.row.nbAssigned} 上。NB 右边「司机」里点开 ${s.row.nbAssigned}，找到 ${line.base} 这 ${s.count} 单的规划号，点「全选」→「转单」，搜这个号，核对名字再确认。`, `These orders are parked on ${s.row.nbAssigned}. In the 「司机」 (drivers) tab open ${s.row.nbAssigned}, find the plan with ${s.count} orders on ${line.base}, press 「全选」 → 「转单」 (transfer), search this ID and check the name before confirming.`) : t(`在 NB 勾好 ${rangeText(s)}，看清是 ${s.count} 单，再点「分配司机」，搜这个号，${nb.team ? '号对上了' : name ? `名字是 ${name} ` : '名字和中介报的一样'}才点「确认派单」。`, `In NB tick ${rangeText(s)}. Make sure it says ${s.count} orders. Press 「分配司机」 (assign), search this ID, and only confirm if ${nb.team ? 'the ID matches' : name ? `the name is ${name}` : 'the name matches what the broker sent'}.`) });
+      hint: parked ? t(`这段现在在 ${s.row.nbAssigned} 名下。NB 右边「司机」里点开 ${s.row.nbAssigned}，找到 ${line.base} 这 ${s.count} 单的规划号，点「全选」→「转单」，搜这个号，核对名字再确认。`, `These orders are under ${s.row.nbAssigned} now. In the 「司机」 (drivers) tab open ${s.row.nbAssigned}, find the plan with ${s.count} orders on ${line.base}, press 「全选」 → 「转单」 (transfer), search this ID and check the name before confirming.`) : t(`在 NB 勾好 ${rangeText(s)}，看清是 ${s.count} 单，再点「分配司机」，搜这个号，${nb.team ? '号对上了' : name ? `名字是 ${name} ` : '名字和中介报的一样'}才点「确认派单」。`, `In NB tick ${rangeText(s)}. Make sure it says ${s.count} orders. Press 「分配司机」 (assign), search this ID, and only confirm if ${nb.team ? 'the ID matches' : name ? `the name is ${name}` : 'the name matches what the broker sent'}.`) });
   }
   return out;
 }
@@ -89,7 +89,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
         ...(cap && sum[s.driverId] > cap ? [t(`${name} ${sum[s.driverId]} 单，上限 ${cap}`, `${name} has ${sum[s.driverId]} orders, limit ${cap}`)] : []),
       ];
     }).filter((x, i, a) => a.indexOf(x) === i);
-    segs.forEach((s, i) => { const nb = idOf(s, registry); if (states[i] === 'parked' && nb.id && !nb.team) issues.push(t(`${rangeText(s)} 还在大号 ${s.row.nbAssigned} 上，要转单给 ${nb.id}`, `${rangeText(s)} is still on ${s.row.nbAssigned}. Transfer it to ${nb.id}`)); });
+    segs.forEach((s, i) => { const nb = idOf(s, registry); if (states[i] === 'parked' && nb.id && !nb.team) issues.push(t(`${rangeText(s)} 还在 ${s.row.nbAssigned} 名下，要转单给 ${nb.id}`, `${rangeText(s)} is still on ${s.row.nbAssigned}. Transfer it to ${nb.id}`)); });
     const waiting = [...new Set(segs.filter(s => !s.hold && s.driverId && idOf(s, registry).team).map(s => s.row.driverGroup ?? ''))];
     const go = segs.filter(s => !s.hold), allRight = go.length > 0 && segs.every((_, i) => states[i] === 'ok');
     const done = allRight || (checked && items.length > 0 && items.every(i => i.done) && !issues.length && !waiting.length);
@@ -170,7 +170,7 @@ export default function NbView({ routes, registry, off, batchId, onPatch, onOpen
   const status = (i: number) => {
     const s = segs[i], st = cur.states[i];
     if (s.hold) return st === 'extra' ? <b className="text-red-700">{t('HOLD 却派了', 'assigned, but on hold')}</b> : <span className="text-slate-600">HOLD</span>;
-    return st === 'ok' ? <b className="text-teal-800">{t('✓ 派对了', '✓ right')}</b> : st === 'wrong' ? <b className="text-red-700">{s.row.nbAssigned!.startsWith('?') ? t('没派完整', 'partly') : s.row.nbAssigned}</b> : st === 'unsure' ? <b className="text-amber-900">{t('派了，不知道是谁', 'assigned, not clear')}</b> : st === 'parked' ? <span className="text-amber-900">{t(`在大号 ${s.row.nbAssigned} 上`, `on ${s.row.nbAssigned}`)}</span> : st === 'none' ? <span className="text-slate-600">{t('还没派', 'not yet')}</span> : null;
+    return st === 'ok' ? <b className="text-teal-800">{t('✓ 派对了', '✓ right')}</b> : st === 'wrong' ? <b className="text-red-700">{s.row.nbAssigned!.startsWith('?') ? t('没派完整', 'partly') : s.row.nbAssigned}</b> : st === 'unsure' ? <b className="text-amber-900">{t('派了，不知道是谁', 'assigned, not clear')}</b> : st === 'parked' ? <span className="text-amber-900">{t(`在 ${s.row.nbAssigned} 名下`, `under ${s.row.nbAssigned}`)}</span> : st === 'none' ? <span className="text-slate-600">{t('还没派', 'not yet')}</span> : null;
   };
   const big = 'w-full rounded-2xl px-6 py-5 text-left text-xl font-black';
   /** 不用书签时，一步一步复制 */

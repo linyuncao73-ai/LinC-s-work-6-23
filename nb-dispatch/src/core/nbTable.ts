@@ -236,7 +236,7 @@ const mainRows = ({ rows }: BoardLine, old: Line | undefined): BoardRow[] => {
 
 /**
  * 表里有的线，人、单数、号段都照 NB 换掉；没有的线不动。
- * 留着网站的有两种：NB 里还挂在中介大号上，而这一段已经填了他家报的司机，那是等着转单的；整段送完了、NB 里看不到是谁的（号写 ?）。
+ * 留着网站的有两种：NB 里还挂在中介大号上（或者中介换掉的那个人名下），而这一段已经填了他家报的司机，那是等着转单的；整段送完了、NB 里看不到是谁的（号写 ?）。
  * sent：整条派完了，可是少了几单，是已经送掉、不在司机名下的，不是没派。
  */
 export function applyNbBoard(routes: RouteData[], table: NbBoard, reg: DriverRegistry, date: string): { routes: RouteData[]; left: { base: string; n: number }[]; sent: { base: string; n: number }[]; loose: string[] } {
@@ -246,7 +246,7 @@ export function applyNbBoard(routes: RouteData[], table: NbBoard, reg: DriverReg
     const { base, total, full, rows } = line, old = was.find(l => l.base === base), main = mainRows(line, old), extra = rows.filter(r => r.extra), k = main.length || 1;
     const make = (r: BoardRow, routeNum: string, routeLocation: string): RouteData => {
       const range = `${r.from}-${r.to}`, before = old?.rows.find(o => isExtra(o.row) === r.extra && o.start === r.from && o.end === r.to)?.row;
-      const keep = before?.driverId && (r.id === '?' || (isTeamMain(r.id) && before.driverGroup === teamOfNbId(r.id))) ? { driverId: before.driverId, driverName: before.driverName, driverGroup: before.driverGroup, driver: before.driver } : null;
+      const keep = before?.driverId && (r.id === '?' || before.moveFrom === r.id || (isTeamMain(r.id) && before.driverGroup === teamOfNbId(r.id))) ? { ...(before.moveFrom === r.id ? { moveFrom: r.id } : {}), driverId: before.driverId, driverName: before.driverName, driverGroup: before.driverGroup, driver: before.driver } : null;
       const f = keep ?? driverFields(r.id === '?' ? '' : r.id, reg), stranger = !!r.id && r.id !== '?' && !keep && f.driverGroup === 'Unassigned', name = stranger && r.name ? r.name : f.driverName;
       return { id: `NB-${routeNum}`, routeNum, orderVolume: r.n, ...f, driverName: name, driver: name!, ...(stranger ? { driverGroup: 'Company' } : {}), routeLocation, timeSlot: before?.timeSlot || getDefaultTimeSlot(base, date), scanId: SCAN_ID_MAP[base] || '', ...(r.loose || r.extra ? {} : { nbRange: range }), nbAssigned: r.id };
     };
@@ -309,7 +309,7 @@ export function applyNbGiven(routes: RouteData[], text: string): { routes: Route
   return { routes: routes.map(r => (to.has(r.id) && to.get(r.id) !== r.nbAssigned ? { ...r, nbAssigned: to.get(r.id) } : r)), miss };
 }
 
-/** NB 里派的和网站上写的是不是一回事。unsure：派掉了，看不出是谁。parked：挂在他家大号上，等报了司机再转单 */
+/** NB 里派的和网站上写的是不是一回事。unsure：派掉了，看不出是谁。parked：挂在他家大号上，等报了司机再转单；或者中介换了人，等着从原来那个人名下转 */
 export type AssignState = 'unknown' | 'none' | 'ok' | 'wrong' | 'extra' | 'unsure' | 'parked';
 export function assignState(row: RouteData, reg: DriverRegistry): AssignState {
   if (row.nbAssigned === undefined) return 'unknown';
@@ -318,7 +318,13 @@ export function assignState(row: RouteData, reg: DriverRegistry): AssignState {
   if (row.nbAssigned === '?') return 'unsure';
   if (isTeamMain(row.nbAssigned) && teamOfNbId(row.nbAssigned) === row.driverGroup) return 'parked';
   const nb = nbDriver(row.driverId || '', row.driverGroup, reg);
-  return !nb.team && nb.id === row.nbAssigned ? 'ok' : 'wrong';
+  return !nb.team && nb.id === row.nbAssigned ? 'ok' : row.moveFrom === row.nbAssigned && !nb.team ? 'parked' : 'wrong';
+}
+
+/** 人在网站上换了这一段的司机。NB 里已经派给同一家的另一个子账号，就记下要从谁名下转 */
+export function markMove(row: RouteData, reg: DriverRegistry): RouteData {
+  const from = row.nbAssigned ?? '', nb = nbDriver(row.driverId || '', row.driverGroup, reg), swap = from.length === 8 && !nb.team && nb.id !== from && !!teamOfNbId(from) && teamOfNbId(from) === teamOfNbId(nb.id);
+  return swap ? { ...row, moveFrom: from } : row.moveFrom ? { ...row, moveFrom: undefined } : row;
 }
 
 /** 派单时要核对的名字：NB 里登记的全名，不知道就用平时叫的 */
@@ -326,7 +332,7 @@ export const shownInNb = (row: RouteData, reg: DriverRegistry): string => reg[ro
 
 /**
  * 给书签的派单表：号段核对过、有 NB 号、没休息、NB 里还没派的。书签照它一段一段勾单。
- * 中介还没报司机的，先派到他家大号上（名字写「Kaneza 大号」）；报了以后，还挂在大号上的那段第 5 格写着大号，书签照它转单。
+ * 中介还没报司机的，先派到他家大号上（名字写「Kaneza 大号」）；报了以后，还挂在大号上的那段第 5 格写着大号，书签照它转单；中介又换了人的，第 5 格写原来那个人。
  * read：连着 NB 时自己送过去的，只送在 NB 里读到过号段的线。一个人跑的线不用核对号段，可是还没排也派不了。
  */
 export function assignList(routes: RouteData[], reg: DriverRegistry, off: Set<string>, batchId: string, read = false): { count: number; text: string } {

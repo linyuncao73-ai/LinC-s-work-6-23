@@ -13,7 +13,7 @@
     const step = (zh, e) => { note(`${at} ${zh}`); st.title = `${i + 1}/${n} ${at} · NB`; st.busy = T(`正在派 ${at} → ${who}（${i + 1}/${n}）：${zh}。别动 NB`, `Assigning ${at} → ${who} (${i + 1}/${n}): ${e}. Do not touch NB`); draw(); };
     for (let t = 1; ; t++) {
       if (st.stop) return false; const now = sameJob(job); need(now, T('表变过了，这一段没派', 'The list changed, so this one was skipped')); if (now.state === 'ok') return true;
-      note(`${at} 勾单`); st.busy = ''; await pick(now); const j = sameJob(job), q = st.job; if (j?.state !== 'picked') { const m = st.note; st.note = ''; step('没勾上', 'not ticked'); throw new Error(m || T('没勾上', 'Not ticked')); }
+      note(`${at} 勾单`); st.busy = ''; await pick(now, true); const j = sameJob(job), q = st.job; if (j?.state !== 'picked') { const m = st.note; st.note = ''; step('没勾上', 'not ticked'); throw new Error(m || T('没勾上', 'Not ticked')); }
       const back = async m => { await shut(); throw new Error(m); };
       step('填司机号', 'filling in the driver'); await until(() => !/派单失败|已分配给/.test(says()), 6000);
       need(picked() === size, T(`NB 里勾着 ${picked()} 单，应该是 ${size} 单`, `NB has ${picked()} orders ticked instead of ${size}`)); const bar = () => { const b = assignBar(); return b && b.getBoundingClientRect().top > innerHeight * 0.8 && b; }; need(await until(bar, 6000), T('没看到 NB 最下面的「分配司机」', '「分配司机」 at the bottom of NB is not there')).click();

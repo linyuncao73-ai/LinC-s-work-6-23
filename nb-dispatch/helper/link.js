@@ -20,7 +20,7 @@
     if (!m.id || m.id === link.did) return; link.did = m.id; const no = String(m.no || ''), sorry = t => { st.note = t; foot(); };
     if (st.busy) return sorry(T('书签正在做别的，做完再点一次', 'The bookmark is busy. Try again when it is done')); if (m.batch !== st.batch) return sorry(T(`网站上那张表是 ${m.batch}，NB 开着的是 ${st.batch}`, `The board on the site is ${m.batch}, but NB shows ${st.batch}`));
     if (m.act === 'read') return read(); if (!st.totals.some(l => l.no === no)) return; if (m.act === 'line') return start(no); if (m.act !== 'tick') return;
-    const j = st.jobs.find(x => x.no === no && x.from === +m.from && x.to === +m.to && x.state !== 'ok'); return j ? pick(j) : sorry(T(`「派司机」里没有 ${no} ${+m.from}-${+m.to}。先点「读号段」`, `${no} ${+m.from}-${+m.to} is not under "Assign drivers". Press "Read ranges" first`));
+    const j = st.jobs.find(x => x.no === no && x.from === +m.from && x.to === +m.to && x.state !== 'ok'); st.run = !!m.run && !!j?.main; return j ? pick(j) : sorry(T(`「派司机」里没有 ${no} ${+m.from}-${+m.to}。先点「读号段」`, `${no} ${+m.from}-${+m.to} is not under "Assign drivers". Press "Read ranges" first`));
   };
   /** 还没说收到的表，再送一遍。先存先送 */
   const flush = () => { for (const m of link.out.values()) post(link.peer, m); };

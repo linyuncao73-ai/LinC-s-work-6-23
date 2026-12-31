@@ -1,8 +1,8 @@
 {
-  "n": 12,
+  "n": 13,
   "min": 8,
-  "v": "12-30g",
-  "zh": "存好一条线，马上写出每一段建议派给谁；不圈区、直接点「应用路径」也行",
-  "en": "after you save a line it shows the suggested driver for each range, even without drawing zones",
-  "auto": 16
+  "v": "12-30h",
+  "zh": "中介报了司机，要转单的单独列在最上面，转好一段自动勾下一段；中介换人也能转",
+  "en": "transfers to broker sub-accounts are listed at the top and go one after another; driver swaps work too",
+  "auto": 17
 }

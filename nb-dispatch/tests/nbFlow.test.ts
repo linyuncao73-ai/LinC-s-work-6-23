@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asCorrection, groupMessages } from '../src/core/message';
-import { applyNbTable, assignedIn, assignList, assignState, isNbTable, parseNbTable, placeDrivers, planDiffs, sayTable, takePlan } from '../src/core/nbTable';
+import { applyNbTable, assignedIn, assignList, assignState, markMove, isNbTable, parseNbTable, placeDrivers, planDiffs, sayTable, takePlan } from '../src/core/nbTable';
 import { baseOf, buildFromTotals, buildLines, isChecked, driverFields } from '../src/core/nb';
 import { INITIAL_DRIVER_REGISTRY as reg, PLACEHOLDER_MAPPING, type RouteData } from '../src/types';
 
@@ -236,6 +236,12 @@ describe('给书签的派单表', () => {
     expect(assignList(parked, reg, new Set(), '').count).toBe(0); expect(parked.map(r => assignState(r, reg))).toEqual(['parked', 'parked']);
     const told = parked.map((r, i) => (i ? r : { ...r, ...driverFields('90002001', reg) }));
     expect(assignList(told, reg, new Set(), 'B').text).toBe('NB派单\tB\n33018\t1-143\t90002001\t\t90002');
+  });
+  it('中介转完又换人：人在网站上换的才算转单；换回来、换成别家的、NB 里自己变的都不算', () => {
+    const row = { ...start({ '33018': { total: 143, k: 1 } })[0], orderVolume: 143, nbRange: '1-143', nbAssigned: '90002001', ...driverFields('90002001', reg) }, to = (id: string) => markMove({ ...row, ...driverFields(id, reg) }, reg);
+    expect(assignState(to('90002002'), reg)).toBe('parked'); expect(assignList([to('90002002')], reg, new Set(), 'B').text).toMatch(/\n33018\t1-143\t90002002\t[^\t]*\t90002001$/);
+    expect(markMove({ ...to('90002002'), ...driverFields('90002001', reg) }, reg).moveFrom).toBeUndefined(); expect(assignState(to('90017003'), reg)).toBe('wrong'); expect(assignState({ ...row, ...driverFields('90002002', reg) }, reg)).toBe('wrong');
+    expect(assignState({ ...to('90002002'), nbAssigned: '90002003' }, reg)).toBe('wrong'); // 有人在 NB 里又换过，不照旧的转
   });
 });
 

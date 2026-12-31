@@ -210,10 +210,10 @@ const NBCore = (() => {
   const boardText = (batch, lines, totals, ver) => [`NB派线\t${batch}\t书签 ${ver}`, '线\t号段\t单量\t司机号\t名字',
     ...lines.flatMap(l => [...l.rows.map(r => [l.no, l.loose ? '~' : `${r.from}-${r.to}`, r.n, r.id, r.name, ...(r.edge ? [r.edge] : [])]), ...l.extra.map(r => [l.no, `+${r.from}-${r.to}`, r.n, r.id, r.name])].map(r => r.join('\t'))),
     ...totals.map(t => `${t.no}\t=\t${t.total}${t.full ? '\tfull' : ''}`)].join('\n');
-  /** 网站复制来的派单表：线 号段 司机号 名字 从哪个大号转（空着就是第一次派） */
+  /** 网站复制来的派单表：线 号段 司机号 名字 从谁名下转（中介大号，或者他家原来报的那个；空着就是第一次派） */
   const parseJobs = text => {
     const ls = String(text).replace(/\r/g, '').split('\n').map(l => l.split('\t')), head = ls.find(l => l[0].trim() === 'NB派单'); if (!head) return null;
-    return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), main: /^\d{5}$/.test((l[4] || '').trim()) ? l[4].trim() : '', state: '' }] : []; }) };
+    return { batch: (head[1] || '').trim(), jobs: ls.flatMap(l => { const r = (l[1] || '').match(/^(\d+)-(\d+)$/); return /^33\d{3}$/.test(l[0].trim()) && r && /^\d{5}(\d{3})?$/.test((l[2] || '').trim()) ? [{ no: l[0].trim(), from: +r[1], to: +r[2], id: l[2].trim(), name: (l[3] || '').trim(), main: /^\d{5}(\d{3})?$/.test((l[4] || '').trim()) ? l[4].trim() : '', state: '' }] : []; }) };
   };
   /** NB 里的司机名单，只要渥太华的号：个人司机、中介主账号、主账号下面的子账号。和「司机号总表」一个样子，网站用同一段来读 */
   const peopleOf = list => (list || []).map(d => ({ id: String(d.driverNum ?? '').trim(), name: String(d.name ?? '').replace(/[\u200b-\u2060]/g, '').replace(/\s+/g, ' ').trim() })).filter(d => /^(900\d{2}(\d{3})?|30880)$/.test(d.id) && d.name).sort((a, b) => (a.id < b.id ? -1 : 1));

@@ -17,7 +17,7 @@ export interface Card { batch: string; k: Record<string, number>; jobs?: string;
 export interface Reply { wait?: boolean; say: string }
 interface Heard { /** NB 开着的批次和每条线的单量，2.5 秒一次 */ onHello: (batch: string, totals: string, live: Live | null) => void; onTable: (text: string, id: string) => Reply }
 /** 请书签做的事，等于人在书签面板上点一下：line 开始排这条，tick 勾好这一段，read 读号段。排单、存、派司机不在里面，都是人在 NB 里点 */
-export type Ask = { act: 'line'; no: string } | { act: 'tick'; no: string; from: number; to: number } | { act: 'read' };
+export type Ask = { act: 'line'; no: string } | { act: 'tick'; no: string; from: number; to: number; /** 转单：转好一段接着勾下一段 */ run?: boolean } | { act: 'read' };
 /** on 连着；lost 连过，断了；other 网站开了两页，连着的是另一页；off 没连过 */
 export type LinkState = 'on' | 'lost' | 'other' | 'off';
 

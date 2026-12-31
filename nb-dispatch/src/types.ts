@@ -19,6 +19,8 @@ export interface RouteData {
   nbRange?: string;
   /** 书签从 NB 读到这段已经派给谁（NB 号）。'' = 还没派，'?' 开头 = 派了但认不出或只派了一部分，没有这一项 = 没读过 */
   nbAssigned?: string;
+  /** 中介换人：这段在 NB 里已经派给他家的谁了，要从谁名下转给现在这个人。和 nbAssigned 一样才算数 */
+  moveFrom?: string;
   /** 默认司机自己填的那个号，人还没定过。和 driverId 一样才算数；NB 里已经派了别人，就照 NB 的，不算派错 */
   guess?: string;
 }

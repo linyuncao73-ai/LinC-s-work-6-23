@@ -3,13 +3,14 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import ImportModal, { type Prefill } from './views/ImportModal';
 import NbView from './views/NbView';
 import MessagesView from './views/MessagesView';
+import SopCard from './views/SopCard';
 import InstallCard, { DaySteps, NightSteps } from './views/InstallCard';
 import BookmarkCheck from './views/BookmarkCheck';
 import LinkStrip, { type Notice } from './views/LinkStrip';
 import DriverSelect, { companyDrivers, teamDrivers } from './views/DriverSelect';
 import { lang, setLang, t } from './i18n';
 import { baseOf, buildFromTotals, buildLines, defaultK, driverFields, isChecked, isConfirmed, isExtra, isTeamMain, learnShares, looksNb, nbDriver, nextCut, NB_IDS, NB_TEAMS, parseLineTotals, parseRouteNum, rangeLabel, rangeMap, refreshTotals, teamOfNbId, tidyRows, totalsOnly, usualOf, zonesOf, type Totals } from './core/nb';
-import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, assignState, boardDiffs, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
+import { applyNbBoard, applyNbGiven, applyNbTable, asNbTable, assignList, assignState, boardDiffs, doneOnly, isNbBoard, isNbGiven, isNbTable, isNbTotals, markMove, parseNbBoard, parseNbTable, planDiffs, sayTable, takePlan, type NbBoard, type PlanAsk, type TableSay } from './core/nbTable';
 import { linkStep, liveSay, readNow, sameBatch, seenAfter, type Live, type NbNow, type Seen } from './core/nbLink';
 import { NB_URL, showNb, useNbLink, useSameBoard, type Ask, type Card, type Reply } from './link';
 import { isNbPeople, nameRows, parseNbRoster, takePeople } from './core/roster';
@@ -912,6 +913,7 @@ const BookmarksView: React.FC = () => {
   ];
   return (
     <div className="space-y-6">
+    <SopCard />
     <NightSteps />
     <DaySteps />
     <InstallCard open />
@@ -1346,7 +1348,7 @@ const MainEditor: React.FC<{
                             const showHoldBtn = ['33045', '33050', '33055'].includes(baseRoutePart);
                             const isOff = !!route.driverId && offDriverIds.has(route.driverId);
                             const nb = nbDriver(route.driverId || '', route.driverGroup, registry), manual = !/^33\d{3}-\d-\d/.test(route.routeNum) || route.id.startsWith('manual-');
-                            const inNb = (r: RouteData) => { const st = assignState(r, registry), id = r.nbAssigned!.replace(/^\?/, ''); return <div className={`font-sans text-[11px] ${/wrong|extra/.test(st) ? 'text-red-700' : st === 'ok' ? 'text-teal-800' : 'text-amber-900'}`}>{st === 'ok' ? t('✓ NB 已派', '✓ in NB') : st === 'parked' ? t('NB 在大号上', 'on main ID in NB') : st === 'unsure' ? t('NB 派了，不知道谁', 'assigned, not clear') : t(`NB 派了 ${id || '一部分'}`, `NB has ${id || 'part of it'}`)}</div>; };
+                            const inNb = (r: RouteData) => { const st = assignState(r, registry), id = r.nbAssigned!.replace(/^\?/, ''); return <div className={`font-sans text-[11px] ${/wrong|extra/.test(st) ? 'text-red-700' : st === 'ok' ? 'text-teal-800' : 'text-amber-900'}`}>{st === 'ok' ? t('✓ NB 已派', '✓ in NB') : st === 'parked' ? t('NB 里等转单', 'to transfer in NB') : st === 'unsure' ? t('NB 派了，不知道谁', 'assigned, not clear') : t(`NB 派了 ${id || '一部分'}`, `NB has ${id || 'part of it'}`)}</div>; };
                             const rowBg = route.isHold
                               ? 'bg-rose-50/40'
                               : isOff
@@ -1802,11 +1804,12 @@ const App: React.FC = () => {
       setRegistry(all);
     }
     const { routes: next, notes } = applyFeedbackOps(routes, ops, all);
-    setRoutes(next.map(r => (r.driverId ? { ...r, ...evalCapacity(r.driverId, r.orderVolume) } : r)));
+    const had = new Map(routes.map(r => [r.id, r.driverId])), told = next.map(r => (had.has(r.id) && had.get(r.id) !== r.driverId ? markMove(r, all) : r)), moves = told.filter(r => r.nbAssigned && had.get(r.id) !== r.driverId && assignState(r, all) === 'parked' && !nbDriver(r.driverId || '', r.driverGroup, all).team).length, fresh1 = ops.length > moves;
+    setRoutes(told.map(r => (r.driverId ? { ...r, ...evalCapacity(r.driverId, r.orderVolume) } : r)));
     setShowFeedbackModal(false);
     setCloudStatus({
       type: 'success',
-      message: [t(`${ops.length} 条已填到表上，去「NB 排单」派`, `${ops.length} filled in. Go to the NB page to assign them`), fresh.length ? t(`${fresh.length} 个新号记进名册`, `${fresh.length} new IDs added to the roster`) : '', ...notes].filter(Boolean).join(t('。', '. ')),
+      message: [t(`${ops.length} 条已填到表上`, `${ops.length} filled in`), moves ? t(`${moves} 段要转给子账号，已经在书签面板最上面，也可以在「3 发群」点「去 NB 转单」`, `${moves} to transfer to sub-accounts. They are at the top of the bookmark panel, or press "Transfer in NB" on "3 Messages"`) : '', fresh1 ? t('没派过的去「2 NB 排单」派', 'Assign the rest on "2 NB steps"') : '', fresh.length ? t(`${fresh.length} 个新号记进名册`, `${fresh.length} new IDs added to the roster`) : '', ...notes].filter(Boolean).join(t('。', '. ')),
     });
   };
 
@@ -2274,7 +2277,7 @@ const App: React.FC = () => {
 
   const handleAssign = (routeId: string, driverId: string) => {
     remember(driverId);
-    setRoutes(prev => prev.map(r => (r.id !== routeId ? r : withCapacity({ ...r, ...driverFields(driverId, registry), guess: undefined }))));
+    setRoutes(prev => prev.map(r => (r.id !== routeId ? r : withCapacity(markMove({ ...r, ...driverFields(driverId, registry), guess: undefined }, registry)))));
     setReassigningRoute(null);
   };
 

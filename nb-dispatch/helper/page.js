@@ -354,13 +354,15 @@
   /*STRAY*/
   /* ---- 派司机：照派单表勾好一段，剩下的人点 ---- */
   const reread = () => (linked() ? T('点「读号段」，读完这里的派单表自己换成新的', 'Press "Read ranges". This list then updates by itself') : T('先「读号段」，贴回网站，再复制派单表', 'Read the ranges again, paste them on the site, then copy the list again'));
-  const pick = async job => {
-    if (st.busy) return; if (job.main) return pickMove(job);
+  /** only：只派没派过的。不然中介的子账号，这段要是已经有人派到他家大号上了，就改成从大号转给他 */
+  const pick = async (job, only) => {
+    if (st.busy) return; if (job.main) return pickMove(job); const kin = !only && job.id.length === 8 ? job.id.slice(0, 5) : '', later = () => { Object.assign(job, { main: kin, late: true }); return pickMove(job); };
     st.note = st.diag = ''; st.stop = false; st.busy = T(`正在勾 ${job.no} 的 ${job.from}-${job.to}，先别动 NB`, `Ticking ${job.no} ${job.from}-${job.to}. Do not touch NB`); draw();
-    let opening = false;
+    let opening = false, park = false;
     try {
       await putId(job.id); await ready();
       need(!st.jobBatch || !st.batch || st.jobBatch === st.batch, T(`派单表是 ${st.jobBatch} 的，NB 现在开着 ${st.batch}`, `The list is for ${st.jobBatch}, but NB shows ${st.batch}`));
+      if (kin && lineGone(job.no)) { st.busy = ''; return later(); }
       need(!lineGone(job.no), T(`${job.no} 整条都派完了。点「读号段」核对一遍`, `All of ${job.no} is assigned. Press "Read ranges" to check`));
       opening = true; const { h, os } = await openLine(job.no); need(os, T('单子没加载出来，再点一次', 'Orders did not load. Try again'));
       const count = os.filter(o => has(props().storedOrders, o.id)).length, stops = need(await stopsOf(job.no, h, os, count), T('排单号没读出来，再点一次', 'Could not read the stop numbers. Try again'));
@@ -369,7 +371,7 @@
       // 单数一样，号也可能换过：有人重排过这条线，照旧号段勾会勾到别的区
       const was = st.lines[job.no]?.num, moved = was ? want.filter(o => was.has(o.id) && was.get(o.id) !== stops.get(o.id)).length : 0;
       need(!moved, T(`这段有 ${moved} 单的号和「读号段」时不一样，这条线重排过。`, `${moved} orders here have a different number than when the ranges were read, so the line was scheduled again. `) + reread());
-      const taken = want.filter(o => get(d, o.id));
+      const taken = want.filter(o => get(d, o.id)); park = !!kin && taken.length === want.length && taken.every(o => driverId(get(d, o.id)) === kin); if (park) throw new Error('');
       need(!taken.length, T(`这段有 ${taken.length} 单已经派给 ${[...new Set(taken.map(o => driverId(get(d, o.id))))].join('、')}。要换人先问 Lin`, `${taken.length} of these orders are already assigned to ${[...new Set(taken.map(o => driverId(get(d, o.id))))].join(', ')}. Ask Lin before changing`));
       const checked = () => new Set(props().checkedOrderIds), before = checked();
       for (const o of os) if (before.has(o.id) !== ids.has(o.id)) need(orderPanel().vnode.props.onToggleOrder, strange('NB 页面改版了，勾不了单', 'NB has changed. Cannot tick orders'))(o.id, o.coord);
@@ -381,6 +383,7 @@
       fail(e);
       // 自己打开的自己收掉，不然下一段会以为有人正在排单
       if (opening) { st.job = null; await settle().catch(() => {}); }
+      if (park) { st.note = st.diag = ''; st.busy = ''; return later(); }
     }
     st.busy = ''; draw(true);
   };
@@ -411,12 +414,12 @@
   /** 人点完「确认派单」「转单」，这里自己看结果 */
   const watch = () => {
     if (st.busy) return; const j = st.jobs.find(x => x.state === 'picked');
-    if (result()) { st.note = st.diag = ''; draw(); if (st.flow && j?.state === 'ok') goNext(j); } else if (moved()) draw();
+    if (result()) { st.note = st.diag = ''; draw(); if ((st.flow || st.run) && j?.state === 'ok') goNext(j); } else if (moved()) draw();
   };
-  /** 勾了「派好一段，自动勾下一段」：等 NB 的窗口都关了，接着勾表里下一段还没派的。出了错就停在那里 */
+  /** 勾了「派好一段，自动勾下一段」：等 NB 的窗口都关了，接着勾表里下一段还没派的。出了错就停在那里。转单的先接着转单；st.run：网站上点了「一段一段转」，转完就停 */
   const goNext = async j => {
-    const i = st.jobs.indexOf(j), n = [...st.jobs.slice(i + 1), ...st.jobs.slice(0, i)].find(x => !x.state); if (!n) return;
-    await until(() => !popup(), 20000); await S(1000); if (st.flow && !st.busy && !popup() && st.jobs.includes(n) && !st.jobs.some(x => x.state === 'picked')) pick(n);
+    const i = st.jobs.indexOf(j), rest = [...st.jobs.slice(i + 1), ...st.jobs.slice(0, i)].filter(x => !x.state && x.id), n = rest.find(x => !x.main === !j.main) || (st.flow && rest[0]); if (!n) { st.run = false; return; }
+    await until(() => !popup(), 20000); await S(1000); if ((st.flow || st.run) && !st.busy && !popup() && st.jobs.includes(n) && !st.jobs.some(x => x.state === 'picked')) pick(n);
   };
 
   const read = async only => {
@@ -559,7 +562,7 @@
   const pasteJobs = () => el('input', { className: 'wide', value: '', placeholder: T('网站上点「复制派单表」，点这里 Ctrl + V', 'Press "Copy assign list" on the site, click here, Ctrl + V'), 'aria-label': T('粘贴派单表', 'Paste the assign list'),
     onpaste: e => { e.preventDefault(); const p = C.parseJobs(e.clipboardData.getData('text')); st.note = p && p.jobs.length ? '' : T('这不是派单表。在网站「2 NB 排单」点「复制派单表」', 'This is not the assign list. Press "Copy assign list" on the site'); if (p && p.jobs.length) { st.jobs = p.jobs; st.jobBatch = p.batch; st.src = 'list'; } draw(); } });
   /** 派司机的一行。z：放在「建议派给」里，写第几区，线号标题上有了 */
-  const jobRow = (j, z) => { const n = j => j.to - j.from + 1; return el('div', { className: `job ${j.state}`, title: `${j.no} ${j.from}-${j.to}` }, el('span', {}, z ? T(`${z} 区 `, `Zone ${z} `) : '', el('b', {}, z ? `${j.from}-${j.to}` : `${j.no} ${j.from}-${j.to}`), ` ${n(j)}`), j.key ? whoPick(j) : el('span', {}, j.main ? T('转单 → ', 'transfer → ') : '', el('b', {}, j.id), ` ${j.name.replace(/大号$/, T('大号', 'main ID'))}`),
+  const jobRow = (j, z) => { const n = j => j.to - j.from + 1; return el('div', { className: `job ${j.state}`, title: `${j.no} ${j.from}-${j.to}` }, el('span', {}, z ? T(`${z} 区 `, `Zone ${z} `) : '', el('b', {}, z ? `${j.from}-${j.to}` : `${j.no} ${j.from}-${j.to}`), ` ${n(j)}`), j.key ? whoPick(j) : el('span', {}, j.main ? `${j.main} → ` : '', el('b', {}, j.id), ` ${j.name.replace(/大号$/, T('大号', 'main ID'))}`),
         el('button', { className: j.state === 'picked' ? '' : 'main', disabled: !!st.busy || !j.id, onclick: () => pick(j) }, j.state === 'picked' ? T('重新勾', 'Tick again') : T('选中', 'Tick')),
         j.state === 'picked' && j.main && st.job?.g && el('div', { className: 'tip' }, T(`选好了 ${n(j)} 单，${gotId(j.id)}。`, `${n(j)} orders selected and ${gotId(j.id)}.`), moveSteps(st.job.g, j.name ? T(`名字是 ${j.name}`, `The name is ${j.name}`) : T('名字和中介报的一样', 'The name is the one the broker sent'))),
         j.state === 'picked' && !j.main && el('p', { className: 'tip' }, putText() || T(`勾好了 ${n(j)} 单，${gotId(j.id)}。点 NB 最下面的「分配司机」，司机号自己填好。`, `${n(j)} orders ticked and ${gotId(j.id)}. Press 「分配司机」 at the bottom of NB. The driver ID fills in by itself.`), T('提示他已有规划号、要新建，点「确定」。', ' If NB says they already have a plan and a new one will be made, press 「确定」.')),
@@ -586,11 +589,19 @@
       open.map(x => { const also = x.j && twiceOn(x.j); return x.j ? [jobRow(x.j, x.z), also && el('p', { className: 'warn' }, T(`${tipName(x)} 今晚还有 ${also}，看看是不是重了`, `${tipName(x)} also has ${also} tonight. Check it is not a mistake`))]
         : el('div', { className: 'job' }, el('span', {}, T(`${x.z} 区 `, `Zone ${x.z} `), el('b', {}, `${x.r.from}-${x.r.to}`), ` ${x.r.n}`), el('span', {}, x.usual ? T(`平常是 ${x.usual}`, `Usually ${x.usual}`) : T('还没定，问 Lin', 'Not set. Ask Lin')), linked() && el('p', { className: 'dim' }, T('网站上定了这一段给谁，这里就能点「选中」', 'Once the site has a driver for this range, you can press "Tick" here'))); }));
   };
+  const flowBox = (zh, e) => el('label', { className: 'dim' }, el('input', { type: 'checkbox', checked: st.flow || st.run, onchange: e => { st.flow = e.target.checked; st.run = false; try { localStorage.setItem(KEY, JSON.stringify({ ...store(), flow: st.flow })); } catch { /* 下次再勾 */ } draw(); } }), T(zh, e));
+  /** 中介报了司机，还在他家大号上的（或者换了人的），单独放在「派司机」上面：点的是另外几个按钮，混在一起容易看错 */
+  const moveJobs = () => {
+    const go = st.jobs.filter(j => j.main && j.state !== 'ok'); if (!go.length) return null;
+    return el('section', { className: 'advice moves' }, el('h3', {}, T('转给子账号', 'Transfer to sub-accounts'), el('span', { className: 'dim' }, T(`还有 ${go.length} 段`, `${go.length} left`))),
+      el('p', { className: 'dim' }, T('中介报了司机。点「选中」，再点 NB 的「转单」，看清名字，点两次「确定」。', 'The broker named the drivers. Press "Tick", then 「转单」 in NB, check the name and press 「确定」 twice.')),
+      go.length > 1 && flowBox(' 转好一段，自动勾下一段', ' After each one, tick the next by itself'), go.map(j => jobRow(j)));
+  };
   const jobBox = () => {
-    const go = st.jobs.filter(j => j.state !== 'ok'), done = st.jobs.filter(j => j.state === 'ok'), n = j => j.to - j.from + 1;
-    return el('section', {}, el('h3', {}, T('派司机', 'Assign drivers'), st.jobs.length > 0 && el('span', { className: 'dim' }, go.length ? T(`还有 ${go.length} 段`, `${go.length} left`) : T('都派完了，再「读派单结果」核对一遍', 'All done. Read the assignments to check'))),
+    const moves = st.jobs.some(j => j.main && j.state !== 'ok'), go = st.jobs.filter(j => !j.main && j.state !== 'ok'), done = st.jobs.filter(j => j.state === 'ok'), n = j => j.to - j.from + 1;
+    return el('section', {}, el('h3', {}, T('派司机', 'Assign drivers'), st.jobs.length > 0 && el('span', { className: 'dim' }, go.length ? T(`还有 ${go.length} 段`, `${go.length} left`) : moves ? T('先把上面的转完', 'Finish the transfers above') : T('都派完了，再「读派单结果」核对一遍', 'All done. Read the assignments to check'))),
       linked() ? !st.jobs.length && el('p', { className: 'dim' }, T('网站上号段填好、司机定了，要派的就自己出现在这里。', 'When the ranges and drivers are set on the site, the list shows up here by itself.')) : [st.src === 'usual' && go.length > 0 && el('p', { className: 'dim' }, T('照默认司机列的。今天谁休息、换了谁，就在这里换。网站上排过的，连上网站，或者把派单表贴在下面。', 'These are the usual drivers. If someone is off today, change it here. If you planned on the site, link it or paste the list below.')), pasteJobs()],
-      go.length > 1 && el('label', { className: 'dim' }, el('input', { type: 'checkbox', checked: st.flow, onchange: e => { st.flow = e.target.checked; try { localStorage.setItem(KEY, JSON.stringify({ ...store(), flow: st.flow })); } catch { /* 下次再勾 */ } } }), T(' 派好一段，自动勾下一段', ' After each one, tick the next by itself')),
+      go.length > 1 && flowBox(' 派好一段，自动勾下一段', ' After each one, tick the next by itself'),
       go.filter(j => !inTip(j)).map(j => jobRow(j)),
       done.length > 0 && el('details', { open: !!st.showDone, ontoggle: e => { st.showDone = e.target.open; } }, el('summary', { className: 'good' }, T(`✓ 派好了 ${done.length} 段`, `✓ ${done.length} done`)), el('p', { className: 'rows' }, done.map(j => el('span', {}, `${j.no} ${j.from}-${j.to} → ${j.id}`)))));
   };
@@ -664,7 +675,7 @@
         linkBox(),
         solo ? null : el('div', { className: 'bar' }, !on && copyTotals(), el('span', { className: 'dim' }, st.totals.length ? T(`${st.totals.length} 条线，${sum} 单，${st.batch}`, `${st.totals.length} lines, ${sum} orders, ${st.batch}`) : ''), !st.totals.length && el('button', { onclick: async () => { st.note = ''; try { await showArea(); } catch (e) { st.note = e.message; } look(); draw(); } }, T('再找一次', 'Look again'))),
         stale() && el('p', { className: 'warn' }, here.no ? T('NB 说后台数据有更新。先把这条做完、存好，再点下一条时书签会替你刷新', 'NB says there is newer data. Finish and save this line first. The bookmark refreshes NB when you go on to the next one') : T('NB 上的是旧数据。点下面任何一个按钮，书签会先替你刷新', 'NB shows old data. Press any button below and the bookmark refreshes it first')),
-        part(hereBox, el('p', { className: 'dim' }, T('等 NB 加载完…', 'Waiting for NB to load…'))), solo ? null : [part(tipBox), rest.length > 0 && todoBox(rest, rest.every(no => wait.some(l => l.no === no))),
+        part(hereBox, el('p', { className: 'dim' }, T('等 NB 加载完…', 'Waiting for NB to load…'))), solo ? null : [part(tipBox), part(moveJobs), rest.length > 0 && todoBox(rest, rest.every(no => wait.some(l => l.no === no))),
         el('div', { className: 'bar' }, st.busy ? stopBtn() : el('button', { onclick: () => read() }, T('读号段', 'Read ranges')),
           !on && good > 0 && !st.busy && copyRanges(),
           el('span', { className: 'dim' }, v.length ? tally(v) : over ? T('都派完了，用下面的「读派单结果」', 'Everything is assigned. Use "Read assignments" below') : T('存好的线会自己记下。NB 刷新过，才要点它重读', 'Saved lines are read by themselves. Press this only after NB was reloaded'))),

@@ -42,12 +42,14 @@ export default function MessagesView({ routes, registry, batchInfo, off, contact
     setFlash(key); setTimeout(() => setFlash(f => (f === key ? '' : f)), 2500);
   };
   /** 一家中介：主账号是哪个、每一段谁跑、在 NB 里到哪了。从发消息到转单都看这里 */
-  const crewBox = (team: string, asked: boolean) => {
-    const rows = lines.flatMap(l => segments(l).filter(s => !s.hold && s.row.driverGroup === team).map(s => {
+  const rowsOf = (team: string) => lines.flatMap(l => segments(l).filter(s => !s.hold && s.row.driverGroup === team).map(s => {
       const nb = nbDriver(s.driverId, team, registry), state = assignState(s.row, registry), sub = !!nb.id && !nb.team;
-      return { s, base: l.base, sure: isChecked(l), sub, state, move: sub && state === 'parked' };
+      return { s, team, base: l.base, sure: isChecked(l), sub, state, move: sub && state === 'parked' };
     }));
-    const left = rows.filter(x => !x.sub), moves = rows.filter(x => x.move), known = teamDrivers(team, registry).length, main = NB_TEAMS[team], small = 'rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50';
+  /** 全部等着转单的，不管哪一家：一段一段接着转，不用每段回来点 */
+  const moving = Object.keys(NB_TEAMS).flatMap(rowsOf).filter(x => x.move);
+  const crewBox = (team: string, asked: boolean) => {
+    const rows = rowsOf(team), left = rows.filter(x => !x.sub), moves = rows.filter(x => x.move), known = teamDrivers(team, registry).length, main = NB_TEAMS[team], small = 'rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50';
     return (
       <div className="space-y-3 border-b border-slate-200 px-5 py-4 text-sm text-slate-800">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -63,7 +65,7 @@ export default function MessagesView({ routes, registry, batchInfo, off, contact
             <li key={x.s.row.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
               <b className="w-24">{x.s.zone}</b><span className="w-28 text-slate-600">{x.sure ? `${rangeText(x.s)}${t('，', ', ')}` : ''}{t(`${x.s.count} 单`, `${x.s.count}`)}</span>
               <DriverSelect only value={x.s.driverId} group={team} name={x.s.row.driverName} registry={registry} off={off} label={t(`${x.s.zone} 的子账号`, `${x.s.zone} driver`)} onPick={id => onAssign(x.s.row.id, id)} className={x.sub ? '' : 'border-amber-400 bg-amber-50'} />
-              <span className="text-xs text-slate-600">{x.move ? '' : x.state === 'parked' ? t('在主账号上', 'on the main ID') : x.state === 'ok' ? <b className="text-teal-800">{t('✓ NB 里派好了', '✓ done in NB')}</b> : x.state === 'wrong' ? <b className="text-red-800">{t(`NB 里是 ${x.s.row.nbAssigned}`, `NB has ${x.s.row.nbAssigned}`)}</b> : ''}</span>
+              <span className="text-xs text-slate-600">{x.move ? (x.s.row.moveFrom === x.s.row.nbAssigned ? t(`NB 里还是 ${x.s.row.nbAssigned}`, `still ${x.s.row.nbAssigned} in NB`) : '') : x.state === 'parked' ? t('在主账号上', 'on the main ID') : x.state === 'ok' ? <b className="text-teal-800">{t('✓ NB 里派好了', '✓ done in NB')}</b> : x.state === 'wrong' ? <b className="text-red-800">{t(`NB 里是 ${x.s.row.nbAssigned}`, `NB has ${x.s.row.nbAssigned}`)}</b> : ''}</span>
               {x.move && (onNb ? <button onClick={() => onNb({ act: 'tick', no: x.base, from: x.s.start, to: x.s.end })} className="rounded-lg border border-teal-700 px-3 py-1 text-xs font-bold text-teal-800 hover:bg-teal-50">{t('去 NB 转单', 'Transfer in NB')}</button> : <span className="text-xs font-bold text-amber-900">{t('要在 NB 转单', 'transfer in NB')}</span>)}
             </li>
           ))}
@@ -82,6 +84,13 @@ export default function MessagesView({ routes, registry, batchInfo, off, contact
         <span className="text-slate-600">{t('先核对日期和批次。放假顺延的，把日期改成真正上班那天。再一条条复制去群里发。', 'Check the date and batch first. If a holiday moved the shift, change the date to the day people really work. Then copy each message to its group.')}</span>
       </div>
       {warn.length > 0 && <div role="alert" className="space-y-1 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3 text-sm text-amber-900">{warn.map(w => <p key={w}>{w}</p>)}</div>}
+      {moving.length > 1 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-teal-300 bg-teal-50 px-5 py-4 text-sm text-slate-800">
+          <span><b>{t(`${moving.length} 段要转给子账号`, `${moving.length} ranges to transfer to sub-accounts`)}</b>{t('：', ': ')}{moving.map(x => `${x.s.zone} → ${x.s.row.driverName || x.s.driverId}`).join(t('，', ', '))}</span>
+          {onNb && <button onClick={() => { const x = moving[0]; onNb({ act: 'tick', no: x.base, from: x.s.start, to: x.s.end, run: true }); }} className="ml-auto rounded-lg bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800">{t('去 NB 一段一段转', 'Transfer them one by one in NB')}</button>}
+          <span className="w-full text-xs text-slate-600">{onNb ? t('书签勾好一段，你在 NB 点「转单」，看清名字，点两次「确定」。转好了它自己勾下一段。', 'The bookmark ticks one range. You press 「转单」 in NB, check the name and press 「确定」 twice. Then it ticks the next one by itself.') : t('NB 没连上。打开 NB，点书签；连不上就在「2 NB 排单」点「复制派单表」，贴进书签。', 'NB is not linked. Open NB and click the bookmark. If it will not link, press "Copy assign list" on "2 NB steps" and paste it into the bookmark.')}</span>
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {list.map(m => {
           const old = before[m.team], done = !!old && sameAsk(old, m.text), changed = !!old && !done, link = m.team !== 'Company' && contacts[m.team];

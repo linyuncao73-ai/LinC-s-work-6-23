@@ -6,15 +6,16 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const LINES = [{ no: '33018', counts: [143, 159] }, { no: '33020', counts: [90, 80] }], NAMES = { 90002: 'Alawi Main', 90017: 'Parfait Main', 90003: 'Chris Main', 90002001: 'Adam Test', 90002002: 'Bilal Test', 90002003: 'Bilal Other', 90017003: 'Carl Test', 90003001: 'Gina Test' };
 (async () => {
   const errs = [];
-  const night = async english => {
-    const name = english ? 'en' : 'zh', br = await chromium.launch(), ctx = await br.newContext({ viewport: { width: 1500, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'], timezoneId: 'America/Toronto', deviceScaleFactor: shots ? 2 : 1 }), w = (zh, en) => (english ? en : zh);
+  /** 开好网站和 NB，连上。tag 只写在日志和截图名上 */
+  const open = async (english, tag = '') => {
+    const name = english ? 'en' : 'zh', label = name + tag, br = await chromium.launch(), ctx = await br.newContext({ viewport: { width: 1500, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'], timezoneId: 'America/Toronto', deviceScaleFactor: shots ? 2 : 1 }), w = (zh, en) => (english ? en : zh);
     await ctx.clock.install({ time: new Date('2026-12-24T02:00:00Z') });
     await ctx.route(/raw\.githubusercontent\.com/, r => (/zones/.test(r.request().url()) ? r.fulfill({ json: zones, headers: { 'access-control-allow-origin': '*' } }) : r.abort()));
     const sentUp = []; await ctx.route(/supabase\.co|tile\.openstreetmap/, r => { sentUp.push(r.request().postData() || ''); r.abort(); });
     await ctx.route(`${SITE}**`, r => { const p = decodeURIComponent(r.request().url().slice(SITE.length).split(/[?#]/)[0]), f = path.join(root, 'dist', p || 'index.html'); return fs.existsSync(f) ? r.fulfill({ body: fs.readFileSync(f), contentType: TYPES[path.extname(f)] || 'application/octet-stream' }) : r.fulfill({ status: 404, body: '' }); });
     const boot = `startMock({ lines: ${JSON.stringify(LINES)}, zones: ${JSON.stringify(zones.templates)}, driverFormat: 'number', auto: true }); nb.s.tab = '区域'; nb.s.whole = true; nb.s.names = ${JSON.stringify(NAMES)};`, page = { '/vue.js': vue, '/mock.js': mock, '/boot.js': boot };
     await ctx.route(`${NB}/**`, r => { const p = new URL(r.request().url()).pathname; return p === '/' ? r.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset=utf-8><title>NB</title><div id=app></div><script src=/vue.js></script><script src=/mock.js></script><script src=/boot.js></script>' }) : page[p] ? r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: page[p] }) : r.fulfill({ status: 404, body: '' }); });
-    ctx.on('page', g => { g.setDefaultTimeout(5000); g.on('pageerror', e => errs.push(`${name}: ${e.message}`)); g.on('dialog', d => { errs.push(`${name}: 不该问 ${d.message()}`); d.dismiss(); }); });
+    ctx.on('page', g => { g.setDefaultTimeout(5000); g.on('pageerror', e => errs.push(`${label}: ${e.message}`)); g.on('dialog', d => { errs.push(`${label}: 不该问 ${d.message()}`); d.dismiss(); }); });
     await ctx.addInitScript(l => { if (location.host.includes('github')) localStorage.setItem('nb_lang', l); if (location.host.includes('neighbour')) localStorage.setItem('nbh_v1', JSON.stringify({ lang: l, pos: [905, 12] })); }, name);
     const run = async (ms, step = 500) => { for (let n = 0; n < ms; n += step) { await ctx.clock.runFor(step); for (const g of ctx.pages()) await g.evaluate(() => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); })).catch(() => {}); } };
     const site = await ctx.newPage(); await site.goto(SITE); await site.getByText(w('第一次用这台电脑', 'First time on this computer')).first().click(); const code = decodeURIComponent((await site.locator('a[href^="javascript:"]').first().getAttribute('href')).slice(11));
@@ -22,8 +23,14 @@ const LINES = [{ no: '33018', counts: [143, 159] }, { no: '33020', counts: [90, 
     const ui = (f, o) => nb.locator('#nb-helper').locator(f, o), panel = () => nb.evaluate(() => document.querySelector('#nb-helper').shadowRoot.querySelector('.box').innerText), idle = async () => { for (let i = 0; i < 200; i++) { await run(300, 300); if (!(await nb.evaluate(() => __nbHelper.state.busy))) return; } throw new Error(await panel()); };
     const tap = async (t, ms = 700) => { await nb.evaluate(t => { const all = [...document.querySelectorAll('button,.bottom-bar__assign-btn')].filter(b => b.innerText.trim() === t && !b.disabled && b.getClientRects().length), b = all.find(b => b.closest('.el-message-box,.el-dialog')) || all[0]; if (!b) throw new Error('没有 ' + t); b.click(); }, t); if (ms) await run(ms, 350); };
     const rows = () => site.evaluate(() => Object.fromEntries(JSON.parse(localStorage.getItem('nb_dispatch_routes')).map(r => [r.routeNum, `${r.driverId} ${r.driverName} ${r.nbAssigned || ''}`.trim()]))), nav = n => site.locator('header nav').getByRole('button', { name: n, exact: true }).click(), clip = () => site.evaluate(() => navigator.clipboard.readText()), text = async () => (await site.innerText('main')).replace(/[ \t]+/g, ' ');
-    const card = t => site.locator('section', { has: site.getByRole('heading', { name: t, exact: true }) }), shot = (g, n, o = {}) => (shots ? g.screenshot({ path: path.join(shots, `dsp-${name}-${n}.png`), ...o }) : null);
+    const card = t => site.locator('section', { has: site.getByRole('heading', { name: t, exact: true }) }), shot = (g, n, o = {}) => (shots ? g.screenshot({ path: path.join(shots, `dsp-${label}-${n}.png`), ...o }) : null);
 
+    /** 人点「转单」，看清名字，点两次「确定」 */
+    const give = async id => { await tap('转单', 0); await run(3500); A.equal(await nb.evaluate(() => nb.s.toSel), id); await tap('确定', 1300); await nb.locator('.el-dialog', { hasText: '确认转单' }).getByRole('button', { name: '确定' }).click(); await run(9000); await idle(); await run(3000); };
+    return { name, label, br, w, run, site, nb, ui, panel, idle, tap, rows, nav, clip, text, card, shot, give, sentUp };
+  };
+  const night = async english => {
+    const { name, br, w, run, site, nb, ui, panel, idle, tap, rows, nav, clip, text, card, shot, sentUp } = await open(english);
     // 名单自己过来：没贴过总表。只有渥太华的
     const reg = await site.evaluate(() => JSON.parse(localStorage.getItem('nb_dispatch_registry'))); A.equal(reg['90002001'].name, 'Adam Test'); A.equal(reg['20061']?.name === 'Montreal', false); A.equal(await nb.evaluate(() => JSON.stringify(localStorage).includes('Adam')), false);
     await ui(`button:text-is("${w('读号段', 'Read ranges')}")`).click(); await idle(); await run(3000);
@@ -56,5 +63,31 @@ const LINES = [{ no: '33018', counts: [143, 159] }, { no: '33020', counts: [90, 
     await site.reload(); await run(4000); A.equal(await site.evaluate(() => JSON.parse(localStorage.getItem('nb_dispatch_registry'))['90017003'].name), 'Carl Test'); A.equal(sentUp.some(b => /Adam|Bilal|Carl/.test(b)), false);
     if (english) { await nav('3 Messages'); A.deepEqual((await text()).match(/[\u4e00-\u9fff]+/g), null); } await br.close(); log(name);
   };
-  await Promise.all([night(false), night(true)]); A.deepEqual(errs, []); console.log('和中介配合从头到尾跑通');
+  /** 一次回了好几段：一段接一段转，转完就停；转完又换人；网站不知道已经在大号上 */
+  const many = async english => {
+    const { label, br, w, run, site, nb, ui, panel, idle, rows, nav, card, shot, give } = await open(english, '-many'), jobs = () => nb.evaluate(() => __nbHelper.state.jobs.map(j => `${j.no} ${j.from}-${j.to} ${j.main}>${j.id} ${j.state}`)), press = t => ui(`button:text-is("${t}")`).click();
+    await press(w('读号段', 'Read ranges')); await idle(); await run(3000); await nb.evaluate(() => { nb.assign('33018', 1, 143, '90002'); nb.assign('33018', 144, 302, '90017'); }); await press(w('读派单结果', 'Read assignments')); await idle(); await run(3000);
+    // 回复到了：两段要转，一段没派过，直接派给子账号。网站说清楚，面板分开列
+    await nav(w('3 发群', '3 Messages')); await card('ALAWI').getByLabel(w('33020-2NB 的子账号', '33020-2NB driver')).selectOption('90002002');
+    for (const [team, reply] of [['ALAWI', '18-1 90002001 Adam'], ['PARFAIT', '18-2 90017003 Carl']]) {
+      await card(team).getByRole('button', { name: w('贴回复', 'Paste the reply') }).click(); const box = site.getByRole('dialog'); await box.locator('textarea').fill(reply); await box.getByRole('button', { name: w('读一下', 'Read it') }).click(); await run(500); await box.getByRole('button', { name: w('用这 1 条', 'Use these 1') }).click(); await run(500);
+      A.match(await site.innerText('body'), new RegExp(w('1 条已填到表上。1 段要转给子账号', '1 filled in\\. 1 to transfer to sub-accounts'))); await run(3000);
+    }
+    A.match(await panel(), new RegExp(w('转给子账号\\s*还有 2 段[^]*33018 1-143[^]*33018 144-302[^]*派司机\\s*还有 2 段[^]*33020 1-90', 'Transfer to sub-accounts\\s*2 left[^]*33018 1-143[^]*33018 144-302[^]*Assign drivers\\s*2 left[^]*33020 1-90'))); await shot(nb, '1-panel');
+    A.match(await site.innerText('main'), new RegExp(w('2 段要转给子账号：33018-1NB → Adam Test，33018-2NB → Carl Test', '2 ranges to transfer to sub-accounts: 33018-1NB → Adam Test, 33018-2NB → Carl Test'))); await shot(site, '2-bar', { fullPage: true });
+    // 网站上点一次，后面的自己勾；没派过的不会跟着勾
+    await site.getByRole('button', { name: w('去 NB 一段一段转', 'Transfer them one by one in NB') }).click(); await run(3000); await idle(); A.equal(await nb.evaluate(() => nb.s.picks.length), 143); await give('90002001'); await run(3000); await idle();
+    A.equal(await nb.evaluate(() => nb.s.picks.length), 159); await give('90017003'); await run(4000); await idle(); A.deepEqual(await jobs(), ['33018 1-143 90002>90002001 ok', '33018 144-302 90017>90017003 ok', '33020 1-90 >90003 ', '33020 91-170 >90002002 ']); A.equal(await nb.evaluate(() => __nbHelper.state.run || __nbHelper.state.flow), false);
+    A.deepEqual([(await rows())['33018-2-1'], (await rows())['33018-2-2']], ['90002001 Adam Test 90002001', '90017003 Carl Test 90017003']); A.doesNotMatch(await panel(), new RegExp(w('转给子账号', 'Transfer to sub-accounts')));
+    // 转完他又换人：从原来那个人名下转。中间读过一次派单结果，换的人也不会被冲掉
+    await card('ALAWI').getByLabel(w('33018-1NB 的子账号', '33018-1NB driver')).selectOption('90002002'); await run(3000); A.match(await card('ALAWI').innerText(), new RegExp(w('NB 里还是 90002001', 'still 90002001 in NB'))); A.match(await panel(), new RegExp(w('90002001 → 90002002 Bilal Test', '90002001 → 90002002 Bilal Test')));
+    await ui('button', { hasText: new RegExp(w('^(重读|读派单结果)$', '^(Read again|Read assignments)$')) }).last().click(); await idle(); await run(3000); A.equal((await rows())['33018-2-1'], '90002002 Bilal Test 90002001'); A.doesNotMatch(await site.innerText('body'), new RegExp(w('照 NB 的改', 'Use what NB has')));
+    await card('ALAWI').getByRole('button', { name: w('去 NB 转单', 'Transfer in NB') }).click(); await run(3000); await idle(); await give('90002002'); A.equal((await rows())['33018-2-1'], '90002002 Bilal Test 90002002'); A.match(await card('ALAWI').innerText(), new RegExp(w('✓ NB 里派好了', '✓ done in NB')));
+    // 有人在 NB 里自己派到大号上了，网站不知道：点「选中」自己改成转单
+    await nb.evaluate(() => nb.assign('33020', 91, 170, '90002')); await run(1500); await ui('.job:has-text("33020 91-170") button').click(); await idle(); A.deepEqual((await jobs()).filter(j => /91-170/.test(j)), ['33020 91-170 90002>90002002 picked']); await run(3000); A.equal((await rows())['33020-2-2'], '90002002 Bilal Test 90002'); await give('90002002'); A.equal((await rows())['33020-2-2'], '90002002 Bilal Test 90002002');
+    // 整条线都派完了也一样，这时 NB 的「区域」里已经没有这条线
+    await card('CHRIS').getByLabel(w('33020-1NB 的子账号', '33020-1NB driver')).selectOption('90003001'); await run(3000); await nb.evaluate(() => nb.assign('33020', 1, 90, '90003')); await run(1500); await ui('.job:has-text("33020 1-90") button').click(); await idle(); await give('90003001'); A.equal((await rows())['33020-2-1'], '90003001 Gina Test 90003001');
+    await br.close(); log(label);
+  };
+  await Promise.all([night(false), night(true), many(false), many(true)]); A.deepEqual(errs, []); console.log('和中介配合从头到尾跑通');
 })().catch(e => { console.error(e); process.exit(1); });

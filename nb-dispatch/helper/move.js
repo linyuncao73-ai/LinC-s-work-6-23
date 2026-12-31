@@ -132,6 +132,7 @@
       const n = job.to - job.from + 1, find = id => C.spanOf(panelList(), id, { no: job.no, spans: [[job.from, job.to]] }).filter(p => p.want.length === n && !p.dup.length), hit = await seek(job.main, () => { const full = find(job.main); return full.find(p => p.all.length === n) || (full.length === 1 && full[0]); });
       if (!hit) { if (find(job.id).length) { job.state = 'ok'; job.got = job.id; throw new Error(T('这段已经在他名下了', 'They already have these orders')); } throw new Error(T(`${job.main} 名下没有完整的 ${job.no} ${job.from}-${job.to}，可能已经转过。先「读派单结果」`, `${job.main} does not have all of ${job.no} ${job.from}-${job.to}. It may be transferred already. Read the assignments first`) + (linked() ? '' : T('，贴回网站', ' and paste them on the site'))); }
       await tickMove(job.main, job.id, hit); job.state = 'picked';
+      if (job.late) { job.late = false; send(`given ${job.no} ${job.from}`, C.givenText(st.batch, [{ ...job, got: job.main }], VER)); } // 网站还不知道这段在大号上，告诉它一声
     } catch (e) { fail(e); }
     st.busy = ''; draw(true);
   };
